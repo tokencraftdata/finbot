@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: pip install "bandit[toml]>=1.7"
       # -ll: medium severity and up. S101 (assert) and S311 (random) are justified in pyproject.toml.
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - run: pip install pip-audit
       - run: pip-audit -r requirements.txt --strict --desc
