@@ -54,6 +54,10 @@ class ChatService:
     def start(self, token: str) -> str:
         p = self._limited(token)
         self.authz.can_chat(p)
+        if not p.subject:
+            # A session is owned by the user who starts it; with no user there is no owner, and
+            # anyone in the tenant could talk in it.
+            raise Forbidden("token has no subject")
         with tenant_scope(p.tenant_id):          # data access below runs for the caller's tenant only
             return self.worker.start_session(p.tenant_id, list(p.groups), p.role, p.subject,
                                              list(p.scopes) or None)
@@ -71,7 +75,10 @@ class ChatService:
         if not text or len(text) > MAX_TEXT:
             raise BadRequest(f"text must be 1-{MAX_TEXT} characters")
         text, inbound = dlp.scan(text)
-        result, outbound = dlp.scan(self.worker.handle(session_id, msg_id, text))
+        # Role, groups and scopes come from this request's token, not from when the session started:
+        # a user whose access was narrowed since must not keep the old access in an old session.
+        current = {"role": p.role, "groups": list(p.groups), "scopes": list(p.scopes) or None}
+        result, outbound = dlp.scan(self.worker.handle(session_id, msg_id, text, principal=current))
         self._audit_dlp(p, session_id, msg_id, inbound, outbound)
         if inbound.found:
             result["dlp"] = sorted(inbound.found)   # the client can tell the user not to send card data
@@ -130,7 +137,7 @@ class ChatService:
         # A session belongs to the user who started it, not to the whole tenant: otherwise anyone in
         # the tenant who learns a session id could talk in it with that session's role and scopes.
         owner = self.worker.store.load(session_id)[1].get("session", {}).get("subject") or ""
-        if owner and not hmac.compare_digest(owner, p.subject):
+        if not owner or not p.subject or not hmac.compare_digest(owner, p.subject):
             raise Forbidden("session not found or not yours")
 
     # ------------------------------------------------------------------ control plane

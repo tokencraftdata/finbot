@@ -81,6 +81,7 @@ finbot/freshness.py      stale help pages, and help pages that disagree with the
 finbot/opsmetrics.py     repair, record-answer, refusal and handoff rates from the turn audit log
 finbot/untrusted.py      prompt-injection defences: normalise + screen, tool-result sanitising, spotlighting, leak canary
 finbot/provenance.py     value provenance: third-party text in tool results cannot vouch for a stated fact
+finbot/binding.py        claim binding: with several records in a turn, each stated value must come from its own record
 finbot/security_gateway.py tool-call decisions (schema, rules, approval), behaviour monitor, security events
 finbot/tenancy.py        request tenant scope; session data only through per-tenant credentials (IAM LeadingKeys)
 finbot/reconcile.py      reconciliation: tickets vs records, audit log vs committed turns, help-page index vs source
