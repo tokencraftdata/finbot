@@ -55,7 +55,7 @@ jobs:
       - uses: anchore/sbom-action@v0
         with: {image: "${{ vars.ECR_REGISTRY }}/finbot:${{ github.ref_name }}", format: spdx-json,
                output-file: sbom.spdx.json}
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with: {image-ref: "${{ vars.ECR_REGISTRY }}/finbot:${{ github.ref_name }}", severity: "HIGH,CRITICAL",
                exit-code: "1", ignore-unfixed: true}
       - id: push
