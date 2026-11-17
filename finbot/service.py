@@ -35,8 +35,11 @@ class BadRequest(Exception):
 class ChatService:
     def __init__(self, worker: Worker, verifier, control: ControlPlane, authorizer: Authorizer | None = None,
                  limiter: RateLimiter | None = None, revocations: Revocations | None = None,
-                 audit_path: str | None = None):
+                 audit_path: str | None = None, dispatcher=None):
         self.worker, self.verifier, self.control = worker, verifier, control
+        # inline: run the turn here; queue: enqueue it for a worker and wait for the commit (dispatch.py)
+        from .dispatch import InlineDispatcher
+        self.dispatch = dispatcher or InlineDispatcher(worker)
         self.authz = authorizer or Authorizer()
         self.limiter, self.revocations, self.audit_path = limiter, revocations, audit_path
 
@@ -68,17 +71,19 @@ class ChatService:
             return self._send(p, session_id, msg_id, text)
 
     def _send(self, p: Principal, session_id: str, msg_id: str, text: str) -> dict:
-        self._own(p, session_id)
+        saved = self._own(p, session_id)
+        # History and cached replies were produced under these permissions. Never replay them
+        # under a different authorization snapshot, even if the subject and tenant still match.
+        if (p.role != saved.get("role") or set(p.groups) != set(saved.get("user_groups", []))
+                or set(p.scopes) != set(saved.get("scopes") or [])):
+            raise Forbidden("session permissions changed; start a new session")
         if not MSG_ID.match(msg_id or ""):
             raise BadRequest("msg_id must be 8-64 chars of [A-Za-z0-9_-] (client-generated, reused on resend)")
         text = (text or "").strip()
         if not text or len(text) > MAX_TEXT:
             raise BadRequest(f"text must be 1-{MAX_TEXT} characters")
         text, inbound = dlp.scan(text)
-        # Role, groups and scopes come from this request's token, not from when the session started:
-        # a user whose access was narrowed since must not keep the old access in an old session.
-        current = {"role": p.role, "groups": list(p.groups), "scopes": list(p.scopes) or None}
-        result, outbound = dlp.scan(self.worker.handle(session_id, msg_id, text, principal=current))
+        result, outbound = dlp.scan(self.dispatch.run(p.tenant_id, session_id, msg_id, text))
         self._audit_dlp(p, session_id, msg_id, inbound, outbound)
         if inbound.found:
             result["dlp"] = sorted(inbound.found)   # the client can tell the user not to send card data
@@ -128,7 +133,7 @@ class ChatService:
                                                     "subject": subject})
         return {"revoked": {"jti": jti, "subject": subject}}
 
-    def _own(self, p: Principal, session_id: str) -> None:
+    def _own(self, p: Principal, session_id: str) -> dict:
         try:
             tenant = self.worker.store.tenant_of(session_id)
         except (KeyError, SessionExpired, TenantViolation):   # another tenant's session looks missing
@@ -136,9 +141,11 @@ class ChatService:
         self.authz.can_use_session(p, tenant)
         # A session belongs to the user who started it, not to the whole tenant: otherwise anyone in
         # the tenant who learns a session id could talk in it with that session's role and scopes.
-        owner = self.worker.store.load(session_id)[1].get("session", {}).get("subject") or ""
+        saved = self.worker.store.load(session_id)[1].get("session", {})
+        owner = saved.get("subject") or ""
         if not owner or not p.subject or not hmac.compare_digest(owner, p.subject):
             raise Forbidden("session not found or not yours")
+        return saved
 
     # ------------------------------------------------------------------ control plane
 

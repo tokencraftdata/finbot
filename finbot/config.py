@@ -79,6 +79,9 @@ class Settings:
 
     # Queue worker (SQS in production)
     queue_url: str = field(default_factory=lambda: _env("FINBOT_QUEUE_URL"))
+    # inline: the API runs turns itself (dev, one box); queue: the API enqueues and waits (dispatch.py)
+    dispatch: str = field(default_factory=lambda: _env("FINBOT_DISPATCH", "inline"))
+    dispatch_wait_s: float = field(default_factory=lambda: float(_env("FINBOT_DISPATCH_WAIT_S", "25")))
     max_receives: int = 5  # then dead-letter: a message that keeps failing needs a human
 
     # Knowledge read path: "index" (local BM25+dense JSON), "vector" (VectorKnowledge over
@@ -133,6 +136,10 @@ class Settings:
     telemetry: str = field(default_factory=lambda: _env("FINBOT_TELEMETRY", "none"))
     telemetry_path: str = field(default_factory=lambda: _env("FINBOT_TELEMETRY_PATH"))
     recap_requests: int = 8   # user requests carried into a fresh thread (each cut to 200 characters)
+
+    def __post_init__(self) -> None:
+        if self.store_provider == "dynamodb" and self.auth_mode == "jwks" and not self.tenant_role_arn:
+            raise ValueError("FINBOT_TENANT_ROLE_ARN is required for DynamoDB with production JWKS authentication")
 
     def resolved_model(self) -> str:
         if self.model:
