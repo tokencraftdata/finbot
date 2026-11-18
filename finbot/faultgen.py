@@ -144,6 +144,15 @@ def _domain_of(rid: str | None):
     return by_id(rid) if rid else None
 
 
+def _text_block(text: str):
+    """A text block the real SDK can send back in history (a SimpleNamespace is not JSON-serializable)."""
+    try:
+        from anthropic.types import TextBlock
+        return TextBlock(type="text", text=text)
+    except Exception:  # SDK not installed (offline tests)
+        return NS(type="text", text=text)
+
+
 class RecordFaultLLM:
     """Wraps a model. Corrupts each final answer (with probability `p`) with one fault from
     `families`, and with probability `persist` corrupts the repair draft again."""
@@ -196,7 +205,7 @@ class RecordFaultLLM:
             if not repair:
                 self._turn_family = fam
             self.injections.append(Injection(fam, marker, repair))
-            return NS(stop_reason="end_turn", content=[NS(type="text", text=new)])
+            return NS(stop_reason="end_turn", content=[_text_block(new)])
         return resp
 
     # ------------------------------------------------------------------ helpers
