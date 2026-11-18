@@ -11,7 +11,7 @@ deleted. Where to read further is in [README.md](README.md).
 do not support, and prompts cannot guarantee that. **Decision:** every draft passes a
 deterministic verifier chain against this turn's tool results (`verification.py`); one guided
 repair, then an answer built by code from the record, then "I won't guess".
-**Consequences:** strictness costs refusals (cut from 39.9% to 8.9% by the record-built answer)
+**Consequences:** strictness costs refusals (cut from 37 to 38% to 6 to 8% of turns by the record-built answer)
 and pattern checks can miss new wordings; facts never rest on the model.
 
 ### ADR-002 The agent is read-only; changes become tickets
