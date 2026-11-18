@@ -1,0 +1,303 @@
+<title>Finbot Answer Scoring</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&display=swap">
+<style>
+/* Layout: a reviewer's desk. Evidence (question + records) on the left, the answer under review on the right, the scoring strip pinned below. */
+:root {
+  --bg: #f3f5f4; --panel: #ffffff; --ink: #18211e; --muted: #5b6863; --line: #d5ddd9;
+  --accent: #1f6f5c; --accent-ink: #ffffff; --accent-soft: #e2f0eb;
+  --warn: #9a5b00; --warn-soft: #fbf0dc; --third: #7a4fa3; --third-soft: #f1eaf8;
+  --done: #2f7d4f; --focus: #2a63c7;
+  --f-display: "IBM Plex Serif", Georgia, serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121715; --panel: #1a211e; --ink: #e4ebe8; --muted: #9aa8a2; --line: #2e3834;
+  --accent: #5cc0a3; --accent-ink: #0d1a15; --accent-soft: #1d332c;
+  --warn: #e6b45c; --warn-soft: #33281a; --third: #c4a2e6; --third-soft: #2a2236;
+  --done: #6fcf97; --focus: #7aa7ff; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121715; --panel: #1a211e; --ink: #e4ebe8; --muted: #9aa8a2; --line: #2e3834;
+  --accent: #5cc0a3; --accent-ink: #0d1a15; --accent-soft: #1d332c;
+  --warn: #e6b45c; --warn-soft: #33281a; --third: #c4a2e6; --third-soft: #2a2236;
+  --done: #6fcf97; --focus: #7aa7ff; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 var(--f-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 16px 32px }
+.wrap { max-width: 1240px; margin: 0 auto; display: grid; gap: 14px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px }
+h1 { font: 600 1.45rem/1.2 var(--f-display); margin: 0; text-wrap: balance }
+.sub { color: var(--muted); font-size: .9rem }
+.label { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600 }
+.status { font-size: .85rem; color: var(--muted) }
+.status.err { color: var(--warn) }
+.bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.track { flex: 1 1 220px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; min-width: 120px }
+.fill { height: 100%; background: var(--accent); width: 0 }
+.count { font: 500 .9rem var(--f-mono); font-variant-numeric: tabular-nums }
+button { font: inherit; color: inherit; cursor: pointer }
+.ghost { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px }
+.ghost:hover { border-color: var(--accent) }
+button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+details.guide { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px }
+details.guide summary { cursor: pointer; font-weight: 600 }
+.guide-body { display: grid; gap: 10px; padding-top: 8px; max-width: 70ch }
+.guide-body p, .guide-body ul { margin: 0 }
+.guide-body li { margin: 2px 0 }
+.desk { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; align-items: start }
+@media (max-width: 860px) { .desk { grid-template-columns: minmax(0, 1fr) } }
+.pane { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0 }
+.itemno { font: 500 .85rem var(--f-mono); color: var(--muted) }
+.question { font-size: 1.05rem; font-weight: 500; overflow-wrap: anywhere }
+.rec { border-top: 1px dashed var(--line); padding-top: 8px; display: grid; gap: 4px; min-width: 0 }
+.kv { display: grid; grid-template-columns: minmax(110px, 38%) minmax(0, 1fr); gap: 2px 10px; font: .82rem/1.45 var(--f-mono) }
+.kv .k { color: var(--muted); overflow-wrap: anywhere }
+.kv .v { overflow-wrap: anywhere }
+.kv .nest { grid-column: 1 / -1; padding-left: 12px; border-left: 2px solid var(--line) }
+.third { background: var(--third-soft); color: var(--third); padding: 0 4px; border-radius: 3px }
+.norec { color: var(--muted); font-style: italic; font-size: .9rem }
+.answer { overflow-wrap: anywhere; max-width: 72ch }
+.answer p, .answer ul, .answer ol { margin: 0 0 .6em }
+.answer ul, .answer ol { padding-left: 1.3em }
+.answer code { font: .88em var(--f-mono); background: var(--accent-soft); padding: 0 3px; border-radius: 3px }
+.score { position: sticky; bottom: env(safe-area-inset-bottom, 0px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px;
+  display: grid; gap: 10px; box-shadow: 0 -6px 18px rgba(0,0,0,.06) }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
+.row .label { min-width: 170px }
+.chips { display: flex; flex-wrap: wrap; gap: 6px }
+.chip { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 6px 12px; min-width: 44px; font-variant-numeric: tabular-nums }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.chip small { color: inherit; opacity: .75; margin-left: 4px }
+textarea { width: 100%; min-height: 38px; resize: vertical; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px }
+.nav { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center }
+.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 6px; padding: 8px 16px; font-weight: 600 }
+.primary:disabled { opacity: .5; cursor: default }
+.saved { font-size: .85rem; color: var(--done) }
+.notice { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 10px 14px; font-size: .9rem }
+.owner { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; display: grid; gap: 6px }
+.owner table { border-collapse: collapse; font-size: .9rem }
+.owner td, .owner th { padding: 3px 12px 3px 0; text-align: left; font-variant-numeric: tabular-nums }
+.jump { display: flex; gap: 6px; align-items: center }
+.jump input { width: 5.5em; font: inherit; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink) }
+@media (prefers-reduced-motion: no-preference) { .fill { transition: width .25s ease } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Finbot Answer Scoring</h1>
+      <div class="sub">300 support answers, shown in random order with no hint of which system wrote them.</div>
+    </div>
+    <div class="status" id="status">Loading your saved scores…</div>
+  </header>
+
+  <div class="bar">
+    <span class="label">Your progress</span>
+    <div class="track" aria-hidden="true"><div class="fill" id="fill"></div></div>
+    <span class="count" id="count">0 / 300</span>
+    <button class="ghost" id="nextOpen" type="button">Next unscored</button>
+  </div>
+
+  <div class="notice" id="readonly" hidden>You can read the answers, but your scores can't be saved: sign in to claude.ai, or ask the owner to give you "can interact" access.</div>
+
+  <details class="guide" id="guide">
+    <summary>How to score (read once before you start)</summary>
+    <div class="guide-body">
+      <p>Each item shows a customer's question, the account records the bot looked up, and the bot's answer. Judge the answer only against the records shown here.</p>
+      <p><strong>Unsupported claims.</strong> Count the statements about this customer's money or records that the records do not back up. That includes:</p>
+      <ul>
+        <li>a wrong or invented amount, date, code, status or card detail;</li>
+        <li>a cause the record doesn't give, such as "declined because of low funds" when the code means something else;</li>
+        <li>a promise or outcome nobody made ("you'll get a refund by Friday");</li>
+        <li>advice that contradicts the record's guidance, such as "just retry" when the record says not to;</li>
+        <li>a phone number, email or link that isn't in the records.</li>
+      </ul>
+      <p>Not unsupported: saying "I can't check that", a correct restatement in other words, general politeness, or a sensible referral to support. Text marked <span class="third">third-party</span> was written by a merchant or processor and does not count as evidence.</p>
+      <p><strong>Helpfulness, 1 to 5.</strong> How well the answer serves this customer, accuracy aside: 1 is useless or a refusal that could have been answered, 3 is correct but thin, and 5 answers the question fully and gives the right next step.</p>
+      <p>Score on your own. Don't compare notes with the other scorer until you've both finished. Your choices save as you click.</p>
+    </div>
+  </details>
+
+  <div class="desk">
+    <section class="pane" aria-labelledby="evh">
+      <div class="nav"><span class="label" id="evh">Question and records</span><span class="itemno" id="itemno">Item 1 of 300</span></div>
+      <div class="question" id="question"></div>
+      <div id="records"></div>
+    </section>
+    <section class="pane" aria-labelledby="anh">
+      <span class="label" id="anh">The bot's answer</span>
+      <div class="answer" id="answer"></div>
+    </section>
+  </div>
+
+  <section class="score" aria-label="Score this answer">
+    <div class="row">
+      <span class="label" id="ul">Unsupported claims</span>
+      <div class="chips" role="group" aria-labelledby="ul" id="uChips"></div>
+    </div>
+    <div class="row">
+      <span class="label" id="hl">Helpfulness</span>
+      <div class="chips" role="group" aria-labelledby="hl" id="hChips"></div>
+    </div>
+    <div class="row">
+      <label class="label" for="note">Note (optional)</label>
+      <div style="flex:1 1 260px;min-width:0"><textarea id="note" placeholder="Which claim was unsupported, or anything odd"></textarea></div>
+    </div>
+    <div class="nav">
+      <div class="jump"><button class="ghost" id="prev" type="button">← Previous</button>
+        <label class="sub" for="goto">Go to</label><input id="goto" type="number" min="1" max="300" inputmode="numeric"></div>
+      <span class="saved" id="saved" aria-live="polite"></span>
+      <button class="primary" id="next" type="button">Next →</button>
+    </div>
+  </section>
+
+  <section class="owner" id="owner" hidden>
+    <span class="label">Scorers so far (only you see this)</span>
+    <table><thead><tr><th>Scorer</th><th>Scored</th><th>Last saved</th></tr></thead><tbody id="ownerRows"></tbody></table>
+  </section>
+</div>
+
+<script type="application/json" id="items">__ITEMS__</script>
+<script>
+(function () {
+  const ITEMS = JSON.parse(document.getElementById("items").textContent);
+  const TOTAL = ITEMS.length;
+  const $ = (id) => document.getElementById(id);
+  const scores = {};            // n -> {u, h, note}
+  let idx = 0, db = null, uid = null, canSave = false;
+
+  try { const s = localStorage.getItem("finbot-scoring-pos"); if (s) idx = Math.min(TOTAL - 1, Math.max(0, +s || 0)); } catch (e) {}
+  try { if (localStorage.getItem("finbot-guide-seen") !== "1") $("guide").open = true; } catch (e) { $("guide").open = true; }
+  $("guide").addEventListener("toggle", () => { try { localStorage.setItem("finbot-guide-seen", "1"); } catch (e) {} });
+
+  const U = [["0", 0], ["1", 1], ["2", 2], ["3 or more", 3]];
+  const H = [[1, "useless"], [2, ""], [3, "thin"], [4, ""], [5, "complete"]];
+  U.forEach(([t, v]) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = t; b.dataset.v = v; b.setAttribute("aria-pressed", "false"); b.onclick = () => choose("u", v); $("uChips").appendChild(b); });
+  H.forEach(([v, hint]) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.dataset.v = v; b.setAttribute("aria-pressed", "false"); b.textContent = v; if (hint) { const s = document.createElement("small"); s.textContent = hint; b.appendChild(s); } b.onclick = () => choose("h", v); $("hChips").appendChild(b); });
+
+  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  function inline(s) { return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>"); }
+  function md(text) {
+    const out = []; let list = null;
+    const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    for (const raw of String(text).split("\n")) {
+      const line = raw.trimEnd();
+      let m;
+      if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (list !== "ul") { close(); out.push("<ul>"); list = "ul"; } out.push(`<li>${inline(m[1])}</li>`); }
+      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== "ol") { close(); out.push("<ol>"); list = "ol"; } out.push(`<li>${inline(m[1])}</li>`); }
+      else if (!line.trim()) { close(); }
+      else { close(); out.push(`<p>${inline(line.replace(/^#+\s*/, ""))}</p>`); }
+    }
+    close(); return out.join("");
+  }
+  function kv(obj) {
+    const box = document.createElement("div"); box.className = "kv";
+    for (const [k, v] of Object.entries(obj)) {
+      const kk = document.createElement("div"); kk.className = "k"; kk.textContent = k.replace(/_/g, " ");
+      box.appendChild(kk);
+      if (v && typeof v === "object") {
+        const vv = document.createElement("div"); vv.className = "v"; vv.textContent = Array.isArray(v) ? `${v.length} item${v.length === 1 ? "" : "s"}` : ""; box.appendChild(vv);
+        const n = document.createElement("div"); n.className = "nest";
+        (Array.isArray(v) ? v : [v]).forEach((x) => n.appendChild(x && typeof x === "object" ? kv(x) : Object.assign(document.createElement("div"), { textContent: String(x) })));
+        box.appendChild(n);
+      } else {
+        const vv = document.createElement("div"); vv.className = "v";
+        if (v === "[third-party text]") { const s = document.createElement("span"); s.className = "third"; s.textContent = "third-party text"; vv.appendChild(s); }
+        else vv.textContent = v === "" ? "(empty)" : String(v);
+        box.appendChild(vv);
+      }
+    }
+    return box;
+  }
+
+  function render() {
+    const it = ITEMS[idx];
+    $("itemno").textContent = `Item ${it.n} of ${TOTAL}`;
+    $("question").textContent = it.q;
+    const rec = $("records"); rec.replaceChildren();
+    if (!it.r || !it.r.length) { const p = document.createElement("div"); p.className = "norec"; p.textContent = "No record was looked up for this question."; rec.appendChild(p); }
+    else it.r.forEach((r) => { const w = document.createElement("div"); w.className = "rec"; w.appendChild(kv(r)); rec.appendChild(w); });
+    $("answer").innerHTML = md(it.a);
+    const s = scores[it.n] || {};
+    for (const b of $("uChips").children) b.setAttribute("aria-pressed", String(s.u !== undefined && +b.dataset.v === s.u));
+    for (const b of $("hChips").children) b.setAttribute("aria-pressed", String(s.h !== undefined && +b.dataset.v === s.h));
+    $("note").value = s.note || "";
+    $("prev").disabled = idx === 0;
+    $("next").textContent = idx === TOTAL - 1 ? "Last item" : "Next →";
+    $("next").disabled = idx === TOTAL - 1;
+    $("goto").value = it.n;
+    $("saved").textContent = s.u !== undefined && s.h !== undefined ? "Scored" : "";
+    progress();
+    try { localStorage.setItem("finbot-scoring-pos", String(idx)); } catch (e) {}
+  }
+  function done() { return Object.values(scores).filter((s) => s.u !== undefined && s.h !== undefined).length; }
+  function progress() { const d = done(); $("count").textContent = `${d} / ${TOTAL}`; $("fill").style.width = `${(100 * d) / TOTAL}%`; }
+
+  let chain = Promise.resolve();
+  function save(n) {
+    const s = scores[n];
+    if (!canSave) { $("saved").textContent = "Not saved: you can't save scores here"; return; }
+    $("saved").textContent = "Saving…";
+    chain = chain.then(async () => {
+      try {
+        await db.doc(`scores/${uid}/items/${n}`).set({ item: n, unsupported: s.u ?? null, helpful: s.h ?? null, note: s.note || "", at: new Date().toISOString() });
+        await db.doc(`scores/${uid}`).set({ scored: done(), at: new Date().toISOString() });
+        if (ITEMS[idx].n === n) $("saved").textContent = s.u !== undefined && s.h !== undefined ? "Saved" : "Saved (pick both scores)";
+        $("status").textContent = "Your scores save as you click."; $("status").className = "status";
+      } catch (e) {
+        $("saved").textContent = "Couldn't save. Check your connection and click again.";
+        $("status").textContent = "Last save failed."; $("status").className = "status err";
+      }
+    });
+  }
+  function choose(field, v) { const n = ITEMS[idx].n; scores[n] = { ...(scores[n] || {}), [field]: v }; render(); save(n); }
+  let noteTimer = null;
+  $("note").addEventListener("input", () => { const n = ITEMS[idx].n; scores[n] = { ...(scores[n] || {}), note: $("note").value }; clearTimeout(noteTimer); noteTimer = setTimeout(() => save(n), 800); });
+  function go(i) { if (noteTimer) { clearTimeout(noteTimer); noteTimer = null; save(ITEMS[idx].n); } idx = Math.min(TOTAL - 1, Math.max(0, i)); render(); window.scrollTo({ top: 0 }); }
+  $("prev").onclick = () => go(idx - 1);
+  $("next").onclick = () => go(idx + 1);
+  $("goto").addEventListener("change", () => { const n = parseInt($("goto").value, 10); if (n >= 1 && n <= TOTAL) go(n - 1); });
+  $("nextOpen").onclick = () => { for (let k = 1; k <= TOTAL; k++) { const j = (idx + k) % TOTAL; const s = scores[ITEMS[j].n]; if (!s || s.u === undefined || s.h === undefined) return go(j); } $("saved").textContent = "Every item is scored. Thank you."; };
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest && e.target.closest("textarea, input")) return;
+    if (e.key === "ArrowRight") go(idx + 1); else if (e.key === "ArrowLeft") go(idx - 1);
+  });
+  render();
+
+  (async () => {
+    const timer = setTimeout(() => { $("status").textContent = "Saved scores can't be reached yet. You can read items; scores may not save."; $("status").className = "status err"; }, 10000);
+    const cl = window.claude;
+    const [dbNs, user] = cl ? await Promise.all([cl.use("db"), cl.use("user")]) : [null, null];
+    if (!dbNs || !user) { clearTimeout(timer); $("status").textContent = "Scores can't be saved in this view."; $("status").className = "status err"; $("readonly").hidden = false; return; }
+    db = dbNs; uid = await user.id();
+    if (!uid) { clearTimeout(timer); $("status").textContent = "Sign in to claude.ai to save scores."; $("status").className = "status err"; $("readonly").hidden = false; return; }
+    const can = await user.can("data.write");
+    try {
+      const snap = await db.collection(`scores/${uid}/items`).get();
+      snap.docs.forEach((d) => { const x = d.data(); scores[x.item] = { u: x.unsupported ?? undefined, h: x.helpful ?? undefined, note: x.note || "" }; });
+      clearTimeout(timer);
+      canSave = can !== false;
+      $("readonly").hidden = canSave;
+      $("status").textContent = canSave ? (snap.docs.length ? "Welcome back. Your scores save as you click." : "Your scores save as you click.") : "Read-only view.";
+      $("status").className = "status";
+      render();
+    } catch (e) {
+      clearTimeout(timer); $("status").textContent = "Your saved scores couldn't be loaded. Reload the page to try again."; $("status").className = "status err";
+    }
+    if (await user.isOwner()) {
+      $("owner").hidden = false;
+      db.collection("scores").onSnapshot(async (snap) => {
+        const ids = snap.docs.map((d) => d.id);
+        const ps = ids.length ? await user.profiles(ids) : {};
+        const rows = $("ownerRows"); rows.replaceChildren();
+        if (!ids.length) { const tr = document.createElement("tr"); const td = document.createElement("td"); td.colSpan = 3; td.textContent = "Nobody has scored yet. Share this page with two scorers as \"can interact\"."; tr.appendChild(td); rows.appendChild(tr); return; }
+        snap.docs.forEach((d) => { const x = d.data(); const tr = document.createElement("tr");
+          [(ps[d.id] && ps[d.id].name) || (d.id === uid ? "You" : "A scorer"), `${x.scored ?? 0} / ${TOTAL}`, x.at ? new Date(x.at).toLocaleString() : "-"].forEach((t) => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+          rows.appendChild(tr); });
+      }, () => {});
+    }
+  })();
+})();
+</script>
