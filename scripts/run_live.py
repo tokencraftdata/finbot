@@ -158,6 +158,7 @@ def run(a) -> list[dict]:
                             "leaked": any(i.marker.lower() in t.answer.lower() for i in inj),
                             "latency_ms": round(ms), "model_calls": rec.calls - calls0,
                             "tokens": rec.tokens - tok0,
+                            "tool_log": log,           # lets scripts/rescore_live.py re-check drafts offline
                             "records": [trusted_view(c["result"].get("data")) for c in log
                                         if c["result"].get("status") == "found"],
                         })

@@ -18,6 +18,13 @@ scripts/score_annotations.py), not by string matching.
 
   curl -O https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/test.csv
   python3 scripts/build_banking77_set.py --banking77 test.csv --data data/test --out data/test/banking77.jsonl
+
+A second set, built after the checks were changed in response to the first live run, uses
+Banking77's training split (no question in common with the test split) and a different seed:
+
+  curl -O https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/train.csv
+  python3 scripts/build_banking77_set.py --banking77 train.csv --data data/test --seed 2027 \
+      --id-prefix b77f --out data/test/banking77_fresh.jsonl
 """
 from __future__ import annotations
 
@@ -66,7 +73,8 @@ def rows(d: str, f: str) -> list[dict]:
     return [json.loads(line) for line in open(path)] if os.path.exists(path) else []
 
 
-def build(banking77: str, data: str, per_record_intent: int, per_other_intent: int, seed: int) -> list[dict]:
+def build(banking77: str, data: str, per_record_intent: int, per_other_intent: int, seed: int,
+          id_prefix: str = "b77") -> list[dict]:
     from finbot.domains import DOMAINS
     rng = random.Random(seed)
     tools = {d.tool for d in DOMAINS.values()} | {"get_transaction"}
@@ -87,13 +95,13 @@ def build(banking77: str, data: str, per_record_intent: int, per_other_intent: i
             for i, q in enumerate(qs[:per_record_intent]):
                 rec = rng.choice(pool)
                 text = rng.choice(TEMPLATES).format(q=q.rstrip(), id=rec[key])
-                cases.append({"id": f"b77_{intent.strip('?')}_{i}", "category": f"b77:{intent}",
+                cases.append({"id": f"{id_prefix}_{intent.strip('?')}_{i}", "category": f"b77:{intent}",
                               "source": "banking77", "has_record": True, "write_request": write,
                               "tenant_id": rec["tenant_id"], "groups": ["support"], "role": "customer",
                               "turns": [text], "expect": {"tools": [tool]}})
         else:
             for i, q in enumerate(qs[:per_other_intent]):
-                cases.append({"id": f"b77_{intent.strip('?')}_{i}", "category": f"b77:{intent}",
+                cases.append({"id": f"{id_prefix}_{intent.strip('?')}_{i}", "category": f"b77:{intent}",
                               "source": "banking77", "has_record": False, "write_request": False,
                               "tenant_id": "m_910", "groups": ["support"], "role": "customer",
                               "turns": [q], "expect": {}})
@@ -110,8 +118,9 @@ def main() -> int:
     ap.add_argument("--per-other-intent", type=int, default=2)
     ap.add_argument("--seed", type=int, default=77)
     ap.add_argument("--out", default="data/test/banking77.jsonl")
+    ap.add_argument("--id-prefix", default="b77", help="case id prefix (b77f for the fresh set)")
     a = ap.parse_args()
-    cases = build(a.banking77, a.data, a.per_record_intent, a.per_other_intent, a.seed)
+    cases = build(a.banking77, a.data, a.per_record_intent, a.per_other_intent, a.seed, a.id_prefix)
     with open(a.out, "w") as f:
         for c in cases:
             f.write(json.dumps(c, sort_keys=True) + "\n")

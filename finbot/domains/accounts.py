@@ -87,4 +87,5 @@ ACCOUNTS = register(Domain(
                       "opened_on", "restriction", "guidance"}),
     statuses={"active": "active", "frozen": "frozen", "closed": "closed", "restricted": "restricted"},
     open_statuses=frozenset(), policy=POLICY, reason_key=_reason, summary=_summary,
-    causes=CAUSES, cause_phrases=PHRASES))
+    causes=CAUSES, cause_phrases=PHRASES,
+    status_causes={"frozen": "account_frozen"}))   # "the account is frozen" on a frozen account is its status

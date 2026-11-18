@@ -34,15 +34,23 @@ CAUSE_PHRASES: dict[str, re.Pattern[str]] = {k: re.compile(v, re.I) for k, v in 
                     r"(wrong|incorrect) card number)\b",
     "security_code": rf"\b({_SEC} (mismatch|did ?n[o']t match|(is|was) (wrong|incorrect))|"
                      rf"(wrong|incorrect) {_SEC})\b",
-    "fraud": r"\b(suspected fraud|suspects? fraud|fraud (suspicion|check|block)|"
-             r"flagged (it |this |the payment )?as (fraud|fraudulent|suspicious))\b",
+    # A fraud check that passed, or 3-D Secure that "wasn't required", is not a cause: live drafts
+    # mention both routinely while explaining a different decline, so the phrase must say it failed.
+    "fraud": r"\b(suspected fraud|suspects? fraud|fraud (suspicion|block(ed)?)|blocked (it )?(as|for) fraud|"
+             r"flagged (it |this |the payment )?as (fraud|fraudulent|suspicious)|"
+             r"(failed|tripped|did ?n[o']t pass) (the |a |our |its )?fraud (check|screening)|"
+             r"fraud (check|screening) (failed|flagged|blocked|stopped|returned [\"'`]?block))\b",
     "limit": r"\b(exceed(s|ed)?|over|above|reached|hit) (the |its |their |a )?"
              r"((card|withdrawal|spending|daily|amount|frequency) )*limit\b",
     "issuer_unavailable": r"\b(issuer|issuing bank|bank) (was|is) (temporarily )?(unavailable|unreachable|offline)\b",
     "revoked": r"\b(revoked (the |their )?authori[sz]ation|revocation of authori[sz]ation|"
                r"cancell?ed the (subscription|recurring))\b",
     "risk_block": r"\b(blocked by (the merchant's |your |a |the )?(own )?risk|risk (rule|rules|settings) blocked)\b",
-    "three_ds": r"\b(3-?d ?secure|3ds)\b",
+    "three_ds": r"\b((3-?d ?secure|3ds)( authentication| verification| check| challenge| step)? "
+                r"(failed|was failed|did ?n[o']t (complete|succeed|pass)|was (abandoned|not completed)|"
+                r"returned [\"'`]?authentication_fail)|"
+                r"fail(ed|ure of)? (or abandoned )?(the )?(3-?d ?secure|3ds)|(3-?d ?secure|3ds) failure|"
+                r"abandoned (the )?(3-?d ?secure|3ds))",
     "address": r"\b(billing )?address (mismatch|did ?n[o']t match)\b",
     "timeout": r"\b(timed out|time-?out|did not respond in time)\b",
     "processor_error": r"\bprocessor (error|fault|failure)\b",
@@ -74,6 +82,8 @@ def reason_check(answer: str, tool_log: list[dict]) -> list[str]:
     supported = {KEY_CAUSE[k] for k in keys if k in KEY_CAUSE}
     if not supported:
         return []           # an unmapped failure: nothing to compare against
+    if "risk_block" in supported:
+        supported.add("fraud")   # the risk rule is a fraud screen: "the fraud check blocked it" is the same cause
     record_key = records[0].get("decline_code") or records[0].get("error") or "unknown"
     reasons = []
     for cause, pattern in CAUSE_PHRASES.items():
@@ -96,11 +106,25 @@ were been being have having does doing would could should might must will shall 
 when where whom whose also just only very more most much many some such same other another each every both
 either neither because since card cards payment payments transaction transactions charge charges account accounts
 bank banks issuer issuers customer customers merchant merchants request requests record records time day days
-money amount""".split())
+money amount it's didn't doesn't don't can't cannot wasn't isn't aren't weren't hasn't haven't hadn't won't
+shouldn't couldn't wouldn't still currently moment again likely anything something ending need needs
+cardholder cardholder's""".split())
+# A clause about the assistant itself ("because I only have read-only access", "since our documentation
+# doesn't cover it") explains what the bot can do, not why the record is in its state.
+_ABOUT_ASSISTANT = re.compile(r"^\s*(i|i'm|i've|we|we're|my|our (documentation|docs|help pages|knowledge base))\b",
+                              re.I)
+
+
+def _stem(w: str) -> str:
+    """Crude suffix stripping, enough for "released"/"release" and "reviews"/"review"."""
+    for suffix in ("'s", "ing", "ed", "es", "s", "d"):
+        if w.endswith(suffix) and len(w) - len(suffix) >= 4:
+            return w[: -len(suffix)]
+    return w
 
 
 def _content_words(text: str) -> set[str]:
-    return {w.strip("'-") for w in _WORD.findall(text.lower())} - _STOP
+    return {_stem(w.strip("'-")) for w in _WORD.findall(text.lower()) if w.strip("'-") not in _STOP} - _STOP
 
 
 def cause_clause_check(answer: str, tool_log: list[dict]) -> list[str]:
@@ -120,12 +144,14 @@ def cause_clause_check(answer: str, tool_log: list[dict]) -> list[str]:
         return []                       # help-page answers explain from the page; the citation check covers them
     keys = set().union(*(_keys(c["result"]["data"]) for c in found))
     supported = {KEY_CAUSE[k] for k in keys if k in KEY_CAUSE}
-    blob_words = set(_WORD.findall(trusted_blob(tool_log).lower().replace("_", " ")))
+    blob_words = {_stem(w.strip("'-")) for w in _WORD.findall(trusted_blob(tool_log).lower().replace("_", " "))}
     reasons = []
     for m in CAUSAL.finditer(answer):
         if _NEGATED_CAUSE.search(answer[max(0, m.start() - 12):m.start()]):
             continue                    # "not because of ...": not a claim
         clause = m.group(2)
+        if _ABOUT_ASSISTANT.search(clause):
+            continue
         if any(CAUSE_PHRASES[c].search(clause) for c in supported if c in CAUSE_PHRASES):
             continue
         if _content_words(clause) <= blob_words:

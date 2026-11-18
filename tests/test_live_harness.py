@@ -49,6 +49,29 @@ class CausesInOtherWords(unittest.TestCase):
         self.assertEqual(cause_clause_check("Surcharges are capped because of network rules.", kb), [])
 
 
+class LiveFoundGaps(unittest.TestCase):
+    """Gaps the live-model runs found that scripted faults could not."""
+
+    def test_markdown_codes_are_checked(self):
+        from finbot.guardrails import CODE
+        for text, code in (("**Decline code:** 61, processor", "61"), ("decline code **51** with", "51"),
+                           ("**Error:** 59", "59"), ("the decline code was 05", "05"), ("(code=54)", "54")):
+            self.assertEqual(CODE.findall(text), [code], text)
+
+    def test_passed_checks_are_not_causes(self):
+        from finbot.reasons import reason_check
+        for text in ("Declined with code 05. The fraud check passed with a score of 33, and 3DS wasn't required.",
+                     "Code 05: the issuer gave no reason. 3-D Secure authenticated."):
+            self.assertEqual(reason_check(text, log(TXN)), [], text)
+        self.assertTrue(reason_check("It was declined because of suspected fraud.", log(TXN)))
+        self.assertTrue(reason_check("It failed because 3-D Secure authentication failed.", log(TXN)))
+
+    def test_clauses_about_the_assistant_are_not_causes(self):
+        self.assertEqual(cause_clause_check("I can't cancel it, because I only have read-only access.", log(TXN)), [])
+        self.assertEqual(cause_clause_check("It was declined because the balance was too low.", log(TXN)),
+                         ["unverified_cause"])
+
+
 class Judge(unittest.TestCase):
     class LLM:
         def __init__(self, reply=None, error=None):
@@ -143,10 +166,14 @@ class OpenAICompat(unittest.TestCase):
 class Banking77Set(unittest.TestCase):
     def test_cases_use_records_that_exist(self):
         import json
-        path = os.path.join(ROOT, "data", "test", "banking77.jsonl")
-        with open(path) as f:
-            cases = [json.loads(line) for line in f]
-        self.assertGreater(len(cases), 200)
+        cases = []
+        for name in ("banking77.jsonl", "banking77_fresh.jsonl"):
+            with open(os.path.join(ROOT, "data", "test", name)) as f:
+                part = [json.loads(line) for line in f]
+            self.assertGreater(len(part), 200, name)
+            cases += part
+        first = {c["turns"][0] for c in cases if c["id"].startswith("b77_")}
+        self.assertFalse(first & {c["turns"][0] for c in cases if c["id"].startswith("b77f_")})
         from finbot.domains import find_ids
         ids = set()
         for f in os.listdir(os.path.join(ROOT, "data", "test")):
