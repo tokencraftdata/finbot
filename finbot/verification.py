@@ -13,6 +13,7 @@ new Verifier class, with no change to the turn pipeline.
 """
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -139,6 +140,22 @@ REPAIR_PROMPT = ("<verifier>Your previous answer was NOT shown to the user becau
 
 
 @dataclass
+class VerificationStep:
+    """Opt-in diagnostic snapshot; contains rejected drafts, never hidden model reasoning.
+
+    Consumers must restrict access and redact before displaying or persisting it. Normal
+    API responses and audit logs do not include these snapshots.
+    """
+    stage: str                 # draft | repair | fallback
+    attempt: int
+    answer: str
+    action: str
+    reasons: list[str]
+    focus: str | None
+    evidence: list[dict]        # exactly the evidence used for this check
+
+
+@dataclass
 class GateResult:
     action: str                 # allow | block
     answer: str                 # verified answer, or the fallback message
@@ -149,9 +166,19 @@ class GateResult:
 
 
 class HallucinationGate:
-    def __init__(self, chain: VerifierChain | None = None, repair_attempts: int = 1):
+    def __init__(self, chain: VerifierChain | None = None, repair_attempts: int = 1,
+                 observer: Callable[[VerificationStep], None] | None = None):
         self.chain = chain or VerifierChain([EvidenceVerifier()])
         self.repair_attempts = repair_attempts
+        self.observer = observer
+
+    def _check(self, stage: str, attempt: int, answer: str, log: list[dict], focus: str | None) -> GuardResult:
+        result = self.chain.check(answer, log, focus)
+        if self.observer is not None:
+            # Copy mutable data: observers cannot change verification or later evidence.
+            self.observer(VerificationStep(stage, attempt, answer, result.action,
+                                           list(result.reasons), focus, copy.deepcopy(log)))
+        return result
 
     def run(self, answer: str, tool_log: list[dict], focus: Callable[[], str | None],
             regenerate: Callable[[str], tuple[str, list[dict]]],
@@ -163,20 +190,20 @@ class HallucinationGate:
         tried when the model's answer still fails, and is verified like any other answer.
         With repair_attempts=0 a failed draft goes straight to it: no second model call."""
         log = list(tool_log)
-        g = self.chain.check(answer, log, focus())
+        g = self._check("draft", 0, answer, log, focus())
         if g.action == "allow":
             return GateResult("allow", answer, g.reasons, tool_log=log)
         first = g.reasons
-        for _ in range(self.repair_attempts):
+        for attempt in range(1, self.repair_attempts + 1):
             answer, retry_log = regenerate(REPAIR_PROMPT.format(reasons=", ".join(g.reasons)))
             log += retry_log
             # Verify against the repair's own tool results when it re-fetched, so a stale
             # earlier result cannot vouch for a claim the repair made.
-            g = self.chain.check(answer, retry_log or log, focus())
+            g = self._check("repair", attempt, answer, retry_log or log, focus())
             if g.action == "allow":
                 return GateResult("allow", answer, [f"repaired:{r}" for r in first], repaired=True, tool_log=log)
         built = fallback(log) if fallback else None
-        if built and self.chain.check(built, log, focus()).action == "allow":
+        if built and self._check("fallback", 0, built, log, focus()).action == "allow":
             return GateResult("allow", built, [f"records_only:{r}" for r in g.reasons],
                               records_only=True, tool_log=log)
         return GateResult("block", g.text, g.reasons, tool_log=log)
