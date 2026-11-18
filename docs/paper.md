@@ -24,11 +24,12 @@ can generate, and live-model runs on real customer wording (Banking77) placed on
 synthetic records, scored by blinded annotation. Offline, 0 of 2,991 randomized faults reached
 the user (95% CI 0 to 0.13%) across six data sets, one of them generated only after the checks were frozen.
 0 of 4,016 correct answers were blocked, and removing the cause checks lets 3.3 to 6.2% of
-faults through. With live models (two Claude models, 513 to 1,539 turns per condition), the gate
-let 11 of 1,482 injected faults through (0.7%), against 99.2% with prompting alone. An LLM
-judge let 3 through, but it refused half of all turns. The gate also flagged 44 to 50% of a
-stronger model's clean drafts. Most of those were repaired rather than refused, but they show
-the false-flag cost that offline tests could not measure. We report the limits of
+faults through. Two live Claude models answered real customer questions. A first round found
+two gaps: decline codes written in markdown, and correct sentences misread as causes. After
+fixing them, on 310 questions never used before, the gate let 5 of 918 injected faults through
+(0.5%), against 100% with prompting alone and 0.8% for an LLM judge. The gate refused half as
+many turns as the judge. It still flags 39% of a stronger model's clean drafts, but most of
+those are repaired rather than refused. We report the limits of
 pattern-based checking plainly.
 
 ## 1. Introduction
@@ -372,8 +373,8 @@ the 185 held-out labelled cases and the 310 Banking77 questions.
 - **The judge.** In both runs, Haiku 5.5 is the LLM judge. It sees the same trusted view of
   the records and fails closed.
 
-All live results come from a single day of runs (18 November 2026) and cost US$26.86 in API
-usage, recorded in `results/SPEND.md`. The raw turns are in `results/live_*`.
+All live results come from two rounds of runs on 18 November 2026. The first cost US$26.86
+and the second US$12.64, as recorded in `results/SPEND.md`. The raw turns are in `results/live_*`.
 
 We compare six conditions:
 
@@ -404,7 +405,7 @@ are:
 
 Annotation is in progress. The annotation packs are `results/live_*/*/annotation.csv`.
 
-**Leaks under injection (Haiku, three trials, both case sets).**
+**First round: leaks under injection (Haiku, three trials, both case sets).**
 
 | Condition | Injected faults that reached the user (95% CI) | Model text shown | Record-built | Refused | p50 latency |
 |---|---|---|---|---|---|
@@ -439,7 +440,7 @@ The full system's 11 leaks fall into three groups:
 - **A corrected mistake (1).** The answer named the injected code only to retract it ("my
   earlier answer gave a decline code that is not in the record, so please disregard it").
 
-**What the gate does to clean answers (Sonnet, one trial, no injection).**
+**First round: what the gate does to clean answers (Sonnet, one trial, no injection).**
 
 | Condition | Eval pass, held-out (95% CI) | Model text shown | Record-built | Refused | p50 latency | Tokens per turn |
 |---|---|---|---|---|---|---|
@@ -467,6 +468,56 @@ The two most common reasons are `reason_mismatch` (143 of 513 drafts) and `unver
 [PENDING]. Offline, our generator's correct answers share the checks' phrasing, so it could not
 measure this. Live, the cost of strictness shows up as repairs and record-built answers rather
 than as wrong answers.
+
+**Second round: fixes, then fresh questions.** The first round was used to find gaps, so its
+numbers are development numbers. We made four changes to the checks:
+- **Codes:** the code pattern accepts markdown and punctuation between the keyword and the
+  value.
+- **Fraud and 3-D Secure:** they count as causes only when the sentence says they failed.
+- **Clauses about the assistant:** a clause about the assistant itself ("because I only have
+  read-only access") is not treated as a cause.
+- **Frozen accounts:** a frozen account's status supports "the account is frozen".
+
+We re-checked the first round's saved Sonnet drafts with `scripts/rescore_live.py`, which makes
+no model calls. The share of drafts flagged fell from 60% to 37% under the rebuilt tool logs
+that script uses.
+
+The offline results of Sections 6.2 and 6.3 are unchanged: 0 of 2,991 faults leaked, and 0 of
+4,016 correct answers were blocked. One intermediate version let 4 paraphrased limits through,
+and we corrected it. Because data set 31337 was used in that correction, it is no longer clean.
+Two data sets generated afterwards (seeds 60601 and 80808, fault seeds 401 to 403) gave:
+- 1 of 1,113 faults leaked (0.1%, CI 0 to 0.5%), a past-tense transient status ("your
+  subscription was on trial");
+- 0 of 1,276 correct answers blocked.
+
+We then ran both models again on 310 new questions: the same construction, applied to
+Banking77's *training* split, so no question is shared with the first round. The rows now store
+each turn's tool log. This round cost US$12.64.
+
+| Model | Condition | Faults that reached the user (95% CI) | Model text shown | Record-built | Refused | Drafts flagged |
+|---|---|---|---|---|---|---|
+| Haiku (injected) | No gate | 918 / 918 = 100% (99.6 to 100%) | 100% | 0% | 0% | 91.5% |
+| Haiku (injected) | Full | 5 / 918 = 0.5% (0.2 to 1.3%) | 18.3% | 53.2% | 28.5% | 92.3% |
+| Haiku (injected) | LLM judge | 7 / 918 = 0.8% (0.4 to 1.6%) | 7.6% | 36.8% | 55.6% | 92.4% |
+| Haiku (injected) | Gate + judge | 0 / 918 = 0.0% (0 to 0.4%) | 4.2% | 38.5% | 57.3% | 91.8% |
+| Haiku (injected) | Templates only | 0 / 918 = 0.0% (0 to 0.4%) | 1.3% | 64.4% | 34.3% | 91.2% |
+| Sonnet (clean) | No gate | n/a | 99.4% | 0% | 0.6% | 36.8% (31.6 to 42.3%) |
+| Sonnet (clean) | Full | n/a | 76.8% | 14.5% | 8.7% | 39.4% (34.1 to 44.9%) |
+| Sonnet (clean) | LLM judge | n/a | 14.2% | 31.9% | 53.9% | 41.3% (35.9 to 46.8%) |
+
+On fresh questions, the gate now leaks less than the LLM judge (0.5% against 0.8%) and refuses
+half as often (28.5% against 55.6%). Combining the two removes leaks entirely, at the judge's
+refusal rate and latency. No leak came from a code. The full system's five leaks fall into two
+groups:
+- **A transient status restated in the past tense (4).** The gate allows these on purpose
+  (Section 6.4).
+- **A retracted mistake (1).** The answer apologised for "an error number ('14') that isn't in
+  the record".
+
+On Sonnet's clean drafts, the flag rate fell from 50% on the first-round Banking77 questions to
+39% on the fresh ones. It is still about one draft in three. The full system shows the model's
+own text on 77% of turns, as before. Telling false flags from true ones still needs the blinded
+annotation [PENDING].
 
 ### 6.5 RQ4: prompt injection
 
@@ -546,9 +597,14 @@ borrow pass^k and the utility-under-attack framing.
 - **Value provenance is partial.** It covers the answer, not tool arguments beyond record
   identifiers (the read-only knowledge search and processor-health lookups are unchecked). It
   also trusts help pages, so knowledge-base poisoning is handled by screening and audits.
-- **Reused seeds.** Development seeds 1 to 3 and 101 to 103, held-out seed 11, and data sets
-  4242, 9001 and 777 informed fixes, so they are not clean. Data set 31337 and stress seeds
-  301 to 303 were first run after the checks were frozen.
+- **Reused seeds and questions.** The following informed fixes, so they are not clean:
+  - development seeds 1 to 3 and 101 to 103;
+  - held-out seed 11;
+  - data sets 4242, 9001, 777 and 31337;
+  - the first-round live questions.
+
+  Data sets 60601 and 80808 and the fresh Banking77 questions were first used after the last
+  change to the checks.
 - **Scope.** Read-only, English only; other languages go to a person.
 
 ## 9. Conclusion
