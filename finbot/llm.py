@@ -12,18 +12,24 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace as NS
+from typing import TYPE_CHECKING, Literal, cast
+
+if TYPE_CHECKING:
+    from anthropic.types import ToolParam
 
 
 class ClaudeLLM:
     def __init__(self, provider: str, model: str, region: str = "", effort: str = "medium"):
         import anthropic  # lazy: pip install anthropic
+        self.client: anthropic.Anthropic | anthropic.AnthropicBedrockMantle
         # max_retries=0: the model orchestrator owns retries, breakers and failover
         # (finbot/models.py), instead of stacking SDK retries underneath it.
         if provider == "bedrock":
             self.client = anthropic.AnthropicBedrockMantle(aws_region=region or "us-east-1", max_retries=0)
         else:
             self.client = anthropic.Anthropic(max_retries=0)
-        self.model, self.effort = model, effort
+        self.model = model
+        self.effort = cast(Literal["low", "medium", "high", "xhigh", "max"], effort)
 
     def create(self, system: str, messages: list, tools: list[dict]):
         return self.client.messages.create(
@@ -32,7 +38,7 @@ class ClaudeLLM:
             # Stable system prompt + tool list first, cached; volatile state goes
             # into messages as a mid-conversation system message.
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            tools=tools,
+            tools=cast("list[ToolParam]", tools),
             messages=messages,
             output_config={"effort": self.effort},
         )
