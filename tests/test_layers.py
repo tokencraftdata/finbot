@@ -54,8 +54,8 @@ def two_model_engine(primary, backup):
 
 class Factories(unittest.TestCase):
     def test_unknown_provider_names_the_options(self):
-        with self.assertRaisesRegex(ValueError, "known: anthropic, bedrock, fake"):
-            LLM_PROVIDERS.create("openai", model="x")
+        with self.assertRaisesRegex(ValueError, "known: anthropic, bedrock, converse, fake, openai"):
+            LLM_PROVIDERS.create("palm", model="x")
 
     def test_duplicate_registration_refused(self):
         r = Registry("thing")

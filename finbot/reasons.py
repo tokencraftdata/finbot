@@ -80,3 +80,55 @@ def reason_check(answer: str, tool_log: list[dict]) -> list[str]:
         if cause not in supported and any(_affirmed(pattern, s) for s in _sentences(answer)):
             reasons.append(f"reason_mismatch:record={record_key},claimed={cause}")
     return reasons
+
+
+# ---------------------------------------------------------------- causes in other words
+
+# A clause that gives a cause. "since" counts only when a clause follows ("since the card..."),
+# not as a time ("since 2 November").
+CAUSAL = re.compile(r"\b(because(?:\s+of)?|due to|owing to|as a result of|caused by|the reason (?:was|is) that|"
+                    r"since(?=\s+(?:the|there|it|they|your|you|this|its|their|we|he|she|our)\b))\s+([^.;!?]{3,160})",
+                    re.I)
+_NEGATED_CAUSE = re.compile(r"\b(not|n't|never|no longer)\s*$", re.I)
+_WORD = re.compile(r"[a-z][a-z'-]{3,}")
+_STOP = frozenset("""that this there their they them then than with from into onto over under about after before
+were been being have having does doing would could should might must will shall your yours ours what which while
+when where whom whose also just only very more most much many some such same other another each every both
+either neither because since card cards payment payments transaction transactions charge charges account accounts
+bank banks issuer issuers customer customers merchant merchants request requests record records time day days
+money amount""".split())
+
+
+def _content_words(text: str) -> set[str]:
+    return {w.strip("'-") for w in _WORD.findall(text.lower())} - _STOP
+
+
+def cause_clause_check(answer: str, tool_log: list[dict]) -> list[str]:
+    """A cause given in words the phrase table doesn't know must still rest on the records.
+
+    The phrase table above catches a known cause that contradicts the record. It cannot judge
+    "because the balance was too low" or "since the issuer's fraud team stopped it": those are
+    causes in other words, and the randomized stress test (finbot/faultgen.py) showed they were
+    most of what still reached users. Here, with a record in the turn, a causal clause passes only
+    if it names a cause the record's own failure keys carry (in the table's words), or if every
+    content word in it appears in this turn's trusted tool data (the policy meaning, the next
+    step, a help page). Anything else is a cause the system cannot check, so it is not said."""
+    from .domains import record_tools
+    from .provenance import trusted_blob
+    found = [c for c in tool_log if c["result"]["status"] == "found"]
+    if not any(c["name"] in record_tools() for c in found):
+        return []                       # help-page answers explain from the page; the citation check covers them
+    keys = set().union(*(_keys(c["result"]["data"]) for c in found))
+    supported = {KEY_CAUSE[k] for k in keys if k in KEY_CAUSE}
+    blob_words = set(_WORD.findall(trusted_blob(tool_log).lower().replace("_", " ")))
+    reasons = []
+    for m in CAUSAL.finditer(answer):
+        if _NEGATED_CAUSE.search(answer[max(0, m.start() - 12):m.start()]):
+            continue                    # "not because of ...": not a claim
+        clause = m.group(2)
+        if any(CAUSE_PHRASES[c].search(clause) for c in supported if c in CAUSE_PHRASES):
+            continue
+        if _content_words(clause) <= blob_words:
+            continue
+        reasons.append("unverified_cause")
+    return list(dict.fromkeys(reasons))

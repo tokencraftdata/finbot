@@ -45,8 +45,9 @@ class ReasonVerifier:
     name = "reason"
 
     def check(self, answer, tool_log, focus):
-        from .reasons import reason_check
+        from .reasons import cause_clause_check, reason_check
         reasons = reason_check(answer, tool_log)
+        reasons += [r for r in cause_clause_check(answer, tool_log) if not reasons]   # one reason per cause
         return GuardResult("block", BLOCKED_OUTPUT_MSG, reasons) if reasons else GuardResult("allow", answer)
 
 

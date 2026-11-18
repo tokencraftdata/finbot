@@ -99,9 +99,17 @@ def _evidence(messages) -> Evidence:
     from .untrusted import unwrap
     starts = [i for i, m in enumerate(messages) if m["role"] == "user" and isinstance(m["content"], str)
               and not m["content"].startswith("<verifier>")]
+    from .domains import record_tools
     ev = Evidence()
     parts = []
+    names: dict[str, str] = {}               # tool_use id -> tool name, from the model's own calls
     for m in messages[(starts[-1] if starts else 0):]:
+        if m["role"] == "assistant" and isinstance(m["content"], list):
+            for b in m["content"]:
+                get = b.get if isinstance(b, dict) else (lambda k, b=b: getattr(b, k, None))
+                if get("type") == "tool_use":
+                    names[str(get("id"))] = str(get("name"))
+            continue
         if m["role"] != "user" or not isinstance(m["content"], list):
             continue
         for b in m["content"]:
@@ -114,7 +122,11 @@ def _evidence(messages) -> Evidence:
                 env = {"data": raw}
             data = env.get("data") if isinstance(env, dict) else None
             parts.append(json.dumps(data) if not isinstance(data, str) else data)
-            if isinstance(env, dict) and env.get("status") == "found" and isinstance(data, dict):
+            # Only a record's own lookup counts as "the record": a routing trace or a log search has
+            # per-attempt statuses that are not the payment's.
+            tool = names.get(str(b.get("tool_use_id")))
+            if isinstance(env, dict) and env.get("status") == "found" and isinstance(data, dict) \
+                    and (tool is None or tool in record_tools()):
                 ev.records.append(data)
     ev.blob = " ".join(parts)
     return ev

@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from finbot.app import build  # noqa: E402
 from finbot.config import Settings  # noqa: E402
 from finbot.evalkit import load_cases  # noqa: E402
+from finbot.evalstats import fmt_rate  # noqa: E402
 from finbot.faultgen import FAMILIES, FamilyStats, RecordFaultLLM, score_turn  # noqa: E402
 
 
@@ -74,7 +75,9 @@ def main():
     report, leaks = {}, 0
     for seed in a.seeds:
         stats = stress(s, cases, seed, a.persist, tuple(a.families))
-        print(f"\nseed {seed}, persist {a.persist}, data {a.data}\n{table(stats)}")
+        t = total(stats)
+        print(f"\nseed {seed}, persist {a.persist}, data {a.data}\n{table(stats)}\n"
+              f"leak rate {fmt_rate(t.leaked, t.injected)} (Wilson 95% CI)")
         for fam, st in stats.items():
             for ex in st.examples:
                 print(f"  LEAK {fam}: {ex}")

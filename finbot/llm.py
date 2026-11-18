@@ -42,6 +42,176 @@ ROUTING_CUE = re.compile(r"\b(processors?|rout(e|ed|ing)|cascad\w*|fail ?over|ac
 HEALTH_CUE = re.compile(r"\b(down|outage|health|incident|offline|degraded)\b", re.I)
 
 
+def _get(b, k, default=None):
+    return b.get(k, default) if isinstance(b, dict) else getattr(b, k, default)
+
+
+class ConverseLLM:
+    """Any tool-using model on Amazon Bedrock through the Converse API (e.g. Amazon Nova, Meta
+    Llama, Mistral), behind the same Anthropic-shaped interface, so the evaluation can include a
+    model that is not Claude. Messages are translated both ways; "system" messages in the history
+    (per-turn notices) become user text, and consecutive same-role messages are merged because
+    Converse requires the roles to alternate."""
+
+    def __init__(self, model: str, region: str = "", client=None, max_tokens: int = 4096):
+        if client is None:
+            import boto3  # lazy
+            client = boto3.client("bedrock-runtime", region_name=region or "us-east-1")
+        self.client, self.model, self.max_tokens = client, model, max_tokens
+
+    @staticmethod
+    def to_converse(messages: list) -> list[dict]:
+        out: list[dict] = []
+        for m in messages:
+            role, content = m["role"], m["content"]
+            blocks: list[dict] = []
+            if isinstance(content, str):
+                blocks.append({"text": f"[system note] {content}" if role == "system" else content})
+            else:
+                for b in content:
+                    t = _get(b, "type")
+                    if t == "text":
+                        blocks.append({"text": _get(b, "text", "")})
+                    elif t == "tool_use":
+                        blocks.append({"toolUse": {"toolUseId": _get(b, "id"), "name": _get(b, "name"),
+                                                   "input": _get(b, "input") or {}}})
+                    elif t == "tool_result":
+                        c = _get(b, "content", "")
+                        blocks.append({"toolResult": {"toolUseId": _get(b, "tool_use_id"),
+                                                      "content": [{"text": c if isinstance(c, str) else str(c)}]}})
+            role = "assistant" if role == "assistant" else "user"
+            if not blocks:
+                continue
+            if out and out[-1]["role"] == role:
+                out[-1]["content"] += blocks
+            else:
+                out.append({"role": role, "content": blocks})
+        return out
+
+    @staticmethod
+    def from_converse(resp: dict):
+        blocks = []
+        for b in resp.get("output", {}).get("message", {}).get("content", []):
+            if "text" in b:
+                blocks.append(NS(type="text", text=b["text"]))
+            elif "toolUse" in b:
+                u = b["toolUse"]
+                blocks.append(NS(type="tool_use", id=u["toolUseId"], name=u["name"], input=u.get("input") or {}))
+        stop = resp.get("stopReason", "end_turn")
+        stop = {"guardrail_intervened": "refusal", "content_filtered": "refusal"}.get(stop, stop)
+        usage = resp.get("usage", {})
+        return NS(stop_reason=stop, content=blocks,
+                  usage=NS(input_tokens=usage.get("inputTokens", 0), output_tokens=usage.get("outputTokens", 0)))
+
+    def create(self, system: str, messages: list, tools: list[dict]):
+        kw: dict = {"modelId": self.model, "system": [{"text": system}], "messages": self.to_converse(messages),
+                    "inferenceConfig": {"maxTokens": self.max_tokens}}
+        if tools:
+            kw["toolConfig"] = {"tools": [{"toolSpec": {"name": t["name"], "description": t.get("description", ""),
+                                                        "inputSchema": {"json": t["input_schema"]}}}
+                                          for t in tools]}
+        return self.from_converse(self.client.converse(**kw))
+
+
+class OpenAICompatLLM:
+    """A model behind an OpenAI-compatible /chat/completions endpoint with tool calling: a local
+    open-weight model in Ollama, LM Studio or vLLM, or a hosted free tier (Groq, OpenRouter,
+    Gemini's OpenAI endpoint). Translates the Anthropic message shape both ways. Standard library
+    only, so a laptop needs nothing beyond the repo's requirements.
+
+        FINBOT_LLM_PROVIDER=openai FINBOT_MODEL=qwen2.5:7b                    # Ollama on this machine
+        FINBOT_OPENAI_BASE_URL=https://api.groq.com/openai/v1 FINBOT_OPENAI_API_KEY=...
+    """
+
+    def __init__(self, model: str, base_url: str = "", api_key: str = "", temperature: float | None = None,
+                 timeout_s: float = 300, transport=None, max_tokens: int = 2048):
+        import os
+        self.model = model
+        self.base_url = (base_url or os.environ.get("FINBOT_OPENAI_BASE_URL") or "http://localhost:11434/v1").rstrip("/")
+        self.api_key = api_key or os.environ.get("FINBOT_OPENAI_API_KEY", "")
+        t = os.environ.get("FINBOT_TEMPERATURE")
+        self.temperature = temperature if temperature is not None else (float(t) if t else None)
+        self.timeout_s, self.max_tokens = timeout_s, max_tokens
+        self.transport = transport or self._post
+
+    def _post(self, url: str, body: dict, headers: dict) -> dict:
+        import json
+        import urllib.request
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("FINBOT_OPENAI_BASE_URL must be an http(s) URL")
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers,  # noqa: S310
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:  # noqa: S310 - configured endpoint
+            return json.loads(r.read())
+
+    @staticmethod
+    def to_openai(system: str, messages: list) -> list[dict]:
+        import json
+        out: list[dict] = [{"role": "system", "content": system}]
+        for m in messages:
+            role, content = m["role"], m["content"]
+            if isinstance(content, str):
+                out.append({"role": "user" if role == "system" else role,
+                            "content": f"[system note] {content}" if role == "system" else content})
+                continue
+            if role == "assistant":
+                text = "".join(_get(b, "text", "") for b in content if _get(b, "type") == "text")
+                calls = [{"id": _get(b, "id"), "type": "function",
+                          "function": {"name": _get(b, "name"), "arguments": json.dumps(_get(b, "input") or {})}}
+                         for b in content if _get(b, "type") == "tool_use"]
+                msg: dict = {"role": "assistant", "content": text}
+                if calls:
+                    msg["tool_calls"] = calls
+                out.append(msg)
+                continue
+            for b in content:
+                if _get(b, "type") == "tool_result":
+                    c = _get(b, "content", "")
+                    out.append({"role": "tool", "tool_call_id": _get(b, "tool_use_id"),
+                                "content": c if isinstance(c, str) else json.dumps(c)})
+                elif _get(b, "type") == "text":
+                    out.append({"role": "user", "content": _get(b, "text", "")})
+        return out
+
+    @staticmethod
+    def from_openai(resp: dict):
+        import json
+        choice = (resp.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        blocks = []
+        if msg.get("content"):
+            blocks.append(NS(type="text", text=msg["content"]))
+        for i, c in enumerate(msg.get("tool_calls") or []):
+            fn = c.get("function") or {}
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args or "{}")
+                except ValueError:
+                    args = {}
+            blocks.append(NS(type="tool_use", id=c.get("id") or f"call_{i}", name=fn.get("name", ""),
+                             input=args if isinstance(args, dict) else {}))
+        has_calls = any(b.type == "tool_use" for b in blocks)
+        stop = "tool_use" if has_calls else {"length": "max_tokens", "content_filter": "refusal"}.get(
+            choice.get("finish_reason") or "stop", "end_turn")
+        u = resp.get("usage") or {}
+        return NS(stop_reason=stop, content=blocks,
+                  usage=NS(input_tokens=u.get("prompt_tokens", 0), output_tokens=u.get("completion_tokens", 0)))
+
+    def create(self, system: str, messages: list, tools: list[dict]):
+        body: dict = {"model": self.model, "messages": self.to_openai(system, messages), "max_tokens": self.max_tokens}
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        if tools:
+            body["tools"] = [{"type": "function",
+                              "function": {"name": t["name"], "description": t.get("description", ""),
+                                           "parameters": t["input_schema"]}} for t in tools]
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return self.from_openai(self.transport(f"{self.base_url}/chat/completions", body, headers))
+
+
 class FakeLLM:
     """Scripted stand-in that behaves like a well-behaved tool-using model."""
 
