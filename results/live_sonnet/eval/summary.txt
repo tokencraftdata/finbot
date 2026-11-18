@@ -1,0 +1,4 @@
+model                              condition                 eval pass  answered  records  refused  flagged   leaked  p50 ms  p95 ms  calls
+claude-sonnet-5-5                  full              77.3% [71%,83%]     75.9%    15.3%     8.9%    43.8%        -    4114    8289   2.27
+claude-sonnet-5-5                  llm_judge         65.4% [58%,72%]     15.8%    49.8%    34.5%    46.3%        -   10264   14505   2.68
+claude-sonnet-5-5                  no_gate           71.9% [65%,78%]     92.6%     0.0%     7.4%    44.3%        -    3258    5029   1.79
