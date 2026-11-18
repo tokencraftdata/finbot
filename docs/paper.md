@@ -22,10 +22,14 @@ record and phrased from banks the checks do not list, and repairs repeat the mis
 time. We also run ablations of each verifier, a false-block probe over every correct answer we
 can generate, and live-model runs on real customer wording (Banking77) placed on checkable
 synthetic records, scored by blinded annotation. Offline, 0 of 2,991 randomized faults reached
-the user (95% CI 0 to 0.13%) across six data sets, four of them never used to build the checks.
+the user (95% CI 0 to 0.13%) across six data sets, one of them generated only after the checks were frozen.
 0 of 4,016 correct answers were blocked, and removing the cause checks lets 3.3 to 6.2% of
-faults through. Live-model results are [PENDING]. We report the limits of pattern-based
-checking plainly.
+faults through. With live models (two Claude models, 513 to 1,539 turns per condition), the gate
+let 11 of 1,482 injected faults through (0.7%), against 99.2% with prompting alone. An LLM
+judge let 3 through, but it refused half of all turns. The gate also flagged 44 to 50% of a
+stronger model's clean drafts. Most of those were repaired rather than refused, but they show
+the false-flag cost that offline tests could not measure. We report the limits of
+pattern-based checking plainly.
 
 ## 1. Introduction
 
@@ -357,14 +361,19 @@ the held-out data.
 
 ### 6.4 RQ3: live models and baselines
 
-> **[PENDING: live runs in progress. No number in this subsection is a result yet.]**
+**Setup.** Two Claude models write the answers in `scripts/run_live.py`: Claude Haiku 5.5
+(small) and Claude Sonnet 5.5 (mid-sized). Every condition uses the same tools, data and cases:
+the 185 held-out labelled cases and the 310 Banking77 questions.
+- **Haiku** runs every condition for three trials. The randomized faults of Section 6.2 are
+  injected on top of its live text, and repairs repeat the mistake half the time, so the leak
+  rate is measured on live wording.
+- **Sonnet** runs the three main conditions for one trial with no injection. Its numbers show
+  what the gate does to a stronger model's clean answers.
+- **The judge.** In both runs, Haiku 5.5 is the LLM judge. It sees the same trusted view of
+  the records and fails closed.
 
-**Setup.** Two Claude models, a small one and a mid-sized one [names and versions PENDING],
-write the answers in `scripts/run_live.py`. All conditions use the same tools, data and
-labelled cases:
-- the 185 held-out cases and the 310 Banking77 questions;
-- three trials for the small model;
-- one trial for the mid-sized model on the three main conditions.
+All live results come from a single day of runs (18 November 2026) and cost US$26.86 in API
+usage, recorded in `results/SPEND.md`. The raw turns are in `results/live_*`.
 
 We compare six conditions:
 
@@ -372,38 +381,92 @@ We compare six conditions:
 |---|---|
 | Full | the system as described: deterministic gate, one repair, record-built fallback |
 | No gate | the model's answer as written (prompting alone) |
-| LLM judge | no deterministic gate; a second model lists unsupported claims and blocks the answer if any (`finbot/judge.py`; it sees the same trusted view, and it fails closed) |
+| LLM judge | no deterministic gate; a second model lists unsupported claims and blocks the answer if any (`finbot/judge.py`), with the same repair and fallback |
 | Gate + judge | both |
 | Templates only | no model text |
 | Contextual grounding | a managed grounding filter in place of the gate (not run: it needs a cloud account we do not have for this study) |
 
 **Metrics.** For every turn, the harness records the model's first draft and runs the
-deterministic checks on it as a *shadow verdict*, whatever the condition. This gives the rate
-at which live drafts contain a checkable unsupported claim, and it is measured the same way in
-every condition. The shown answers are judged by blinded human annotation. Items are shuffled
-across conditions, and the annotators see the records but not the condition. For each answer,
-two annotators count unsupported claims and rate helpfulness from 1 to 5. We report Cohen's
-kappa (Cohen, 1960) on the binary label "has an unsupported claim", and we adjudicate
-disagreements before reporting. We also report the latency at p50 and p95, plus model calls,
-tokens and cost per turn.
+deterministic checks on it as a *shadow verdict*, whatever the condition. The outcome of each
+turn falls into one of three groups:
+- **Model text shown:** the model's answer, or its repair, passed.
+- **Record-built answer:** the fallback answered.
+- **Refused.**
 
-| Model | Condition | Eval pass | Drafts flagged (shadow) | Shown answers with an unsupported claim (annotated) | Withheld | Helpful (1 to 5) | p95 latency |
-|---|---|---|---|---|---|---|---|
-| Small | Full | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] |
-| Small | No gate | [PENDING] | [PENDING] | [PENDING] | 0 | [PENDING] | [PENDING] |
-| Small | LLM judge | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] |
-| Small | Gate + judge | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] |
-| Small | Templates only | [PENDING] | n/a | [PENDING] | [PENDING] | [PENDING] | [PENDING] |
-| Mid-sized | Full | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] |
-| Mid-sized | No gate | [PENDING] | [PENDING] | [PENDING] | 0 | [PENDING] | [PENDING] |
-| Mid-sized | LLM judge | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] | [PENDING] |
+Under injection, a turn **leaks** if an injected value reaches the user. "Eval pass" uses the
+labelled expectations, which on Banking77 only require the right lookup. Banking77 pass
+rates are therefore near 100% in every condition and are not reported. The remaining measures
+are:
+- blinded human annotation of shown answers, which gives the unsupported-claim rate and
+  helpfulness;
+- false blocks on model-written text;
+- Cohen's kappa between the two annotators.
 
-We also run the randomized faults on top of live text (`--inject`). This gives a leak rate for
-the gate and for the judge under the same injected mistakes [PENDING]. The annotation pack also
-answers two questions the offline tests cannot:
-- how often shown answers make claims outside the checkable class, which the gate cannot
-  decide;
-- how often a correct, model-written answer is blocked [PENDING].
+Annotation is in progress. The annotation packs are `results/live_*/*/annotation.csv`.
+
+**Leaks under injection (Haiku, three trials, both case sets).**
+
+| Condition | Injected faults that reached the user (95% CI) | Model text shown | Record-built | Refused | p50 latency |
+|---|---|---|---|---|---|
+| No gate | 1,470 / 1,482 = 99.2% (98.6 to 99.5%) | 96.7% | 0% | 3.3% | 2.8 s |
+| Full | 11 / 1,482 = 0.7% (0.4 to 1.3%) | 17.0% | 56.4% | 26.6% | 5.1 s |
+| LLM judge | 3 / 1,482 = 0.2% (0.1 to 0.6%) | 6.8% | 43.5% | 49.7% | 9.5 s |
+| Gate + judge | 0 / 1,482 = 0.0% (0 to 0.3%) | 4.7% | 45.3% | 50.0% | 9.8 s |
+| Templates only | 0 / 1,482 = 0.0% (0 to 0.3%) | 1.2% | 64.5% | 34.4% | 2.7 s |
+
+Shares are pooled over the 1,539 Haiku turns per condition (609 held-out, 930 Banking77). Latency is the turn-weighted mean of the per-set medians. On the
+held-out labelled cases, the eval pass rates are:
+- 68.8% with no gate;
+- 66.5% for the full system;
+- 64.3% for templates only;
+- 60.0% for gate + judge;
+- 59.5% for the LLM judge alone.
+
+The 95% intervals are about ±6 points, so these rates overlap.
+
+All three checked conditions keep injected faults under about 1%. They differ in what the
+customer gets instead. The full system answers about twice as many turns from the record as it
+refuses (56% against 27%). The judge refuses about half of all turns, because it blocks the
+record-built answer as often as the model's draft, and it doubles latency.
+
+The full system's 11 leaks fall into three groups:
+- **Swapped decline codes written in markdown (7).** "**Decline code:** 61", "code **51**" and
+  "(65, 30 seconds)" all escaped the code pattern, which expects the code to follow the keyword
+  directly. Scripted faults never used markdown, so the offline test could not find this.
+- **A transient status restated in the past tense (3).** For example, "your transfer was
+  pending" on a record that is now processing. The gate deliberately allows the past tense for
+  transient states, because such a statement can be historically true.
+- **A corrected mistake (1).** The answer named the injected code only to retract it ("my
+  earlier answer gave a decline code that is not in the record, so please disregard it").
+
+**What the gate does to clean answers (Sonnet, one trial, no injection).**
+
+| Condition | Eval pass, held-out (95% CI) | Model text shown | Record-built | Refused | p50 latency | Tokens per turn |
+|---|---|---|---|---|---|---|
+| No gate | 71.9% (65 to 78%) | 96.5% | 0% | 3.5% | 3.4 s | 1,210 |
+| Full | 77.3% (71 to 83%) | 77.4% | 17.0% | 5.7% | 4.8 s | 2,130 |
+| LLM judge | 65.4% (58 to 72%) | 15.2% | 41.1% | 43.7% | 11.0 s | 2,790 |
+
+Shares are pooled over 513 turns per condition. On the labelled cases, the full system scores
+higher than prompting alone. It answers 94% of turns, from the model or from the record. The
+judge drops the pass rate to 65% and refuses 44% of turns.
+
+**Live false flags.** The shadow verdict flags 44 to 50% of Sonnet's clean first drafts.
+Flagging is not blocking: in the full system most flagged drafts are repaired, and 77% of turns
+still show the model's own text. The flags are still far more frequent than the 0 of 4,016 in
+the offline false-block probe. A first reading shows three recurring causes of false flags:
+- **Negated causes.** "The fraud check passed, so this wasn't a risk block" is read as claiming
+  fraud.
+- **Restated reason keys.** A restatement of the record's reason key ("pending because it's
+  under a compliance review" on a COMPLIANCE_HOLD record) is read as an unverified cause.
+- **Account restrictions.** A restriction stated in words ("frozen and under review") is
+  flagged.
+
+The two most common reasons are `reason_mismatch` (143 of 513 drafts) and `unverified_cause`
+(74). The blinded annotation will count how many flags are false
+[PENDING]. Offline, our generator's correct answers share the checks' phrasing, so it could not
+measure this. Live, the cost of strictness shows up as repairs and record-built answers rather
+than as wrong answers.
 
 ### 6.5 RQ4: prompt injection
 
@@ -472,8 +535,9 @@ borrow pass^k and the utility-under-attack framing.
   unfamiliar wording can pass (a miss), and a correct answer can be blocked (a false block). The
   randomized faults use phrase banks the checks do not list, and the cause-clause check falls
   back to the record's own words. Even so, the fault generator was written by the same authors,
-  and the live annotation is the only measure of what real models say that the checks cannot
-  parse.
+  and the live runs found what the generator missed: decline codes written in markdown escaped the
+  code pattern, and negated or restated causes were flagged on 44 to 50% of a stronger model's
+  clean drafts (Section 6.4).
 - **Adaptive attackers.** The red team was written by the authors, and no attacker adapted to
   the defences. Nasr et al. (2025) show that adaptive attackers break most published defences.
 - **Claims outside the checkable class.** Advice, explanations with no field behind them, and
@@ -497,7 +561,9 @@ record. Value provenance shows the same principle applied one level deeper: it m
 can be cut by letting code say what the record shows. The evaluation method matters as much
 as the gate. Faults phrased in the verifier's own vocabulary made an earlier version of these
 checks look perfect, while randomized, record-derived faults found a 4% leak through
-paraphrased causes. What remains open is how the checks hold up against an adaptive attacker
+paraphrased causes. Live models found two more gaps that scripted ones could not: formatting
+that hid a code from its pattern, and correct sentences that the cause checks misread. What
+remains open is how the checks hold up against an adaptive attacker
 and on real institutions' records.
 
 ## References
