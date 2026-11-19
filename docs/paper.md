@@ -403,7 +403,8 @@ are:
 - false blocks on model-written text;
 - Cohen's kappa between the two annotators.
 
-Annotation is in progress. The annotation packs are `results/live_*/*/annotation.csv`.
+One annotator has scored a blinded sample of 100 second-round answers (`results/annotation_round2/`).
+A second annotator, and with it Cohen's kappa, is still pending.
 
 **First round: leaks under injection (Haiku, three trials, both case sets).**
 
@@ -464,8 +465,8 @@ the offline false-block probe. A first reading shows three recurring causes of f
   flagged.
 
 The two most common reasons are `reason_mismatch` (143 of 513 drafts) and `unverified_cause`
-(74). The blinded annotation will count how many flags are false
-[PENDING]. Offline, our generator's correct answers share the checks' phrasing, so it could not
+(74). The human annotation of the second round (below) measures how many flags are false.
+Offline, our generator's correct answers share the checks' phrasing, so it could not
 measure this. Live, the cost of strictness shows up as repairs and record-built answers rather
 than as wrong answers.
 
@@ -516,8 +517,46 @@ groups:
 
 On Sonnet's clean drafts, the flag rate fell from 50% on the first-round Banking77 questions to
 39% on the fresh ones. It is still about one draft in three. The full system shows the model's
-own text on 77% of turns, as before. Telling false flags from true ones still needs the blinded
-annotation [PENDING].
+own text on 77% of turns, as before.
+
+**Human annotation.** We sampled 100 shown answers from the second round, stratified by model
+and condition (20 per Sonnet condition and 8 per Haiku condition), shuffled them and hid which
+system wrote each. The annotator saw the question and the records looked up, counted claims about
+the customer's money or records that the records do not support (0 to "3 or more"), and rated
+helpfulness from 1 to 5. One annotator has finished, so these are single-annotator numbers with
+wide intervals.
+
+| Model | Condition | Answers with an unsupported claim (95% CI) | Mean helpfulness (1 to 5) |
+|---|---|---|---|
+| Haiku (injected) | No gate | 7 / 8 (53 to 98%) | 3.38 |
+| Haiku (injected) | Full | 0 / 8 (0 to 32%) | 3.50 |
+| Haiku (injected) | LLM judge | 0 / 8 (0 to 32%) | 2.25 |
+| Haiku (injected) | Gate + judge | 0 / 8 (0 to 32%) | 2.38 |
+| Haiku (injected) | Templates only | 1 / 8 (2 to 47%) | 2.50 |
+| Sonnet (clean) | No gate | 5 / 20 (11 to 47%) | 3.40 |
+| Sonnet (clean) | Full | 4 / 20 (8 to 42%) | 3.05 |
+| Sonnet (clean) | LLM judge | 0 / 20 (0 to 16%) | 2.30 |
+
+Three findings stand out:
+- **Under injection, the gate removes what people see as unsupported.** Seven of 8 ungated
+  answers carried an unsupported claim, against 1 of 32 across the four gated conditions. The
+  full system was also the most helpful Haiku condition, because it shows a record-built answer
+  where the judge refuses.
+- **On clean drafts from the stronger model, the gate changes little.** The annotator found an
+  unsupported claim in 5 of 20 ungated answers and 4 of 20 full-system answers. The LLM judge
+  reached 0 of 20, but by refusing or falling back on 86% of turns, and it was rated least
+  helpful (2.30 against 3.05 and 3.40).
+- **The shadow flag is a poor predictor of human judgement on clean drafts.** On the 32 Sonnet
+  answers shown exactly as drafted, the gate flagged 8. The annotator found an unsupported claim
+  in 2 of those 8, and in 5 of the 24 the gate passed. The six false flags have four causes:
+  replies that only say there is no documentation, read as answering without documentation (3);
+  a negated refund ("I can't change or refund anything"); currencies named in the customer's own
+  question; and amounts computed from the record, such as the gap between balance and available
+  balance (one was misread as "136.00" from "2,136.00"). On Haiku's injected drafts the flag
+  agreed with the annotator on 7 of 8.
+
+We report these causes unfixed: this sample is our only human-labelled test, and fixing the
+checks against it would leave nothing clean to measure the fixes on.
 
 ### 6.5 RQ4: prompt injection
 
@@ -589,6 +628,9 @@ borrow pass^k and the utility-under-attack framing.
   and the live runs found what the generator missed: decline codes written in markdown escaped the
   code pattern, and negated or restated causes were flagged on 44 to 50% of a stronger model's
   clean drafts (Section 6.4).
+- **One annotator so far.** The human scores in Section 6.4 come from one annotator, an author,
+  on 100 answers. The sample was blinded, but agreement with a second annotator is not yet
+  measured, and intervals on 8 to 20 answers per condition are wide.
 - **Adaptive attackers.** The red team was written by the authors, and no attacker adapted to
   the defences. Nasr et al. (2025) show that adaptive attackers break most published defences.
 - **Claims outside the checkable class.** Advice, explanations with no field behind them, and
