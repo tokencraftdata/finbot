@@ -17,6 +17,7 @@ from finbot.rollout import Metrics, decide, metrics_from_audit  # noqa: E402
 def load(name):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "scripts", f"{name}.py"))
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod          # dataclasses in the script look their module up while it loads
     spec.loader.exec_module(mod)
     return mod
 

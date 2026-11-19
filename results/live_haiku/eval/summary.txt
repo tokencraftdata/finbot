@@ -1,0 +1,6 @@
+model                              condition                 eval pass  answered  records  refused  flagged   leaked  p50 ms  p95 ms  calls
+claude-haiku-5-5                   full              66.5% [60%,73%]     15.3%    58.9%    25.8%    85.9%     0.7%    4902    6875   2.79
+claude-haiku-5-5                   gate_plus_judge   60.0% [53%,67%]      3.8%    51.9%    44.3%    85.6%     0.0%    9474   12902   2.77
+claude-haiku-5-5                   llm_judge         59.5% [53%,66%]      6.2%    49.8%    44.0%    85.4%     0.2%    9199   12536   2.75
+claude-haiku-5-5                   no_gate           68.8% [63%,75%]     92.4%     0.0%     7.6%    85.2%    98.2%    2569    3542   1.80
+claude-haiku-5-5                   template_only     64.3% [57%,71%]      1.0%    63.2%    35.8%    85.1%     0.0%    2498    3579   1.80

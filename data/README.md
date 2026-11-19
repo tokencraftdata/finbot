@@ -108,3 +108,17 @@ python3 scripts/generate_synthetic.py --split test --seed <new> --out /tmp/finbo
 ```
 
 All of these runs use the offline scripted model. They test the pipeline, tools and guards, not the language quality of a live model.
+
+## Banking77 questions (data/test/banking77.jsonl)
+
+310 cases whose wording comes from the Banking77 test split (Casanueva, Temčinas, Gerz,
+Henderson and Vulić, "Efficient Intent Detection with Dual Sentence Encoders", NLP4ConvAI 2020;
+https://github.com/PolyAI-LDN/task-specific-datasets), licensed CC-BY-4.0. The questions are
+unchanged except that 208 of them have a synthetic record id from this split added (for
+intents a record can answer, such as `declined_card_payment` or `pending_transfer`); the other
+102 are kept as written. Built by `scripts/build_banking77_set.py` with seed 77.
+
+`data/test/banking77_fresh.jsonl` has 310 more cases built the same way from the Banking77
+**training** split (seed 2027, ids `b77f_`). It shares no question with the set above. It was
+built after the checks were changed in response to the first live run, so it is the clean
+live test set.

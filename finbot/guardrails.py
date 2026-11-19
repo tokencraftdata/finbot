@@ -146,11 +146,15 @@ class BedrockGuardrail:
 # ------------------------------------------------------------------ evidence guard
 
 AMOUNT = re.compile(r"\b\d+\.\d{2}\b")
-CODE = re.compile(r"\b(?i:code|decline code|response code|error|reason)\s*[\"']?([A-Z0-9][A-Z0-9_]{1,31})\b")
+# Markdown and light punctuation between the keyword and the value ("**Decline code:** 61",
+# "code **51**", "error was 59") were how a live model's swapped codes escaped this pattern.
+CODE = re.compile(r"\b(?i:code|decline code|response code|error|reason)"
+                  r"(?:\s*[:*_`\"'(=-]+\s*|\s+(?i:was|is|of)\s+)*\s*([A-Z0-9][A-Z0-9_]{1,31})\b")
 # Record fields whose whole value is a code. A stated code must equal one of them; finding "05"
 # somewhere in the data (a date, an amount) is not evidence for "code 05".
 CODE_FIELDS = frozenset({"decline_code", "error", "code", "final_code", "reason_key", "return_code", "reason_code",
-                         "processor_response", "restriction", "response_code"})
+                         "processor_response", "restriction", "response_code", "auth_code", "status_reason",
+                         "denial_reason"})
 URL = re.compile(r"https?://[^\s)\]>\"']+")
 # Outcome words for a card payment. Found missing by the randomized stress test (finbot/faultgen.py):
 # "was accepted", "has cleared", "processed successfully", "was turned down", "bounced".

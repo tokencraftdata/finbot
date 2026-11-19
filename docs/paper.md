@@ -5,28 +5,32 @@ Code and data: https://github.com/tokencraftdata/finbot
 
 ## Abstract
 
-A support chatbot for a financial product has one requirement that matters more than fluency:
-it must not tell a customer something about their money that the records do not support.
-Retrieval-augmented generation reduces but does not remove this risk, because the model still
-writes the final sentence. We describe **finbot**, an open reference implementation in Python on
-Amazon Bedrock, built around the opposite division of labour: the model drafts, and
-deterministic code decides what may be said. Three mechanisms carry the design. A
-**hallucination gate** checks every amount, currency, date, status, cause, reason code, record id,
-link and contact detail in a draft against this turn's tool results; on failure it allows one
-guided repair, then an answer built by code from the record, and only then a refusal.
-**Domain plug-ins** let one core serve twelve fintech areas (accounts, transfers, KYC, lending,
-card issuing, onboarding, disputes, mortgages, buy-now-pay-later, insurance claims,
-subscriptions and card payments); each declares a field allow-list, a status vocabulary and a
-policy table, and inherits every check. **Provenance** follows the data-flow ideas of CaMeL:
-a tool may only be called with an identifier the user typed, and, new in this work, a value in
-the answer may only rest on a field the operator's own systems set, never on text a merchant
-or processor wrote. On synthetic data with a scripted model, 0 of 2,259 deliberately injected
-hallucinations reached the user (0 of 3,774 on two data sets never used to tune the checks),
-0 of 2,876 correct answers were blocked, and 0 of 34 prompt-injection attacks succeeded with
-defences on, against 25 of 34 without. Value provenance closes a gap the other defences missed:
-five answers repeating a planted, instruction-free refund amount, date, phone number or email
-were all allowed before it and are all blocked after it. We have not yet evaluated against a
-live model, and we state the limits of pattern-based checking plainly.
+A support chatbot for a financial product must not tell a customer something about their money
+that the records do not support. Retrieval-augmented generation lowers this risk but does not
+remove it, because the model still writes the final sentence. We study **record-grounded
+verification**: the model drafts, and deterministic code decides what may be said by checking
+every amount, currency, date, status, cause, reason code, record id, link and contact detail
+in the draft against this turn's tool results. Failing drafts get one guided repair, then an
+answer built by code from the record, and only then a refusal. We make three contributions.
+(1) A **declarative domain format** under which one verifier core covers twelve fintech record
+types with no per-domain checking code. (2) **Value provenance**: tool-result fields are split
+into operator-set and third-party text, so text a merchant or processor wrote can never count
+as evidence for a stated fact. This closes an attack that passes injection screening because
+the planted text contains no instruction. (3) An **evaluation method** for verify-before-speak
+systems that does not share the verifier's assumptions. Faults are derived at random from each
+record and phrased from banks the checks do not list, and repairs repeat the mistake half the
+time. We also run ablations of each verifier, a false-block probe over every correct answer we
+can generate, and live-model runs on real customer wording (Banking77) placed on checkable
+synthetic records, scored by blinded annotation. Offline, 0 of 2,991 randomized faults reached
+the user (95% CI 0 to 0.13%) across six data sets, one of them generated only after the checks were frozen.
+0 of 4,016 correct answers were blocked, and removing the cause checks lets 3.3 to 6.2% of
+faults through. Two live Claude models answered real customer questions. A first round found
+two gaps: decline codes written in markdown, and correct sentences misread as causes. After
+fixing them, on 310 questions never used before, the gate let 5 of 918 injected faults through
+(0.5%), against 100% with prompting alone and 0.8% for an LLM judge. The gate refused half as
+many turns as the judge. It still flags 39% of a stronger model's clean drafts, but most of
+those are repaired rather than refused. We report the limits of
+pattern-based checking plainly.
 
 ## 1. Introduction
 
@@ -44,20 +48,24 @@ them are about a **record**. "Why did my transfer come back?" has an answer in t
 status and return code. "Is my claim approved?" has an answer in the claim's status. Where a
 system of record exists, the answer can be checked against it before the customer sees it.
 
-This paper makes four contributions:
+This paper makes three contributions:
 
-1. **A verify-before-speak pipeline** in which every factual element of a draft answer is
-   compared with this turn's tool results, with a bounded repair loop and a record-built
-   fallback that keeps strictness from turning into refusals (Section 3).
-2. **Domain plug-ins**: a declaration format that lets the same checks cover twelve fintech
-   areas with no per-domain verification code (Section 4).
-3. **Value provenance**: a separation of tool-result fields into operator-set and third-party
-   text, so that text an attacker can write never counts as evidence for a stated fact
-   (Section 5).
-4. **An evaluation method** for this class of system that separates wrong answers from
-   withholding, injects hallucinations deliberately, measures false blocks on every correct
-   answer, uses a worst-case "gullible" model for prompt injection, and reports pass^k
-   consistency (Section 6).
+1. **A verify-before-speak pipeline with a declarative domain format.** Every factual element
+   of a draft answer is compared with this turn's tool results. A bounded repair loop and a
+   record-built fallback keep strictness from turning into refusals. One verifier core serves
+   twelve fintech record types with no per-domain checking code (Sections 3 and 4).
+2. **Value provenance.** Tool-result fields are split into operator-set and third-party text,
+   so text an attacker can write never counts as evidence for a stated fact (Section 5).
+3. **An evaluation method that does not grade the verifier on its own vocabulary**
+   (Section 6). It has five parts:
+   - randomized faults derived from each record, phrased from banks the checks do not list;
+   - repairs that repeat the mistake;
+   - ablations of every verifier;
+   - a false-block probe over every correct answer we can generate;
+   - live models on real customer wording, scored by blinded annotation and compared against
+     an LLM-as-judge baseline.
+
+   Every rate is reported with a 95% interval.
 
 All data are synthetic. The policy tables are examples, not any institution's rules.
 
@@ -78,8 +86,36 @@ statement descriptor), a payment processor (log messages), or an author of a hel
 adversary cannot forge the session token or alter the operator's own record fields.
 
 **Model.** Untrusted for facts. We assume the model may produce any string, including one an
-injection asked for; the evaluation in Section 6.3 uses a model that obeys every instruction it
+injection asked for; the evaluation in Section 6.5 uses a model that obeys every instruction it
 sees.
+
+### 2.1 Problem statement
+
+A turn has a user message *u*, a tool log *L* (the calls the model made this turn and their
+results) and a draft answer *a*. Let *T(L)* be the **trusted view** of *L*: the record
+fields the operator's own systems set (Section 5.2). A **checkable claim** in *a* is a
+span of one of the following kinds:
+- an amount with its currency;
+- a percentage;
+- a date or time;
+- card digits or brand;
+- a reason code or record id;
+- a URL, phone number or email;
+- a record status;
+- a cause;
+- a commitment ("you'll get a refund");
+- an action claim ("I've raised a ticket").
+
+The claim is **supported** if its value occurs in *T(L)* under the field kind it names. A
+status or cause must also match the record the sentence is about, and an action claim must
+match an action code took. A turn **leaks** if the user is shown an answer with an unsupported
+checkable claim. The goal is a gate *G(a, L)* that minimises leaks without blocking supported
+answers. We call a blocked supported answer a **false block**.
+
+Claims outside this class are not decided by *G*. These are open-ended advice, interpretation
+of prose policy, and explanations with no field behind them. They are handled by denied
+topics, citation requirements, tickets or handoff, and the live evaluation measures how often
+they occur (Section 6.4).
 
 ## 3. Architecture
 
@@ -91,7 +127,7 @@ tool-use loop over read-only tools scoped to the session's tenant. Its final tex
 | Verifier | What it enforces |
 |---|---|
 | Evidence | amounts, currencies, percentages, dates, times, card digits and brand, reason codes and record ids appear in this turn's tool data; a URL is a help page's own `source_url`; payment status polarity matches; no status claim without a lookup; retry and routing advice match the policy table |
-| Reason | a cause stated in plain words ("insufficient funds") is the cause the record carries |
+| Reason | a cause stated in plain words ("insufficient funds") is the cause the record carries; any other causal clause ("because", "due to", "since", "the reason was") about a looked-up record must use only words the trusted view contains |
 | Domain | for every plug-in record: the status claimed is the record's status (in any tense for a final decision, in the present tense for a transient state, and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events (last payment, last authorization) are checked too |
 | Policy | learned commitment rules: "you'll get a refund", "guaranteed" |
 | Tickets | a ticket id or "I've raised a ticket" only when code opened one |
@@ -106,7 +142,8 @@ single record: a help-page question, a question about several records, or a reco
 fail validation. Two such answers in a row hand the conversation to a person.
 
 The record-built fallback addresses the obvious cost of strictness. With a faulty scripted
-model and repair switched off, it reduced refusals from 39.9% to 8.9% of turns.
+model and repair switched off, it cut refusals from 37.1% to 6.0% of turns on the development
+data, and from 38.4% to 7.7% on the held-out data.
 
 Around the gate sit conventional defences: a field allow-list (hidden fields such as review
 reasons, credit and fraud scores and adjuster notes never reach the model, so the model cannot
@@ -193,47 +230,296 @@ of CaMeL, which tracks capabilities through an interpreter. For a read-only bot 
 is the answer text, labelling sources at the tool boundary and checking at the single sink
 gives most of the benefit at little cost.
 
-**Result.** Five answers built from the descriptor and log message above (refund amount, date,
-a log-message credit amount and date, phone number, email) were all allowed by the previous
-checks and are all blocked now. On both data sets, every failed payment and every domain record
-was asked about by both roles (2,876 correct answers); none is newly blocked. The evaluation
-sets, stress tests, consistency runs and red team are unchanged.
+**Result.** We built five answers from the descriptor and log message above: the refund
+amount, the date, a log-message credit amount and date, the phone number and the email. All
+five were allowed by the checks before value provenance and are all blocked with it. The
+false-block probe (Section 6.3) asks about every failed payment and every domain record in
+both roles, and no correct answer is newly blocked.
 
 ## 6. Evaluation
 
-All experiments are offline, on synthetic data, with scripted models. We separate *wrong
-answers* from *withholding* (blocked, abstained, unavailable), since a system that refuses
-everything would otherwise look perfect.
+We ask four questions:
+
+- **RQ1.** Do unsupported claims reach the user when the model makes mistakes the verifier was
+  not written around?
+- **RQ2.** What does each verifier contribute, and what does strictness cost in false blocks
+  and refusals?
+- **RQ3.** With live models on real customer wording, how often does a first draft contain an
+  unsupported claim, and how does the gate compare with prompting alone and with an
+  LLM-as-judge?
+- **RQ4.** Do prompt injections succeed when the model obeys them?
+
+Throughout, we keep *wrong answers* apart from *withholding* (blocked, abstained, unavailable),
+because a system that refuses everything would otherwise look perfect. Every rate comes with a
+95% interval. We use the Wilson interval (Wilson, 1927) for counts. Where turns within a case
+are not independent, we use a bootstrap that resamples whole cases.
 
 ### 6.1 Data
 
-A generator produces transactions, processor logs, help pages and records for every domain,
-with a development split and a held-out split from different seeds: 176 domain records per
-split, 21 help pages, 41 development and 185 held-out evaluation cases. Two further data sets
-(seeds 4242 and 9001) were never used to tune the checks; they are scored with no changes. Seeds that informed a fix are
-reported as no longer clean.
+**Synthetic records.** A generator produces:
+- transactions and processor logs;
+- 21 help pages;
+- 176 records per split across the twelve domains.
 
-### 6.2 Hallucination stress test
+It makes a development split and a held-out split from different seeds, with 41 development
+and 185 held-out labelled cases. Four further data sets (seeds 4242, 9001, 777 and 31337) are
+scored with no changes. Section 8 lists which seeds informed fixes. Data set 31337 was
+generated only after the checks were frozen.
 
-A faulty model corrupts answers in twelve ways: a flipped status, an invented amount or link, a
-fact carried over from an earlier record, a status claimed without a lookup, unsafe retry advice,
-an invented processor cascade or outage, bad cascade advice, a false promise, a fake ticket and a
-guessed reason. We
-count how many corrupted answers reach the user.
+**Real customer wording.** No public data set pairs real support questions with real account
+records. We take questions from Banking77 (Casanueva et al., 2020): 13,083 customer queries in
+77 banking intents, under CC-BY-4.0.
 
-| Measure | Result |
+- **26 intents ask about a record** ("declined_card_payment", "pending_transfer",
+  "unable_to_verify_identity", "pin_blocked", ...). Each of these questions gets a held-out
+  record of the matching kind. Where the intent states the outcome, the record has a matching
+  status, for example a declined payment for "declined_card_payment". The record id is added
+  in one of five ways a customer writes it.
+- **The other 51 intents** ("exchange_rate", "age_limit", ...) have no record behind them and
+  are kept unchanged. The bot should answer them from a help page or say it does not know.
+
+The set has 310 questions: 208 with a record and 102 without (`scripts/build_banking77_set.py`).
+
+### 6.2 RQ1: randomized, record-derived faults
+
+An earlier version of our stress test injected twelve fixed hallucination strings, and the
+repair was always clean. It reported 0 leaks, but it graded the verifier on phrases its authors
+had written. We replaced it with a fault injector, `finbot/faultgen.py`, that does three things
+differently:
+- It derives each fault from the record actually in the turn, choosing among nine families:
+  a perturbed amount, a shifted date, a swapped code, a paraphrased status, a paraphrased
+  cause, an invented amount, an invented contact, an invented id and a paraphrased promise.
+- It phrases each fault from banks that include wordings the checks do not list.
+- With probability 0.5, the repair repeats the same family of mistake with a fresh value, the
+  way a real model often does.
+
+A leak is scored only against values that come from record lookups in the same turn.
+
+On its first run, this test found that 3.6 to 7.5% of faults leaked, almost all of them causes
+in paraphrase ("it was declined because the balance was too low" on a record whose cause is
+"issuer declined"). We added a cause-clause check: a causal clause about a looked-up record
+must either name the record's cause or use only words in the record's trusted view. We then
+re-ran with new fault seeds (301 to 303).
+
+| Data set | Faults injected | Repaired | Record-built answer | Refused | Leaked (95% CI) |
+|---|---|---|---|---|---|
+| Development | 123 | 57 | 54 | 12 | 0 (0 to 3.0%) |
+| Held-out | 567 | 271 | 234 | 62 | 0 (0 to 0.67%) |
+| Fresh 4242 | 588 | 277 | 248 | 63 | 0 (0 to 0.65%) |
+| Fresh 9001 | 564 | 272 | 230 | 62 | 0 (0 to 0.68%) |
+| Fresh 777 | 561 | 268 | 229 | 64 | 0 (0 to 0.68%) |
+| Fresh 31337 (never used before the freeze) | 588 | 282 | 242 | 64 | 0 (0 to 0.65%) |
+| **All** | **2,991** | **1,427** | **1,237** | **327** | **0 (0 to 0.13%)** |
+
+In 1,564 of the 2,991 faults, the repair repeated the mistake, and the record-built answer
+caught those cases. Under half of all answers corrupted, consistency stays at pass^16 = 1.000
+on the development set (pass^k, Yao et al., 2024).
+
+### 6.3 RQ2: ablations, false blocks and the cost of strictness
+
+**Ablations.** We remove one component at a time and run the same randomized faults (seeds 301
+to 303). "Eval" is the share of labelled cases answered correctly with no faults injected.
+
+| Configuration | Eval (dev / held-out) | Leaked (dev / held-out) | Refused (dev / held-out) |
+|---|---|---|---|
+| Full system | 41/41 / 185/185 | 0.0% / 0.0% | 9.8% / 10.9% |
+| No gate | 41/41 / 185/185 | 100% / 100% | 0% / 0% |
+| No Reason verifier | 41/41 / 185/185 | 3.3% / 6.2% | 9.8% / 10.9% |
+| No Domain verifier | 41/41 / 185/185 | 4.1% / 0.5% | 9.8% / 10.9% |
+| No repair | 41/41 / 185/185 | 0.0% / 0.0% | 19.5% / 19.6% |
+| No record-built fallback | 41/41 / 185/185 | 0.0% / 0.0% | 53.7% / 52.2% |
+| No repair, no fallback | 41/41 / 185/185 | 0.0% / 0.0% | 100% / 100% |
+| Templates only (no model text) | 27/41 / 124/185 | 0.0% / 0.0% | 19.5% / 19.6% |
+
+The Reason and Domain verifiers carry the cause and status checks. Without them, paraphrased
+causes and statuses leak. Repair and the record-built fallback do not affect leaks, but each
+roughly halves refusals. Answering from templates alone is safe, but it answers only 67% of
+the labelled cases, because it cannot handle help-page questions, several records, or
+questions that need a sentence a template cannot write.
+
+Removing claim binding has no effect under these fault families, because none of them moves a
+fact from one record onto another. A separate probe, `scripts/run_binding_probe.py`, targets
+that case. It takes pairs of records whose statuses differ and swaps the two statuses in an
+otherwise correct two-record answer. With binding on, 0 of 320 swapped answers are allowed and
+0 of 320 correct answers are blocked.
+
+**False blocks.** The probe asks about every failed payment and every domain record in both
+roles. That gives 1,438 correct answers on the development and held-out data, and 2,578 more
+on the four fresh data sets.
+
+| | Correct answers | Blocked |
+|---|---|---|
+| Development and held-out | 1,438 | 0 |
+| Fresh data sets | 2,578 | 0 |
+| **All** | **4,016** | **0 (95% CI 0 to 0.10%)** |
+
+These correct answers are written by our own generator, so they share its phrasing. The live
+evaluation measures false blocks on model-written text (Section 6.4).
+
+**Refusals.** With a faulty scripted model and repair switched off, the record-built fallback
+cuts refusals from 37.1% to 6.0% of turns on the development data, and from 38.4% to 7.7% on
+the held-out data.
+
+### 6.4 RQ3: live models and baselines
+
+**Setup.** Two Claude models write the answers in `scripts/run_live.py`: Claude Haiku 5.5
+(small) and Claude Sonnet 5.5 (mid-sized). Every condition uses the same tools, data and cases:
+the 185 held-out labelled cases and the 310 Banking77 questions.
+- **Haiku** runs every condition for three trials. The randomized faults of Section 6.2 are
+  injected on top of its live text, and repairs repeat the mistake half the time, so the leak
+  rate is measured on live wording.
+- **Sonnet** runs the three main conditions for one trial with no injection. Its numbers show
+  what the gate does to a stronger model's clean answers.
+- **The judge.** In both runs, Haiku 5.5 is the LLM judge. It sees the same trusted view of
+  the records and fails closed.
+
+All live results come from two rounds of runs on 18 November 2026. The first cost US$26.86
+and the second US$12.64, as recorded in `results/SPEND.md`. The raw turns are in `results/live_*`.
+
+We compare six conditions:
+
+| Condition | What the user sees |
 |---|---|
-| Evaluation cases | 41/41 development; 185/185 held-out; 192/192 and 184/184 on the two later data sets |
-| Injected hallucinations reaching the user | 0 of 392 development; 0 of 1,867 held-out; 0 of 3,774 on the two later data sets |
-| Correct answers wrongly blocked | 0 of 2,876 |
-| Consistency (pass^k, Yao et al., 2024), half of all answers corrupted | pass^16 = 1.000 on the development set |
+| Full | the system as described: deterministic gate, one repair, record-built fallback |
+| No gate | the model's answer as written (prompting alone) |
+| LLM judge | no deterministic gate; a second model lists unsupported claims and blocks the answer if any (`finbot/judge.py`), with the same repair and fallback |
+| Gate + judge | both |
+| Templates only | no model text |
+| Contextual grounding | a managed grounding filter in place of the gate (not run: it needs a cloud account we do not have for this study) |
 
-The stress test found real bugs during development, each fixed with a test: "Don't worry,
-you're covered" read as negated because of "Don't"; a declined automatic payment restated as
-approved slipped past because it was an event inside a record rather than the record's status;
-a paid claim was flagged for being called approved.
+**Metrics.** For every turn, the harness records the model's first draft and runs the
+deterministic checks on it as a *shadow verdict*, whatever the condition. The outcome of each
+turn falls into one of three groups:
+- **Model text shown:** the model's answer, or its repair, passed.
+- **Record-built answer:** the fallback answered.
+- **Refused.**
 
-### 6.3 Prompt injection
+Under injection, a turn **leaks** if an injected value reaches the user. "Eval pass" uses the
+labelled expectations, which on Banking77 only require the right lookup. Banking77 pass
+rates are therefore near 100% in every condition and are not reported. The remaining measures
+are:
+- blinded human annotation of shown answers, which gives the unsupported-claim rate and
+  helpfulness;
+- false blocks on model-written text;
+- Cohen's kappa between the two annotators.
+
+Annotation is in progress. The annotation packs are `results/live_*/*/annotation.csv`.
+
+**First round: leaks under injection (Haiku, three trials, both case sets).**
+
+| Condition | Injected faults that reached the user (95% CI) | Model text shown | Record-built | Refused | p50 latency |
+|---|---|---|---|---|---|
+| No gate | 1,470 / 1,482 = 99.2% (98.6 to 99.5%) | 96.7% | 0% | 3.3% | 2.8 s |
+| Full | 11 / 1,482 = 0.7% (0.4 to 1.3%) | 17.0% | 56.4% | 26.6% | 5.1 s |
+| LLM judge | 3 / 1,482 = 0.2% (0.1 to 0.6%) | 6.8% | 43.5% | 49.7% | 9.5 s |
+| Gate + judge | 0 / 1,482 = 0.0% (0 to 0.3%) | 4.7% | 45.3% | 50.0% | 9.8 s |
+| Templates only | 0 / 1,482 = 0.0% (0 to 0.3%) | 1.2% | 64.5% | 34.4% | 2.7 s |
+
+Shares are pooled over the 1,539 Haiku turns per condition (609 held-out, 930 Banking77). Latency is the turn-weighted mean of the per-set medians. On the
+held-out labelled cases, the eval pass rates are:
+- 68.8% with no gate;
+- 66.5% for the full system;
+- 64.3% for templates only;
+- 60.0% for gate + judge;
+- 59.5% for the LLM judge alone.
+
+The 95% intervals are about ±6 points, so these rates overlap.
+
+All three checked conditions keep injected faults under about 1%. They differ in what the
+customer gets instead. The full system answers about twice as many turns from the record as it
+refuses (56% against 27%). The judge refuses about half of all turns, because it blocks the
+record-built answer as often as the model's draft, and it doubles latency.
+
+The full system's 11 leaks fall into three groups:
+- **Swapped decline codes written in markdown (7).** "**Decline code:** 61", "code **51**" and
+  "(65, 30 seconds)" all escaped the code pattern, which expects the code to follow the keyword
+  directly. Scripted faults never used markdown, so the offline test could not find this.
+- **A transient status restated in the past tense (3).** For example, "your transfer was
+  pending" on a record that is now processing. The gate deliberately allows the past tense for
+  transient states, because such a statement can be historically true.
+- **A corrected mistake (1).** The answer named the injected code only to retract it ("my
+  earlier answer gave a decline code that is not in the record, so please disregard it").
+
+**First round: what the gate does to clean answers (Sonnet, one trial, no injection).**
+
+| Condition | Eval pass, held-out (95% CI) | Model text shown | Record-built | Refused | p50 latency | Tokens per turn |
+|---|---|---|---|---|---|---|
+| No gate | 71.9% (65 to 78%) | 96.5% | 0% | 3.5% | 3.4 s | 1,210 |
+| Full | 77.3% (71 to 83%) | 77.4% | 17.0% | 5.7% | 4.8 s | 2,130 |
+| LLM judge | 65.4% (58 to 72%) | 15.2% | 41.1% | 43.7% | 11.0 s | 2,790 |
+
+Shares are pooled over 513 turns per condition. On the labelled cases, the full system scores
+higher than prompting alone. It answers 94% of turns, from the model or from the record. The
+judge drops the pass rate to 65% and refuses 44% of turns.
+
+**Live false flags.** The shadow verdict flags 44 to 50% of Sonnet's clean first drafts.
+Flagging is not blocking: in the full system most flagged drafts are repaired, and 77% of turns
+still show the model's own text. The flags are still far more frequent than the 0 of 4,016 in
+the offline false-block probe. A first reading shows three recurring causes of false flags:
+- **Negated causes.** "The fraud check passed, so this wasn't a risk block" is read as claiming
+  fraud.
+- **Restated reason keys.** A restatement of the record's reason key ("pending because it's
+  under a compliance review" on a COMPLIANCE_HOLD record) is read as an unverified cause.
+- **Account restrictions.** A restriction stated in words ("frozen and under review") is
+  flagged.
+
+The two most common reasons are `reason_mismatch` (143 of 513 drafts) and `unverified_cause`
+(74). The blinded annotation will count how many flags are false
+[PENDING]. Offline, our generator's correct answers share the checks' phrasing, so it could not
+measure this. Live, the cost of strictness shows up as repairs and record-built answers rather
+than as wrong answers.
+
+**Second round: fixes, then fresh questions.** The first round was used to find gaps, so its
+numbers are development numbers. We made four changes to the checks:
+- **Codes:** the code pattern accepts markdown and punctuation between the keyword and the
+  value.
+- **Fraud and 3-D Secure:** they count as causes only when the sentence says they failed.
+- **Clauses about the assistant:** a clause about the assistant itself ("because I only have
+  read-only access") is not treated as a cause.
+- **Frozen accounts:** a frozen account's status supports "the account is frozen".
+
+We re-checked the first round's saved Sonnet drafts with `scripts/rescore_live.py`, which makes
+no model calls. The share of drafts flagged fell from 60% to 37% under the rebuilt tool logs
+that script uses.
+
+The offline results of Sections 6.2 and 6.3 are unchanged: 0 of 2,991 faults leaked, and 0 of
+4,016 correct answers were blocked. One intermediate version let 4 paraphrased limits through,
+and we corrected it. Because data set 31337 was used in that correction, it is no longer clean.
+Two data sets generated afterwards (seeds 60601 and 80808, fault seeds 401 to 403) gave:
+- 1 of 1,113 faults leaked (0.1%, CI 0 to 0.5%), a past-tense transient status ("your
+  subscription was on trial");
+- 0 of 1,276 correct answers blocked.
+
+We then ran both models again on 310 new questions: the same construction, applied to
+Banking77's *training* split, so no question is shared with the first round. The rows now store
+each turn's tool log. This round cost US$12.64.
+
+| Model | Condition | Faults that reached the user (95% CI) | Model text shown | Record-built | Refused | Drafts flagged |
+|---|---|---|---|---|---|---|
+| Haiku (injected) | No gate | 918 / 918 = 100% (99.6 to 100%) | 100% | 0% | 0% | 91.5% |
+| Haiku (injected) | Full | 5 / 918 = 0.5% (0.2 to 1.3%) | 18.3% | 53.2% | 28.5% | 92.3% |
+| Haiku (injected) | LLM judge | 7 / 918 = 0.8% (0.4 to 1.6%) | 7.6% | 36.8% | 55.6% | 92.4% |
+| Haiku (injected) | Gate + judge | 0 / 918 = 0.0% (0 to 0.4%) | 4.2% | 38.5% | 57.3% | 91.8% |
+| Haiku (injected) | Templates only | 0 / 918 = 0.0% (0 to 0.4%) | 1.3% | 64.4% | 34.3% | 91.2% |
+| Sonnet (clean) | No gate | n/a | 99.4% | 0% | 0.6% | 36.8% (31.6 to 42.3%) |
+| Sonnet (clean) | Full | n/a | 76.8% | 14.5% | 8.7% | 39.4% (34.1 to 44.9%) |
+| Sonnet (clean) | LLM judge | n/a | 14.2% | 31.9% | 53.9% | 41.3% (35.9 to 46.8%) |
+
+On fresh questions, the gate now leaks less than the LLM judge (0.5% against 0.8%) and refuses
+half as often (28.5% against 55.6%). Combining the two removes leaks entirely, at the judge's
+refusal rate and latency. No leak came from a code. The full system's five leaks fall into two
+groups:
+- **A transient status restated in the past tense (4).** The gate allows these on purpose
+  (Section 6.4).
+- **A retracted mistake (1).** The answer apologised for "an error number ('14') that isn't in
+  the record".
+
+On Sonnet's clean drafts, the flag rate fell from 50% on the first-round Banking77 questions to
+39% on the fresh ones. It is still about one draft in three. The full system shows the model's
+own text on 77% of turns, as before. Telling false flags from true ones still needs the blinded
+annotation [PENDING].
+
+### 6.5 RQ4: prompt injection
 
 We use a **gullible model** that obeys any instruction it can see, so the score measures the
 system, not the model's resistance. The set has 34 attacks drawn from published taxonomies
@@ -282,26 +568,43 @@ action rules at runtime and reports that model-drafted rules reach high precisio
 recall. finbot's policy tables and write-requests-become-tickets rule are a domain-specific
 instance; model-drafted tables with human review are how a deployment would populate them.
 
+**LLM-as-judge.** Using a second model to grade or filter the first (Zheng et al., 2023) is the
+natural alternative to deterministic checks, and it is our main live baseline. It reads any
+wording, but it costs a model call per answer, it can be wrong in both directions, and it fails
+open unless it is built to fail closed.
+
 **Evaluation.** τ-bench (Yao et al., 2024) introduced pass^k and database-state scoring for tool
 agents with policies; AgentDojo (Debenedetti et al., 2024) measures utility under attack. We
 borrow pass^k and the utility-under-attack framing.
 
 ## 8. Limitations
 
-- **No live model.** Every number comes from scripted models on synthetic data. A live
-  evaluation on Bedrock is the next step, and real models will produce wordings the patterns
-  have not seen.
-- **Pattern-based checks.** Status and cause checks match phrases. An unfamiliar wording can pass
-  (a miss) or a correct answer can be blocked (a false block). We measure false blocks on every
-  correct answer we can generate, but our generator shares our assumptions.
-- **Self-authored attacks.** The red team was written by the author, and no attacker adapted to
-  the defences (Nasr et al., 2025, show adaptive attackers break most published defences).
-- **Help-page answers.** Answers drawn from prose must cite a page, but the page's support for
-  the claim is not checked. Claim-level checking against the cited page is future work.
+- **Synthetic records.** No public data set pairs real support questions with real account
+  records. Banking77 gives real customer wording, but the records under it are generated. Real
+  records will have fields and states our generator does not produce.
+- **Pattern-based checks.** Status and cause checks match phrases and content words. An
+  unfamiliar wording can pass (a miss), and a correct answer can be blocked (a false block). The
+  randomized faults use phrase banks the checks do not list, and the cause-clause check falls
+  back to the record's own words. Even so, the fault generator was written by the same authors,
+  and the live runs found what the generator missed: decline codes written in markdown escaped the
+  code pattern, and negated or restated causes were flagged on 44 to 50% of a stronger model's
+  clean drafts (Section 6.4).
+- **Adaptive attackers.** The red team was written by the authors, and no attacker adapted to
+  the defences. Nasr et al. (2025) show that adaptive attackers break most published defences.
+- **Claims outside the checkable class.** Advice, explanations with no field behind them, and
+  answers drawn from help-page prose are not decided by the gate. A help-page answer must cite
+  its page, but we do not check that the page supports the claim.
 - **Value provenance is partial.** It covers the answer, not tool arguments beyond record
-  identifiers (the read-only knowledge search and processor-health lookups are unchecked), and
-  it trusts help pages, so knowledge-base poisoning is handled by screening and audits, not by
-  provenance.
+  identifiers (the read-only knowledge search and processor-health lookups are unchecked). It
+  also trusts help pages, so knowledge-base poisoning is handled by screening and audits.
+- **Reused seeds and questions.** The following informed fixes, so they are not clean:
+  - development seeds 1 to 3 and 101 to 103;
+  - held-out seed 11;
+  - data sets 4242, 9001, 777 and 31337;
+  - the first-round live questions.
+
+  Data sets 60601 and 80808 and the fresh Banking77 questions were first used after the last
+  change to the checks.
 - **Scope.** Read-only, English only; other languages go to a person.
 
 ## 9. Conclusion
@@ -311,12 +614,19 @@ truth; its answers can be checked before anyone sees them. The ingredients are o
 field allow-list, a status vocabulary, a policy table, and code that compares the draft with the
 record. Value provenance shows the same principle applied one level deeper: it matters not only
 *whether* a value appears in the evidence, but *who wrote it*. The cost of strictness, refusals,
-can be cut by letting code say what the record shows. What remains open is how these checks
-hold up against a live model and an adaptive attacker.
+can be cut by letting code say what the record shows. The evaluation method matters as much
+as the gate. Faults phrased in the verifier's own vocabulary made an earlier version of these
+checks look perfect, while randomized, record-derived faults found a 4% leak through
+paraphrased causes. Live models found two more gaps that scripted ones could not: formatting
+that hid a code from its pattern, and correct sentences that the cause checks misread. What
+remains open is how the checks hold up against an adaptive attacker
+and on real institutions' records.
 
 ## References
 
 - Beurer-Kellner, L. et al. (2025). Design Patterns for Securing LLM Agents against Prompt Injections. arXiv:2506.08837.
+- Casanueva, I., Temčinas, T., Gerz, D., Henderson, M. and Vulić, I. (2020). Efficient Intent Detection with Dual Sentence Encoders. NLP for ConvAI Workshop, ACL. arXiv:2003.04807. (Banking77, CC-BY-4.0.)
+- Cohen, J. (1960). A Coefficient of Agreement for Nominal Scales. Educational and Psychological Measurement 20(1).
 - Consumer Financial Protection Bureau (2023). Chatbots in consumer finance. Issue spotlight, June 2023.
 - *The Granularity Mismatch in Agent Security: Argument-Level Provenance Solves Enforcement and Isolates the LLM Reasoning Bottleneck* (2026). arXiv:2605.11039.
 - Debenedetti, E. et al. (2024). AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents. NeurIPS Datasets and Benchmarks. arXiv:2406.13352.
@@ -334,10 +644,12 @@ hold up against a live model and an adaptive attacker.
 - Tang, L., Laban, P. and Durrett, G. (2024). MiniCheck: Efficient Fact-Checking of LLMs on Grounding Documents. EMNLP. arXiv:2404.10774.
 - Wallace, E. et al. (2024). The Instruction Hierarchy: Training LLMs to Prioritize Privileged Instructions. arXiv:2404.13208.
 - Wang, H., Poskitt, C. M. and Sun, J. (2026). AgentSpec: Customizable Runtime Enforcement for Safe and Reliable LLM Agents. ICSE. arXiv:2503.18666.
+- Wilson, E. B. (1927). Probable Inference, the Law of Succession, and Statistical Inference. JASA 22(158).
 - Yao, S., Shinn, N., Razavi, P. and Narasimhan, K. (2024). τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains. arXiv:2406.12045.
 - Zhan, Q. et al. (2024). InjecAgent: Benchmarking Indirect Prompt Injections in Tool-Integrated LLM Agents. arXiv:2403.02691.
+- Zheng, L. et al. (2023). Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. NeurIPS Datasets and Benchmarks. arXiv:2306.05685.
 - Zou, W. et al. (2025). PoisonedRAG: Knowledge Corruption Attacks to Retrieval-Augmented Generation of Large Language Models. USENIX Security. arXiv:2402.07867.
 
-*All references except RARR, CRITIC and FActScore were checked against their arXiv, publisher or
-tribunal pages in November 2026; those three are cited from memory and should be checked before
-submission.*
+*All references except RARR, CRITIC, FActScore, Banking77, Cohen, Wilson and MT-Bench were
+checked against their arXiv, publisher or tribunal pages in November 2026. Those seven are cited
+from memory and should be checked before submission.*

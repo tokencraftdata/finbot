@@ -65,6 +65,18 @@ def _anthropic_llm(model: str, region: str = "", effort: str = "medium", **_):
     return ClaudeLLM("anthropic", model, region, effort)
 
 
+@LLM_PROVIDERS.register("converse")
+def _converse_llm(model: str, region: str = "", **_):
+    from .llm import ConverseLLM
+    return ConverseLLM(model, region)
+
+
+@LLM_PROVIDERS.register("openai")
+def _openai_llm(model: str, **_):
+    from .llm import OpenAICompatLLM
+    return OpenAICompatLLM(model)
+
+
 @LLM_PROVIDERS.register("fake")
 def _fake_llm(**_):
     from .llm import FakeLLM
