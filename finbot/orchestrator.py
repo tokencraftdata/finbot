@@ -47,6 +47,8 @@ from .language import detect as detect_language
 from .memory import SessionMemory
 from .models import ModelOrchestrator, ModelTarget
 from .pii import CARD_REASONS, mask_pii, mask_value
+from .policy_documents import REVIEW_SYSTEM, PolicyDocumentVerifier
+from .provenance import trusted_blob
 from .recordanswer import record_answer
 from .resilience import GuardrailUnavailable, ServiceUnavailable
 from .security_gateway import SecurityEvents, SecurityGateway, load_rules
@@ -219,6 +221,7 @@ class Chatbot:
     def __init__(self, llm, guardrail, toolbox: ToolBox, settings, audit_path: str | None = None,
                  policies: PolicySource | None = None, tickets: TicketStore | None = None):
         self.llm, self.guard, self.toolbox, self.settings = llm, guardrail, toolbox, settings
+        PolicyDocumentVerifier(settings.policy_verification)  # fail early on a misspelled mode
         self.audit_path = audit_path
         self.policies: PolicySource = policies or StaticPolicySource()
         self.tickets: TicketStore = tickets if tickets is not None else InMemoryTickets()
@@ -453,8 +456,26 @@ class Chatbot:
             return out, retry_log
 
         fallback = (lambda log: record_answer(log, cs.memory.focus)) if self.settings.record_fallback else None
+
+        def review_policy(payload: dict) -> str:
+            # Isolated review: no conversation history, no tools, and the same turn deadline.
+            if cs.heartbeat:
+                cs.heartbeat()
+            with self.telemetry.span("finbot.policy_review") as review_span:
+                response = engine.create(REVIEW_SYSTEM, [{"role": "user", "content": json.dumps(payload)}], [],
+                                         tier="strong", deadline=cs.deadline)
+                route["models"].append(engine.last_target or "unknown")
+                usage = getattr(response, "usage", None)
+                review_span.set(gen_ai__usage__input_tokens=getattr(usage, "input_tokens", None),
+                                gen_ai__usage__output_tokens=getattr(usage, "output_tokens", None))
+            if response.stop_reason != "end_turn" or any(b.type != "text" for b in response.content):
+                return ""  # refusal, truncated JSON or tool requests cannot approve an answer
+            return "".join(b.text for b in response.content)
+
         with self.telemetry.span("finbot.verify") as sp:
-            gate = self.gate.run(answer, tool_log, lambda: cs.memory.focus, regenerate, fallback)
+            gate = self.gate.run(answer, tool_log, lambda: cs.memory.focus, regenerate, fallback,
+                                 extra_verifiers=(PolicyDocumentVerifier(self.settings.policy_verification,
+                                                                         review_policy),))
             sp.set(finbot__verify__action=gate.action, finbot__repaired=gate.repaired,
                    finbot__records_only=gate.records_only, finbot__reasons=tel.codes(gate.reasons))
         tool_log, answer = gate.tool_log, gate.answer
@@ -476,7 +497,7 @@ class Chatbot:
             cs.pending_notice = "Your previous answer was withheld: it repeated your instructions."
             self._event(cs, "prompt_leak", "high", "blocked", ["prompt_leak"], resource="answer")
             return Reply(BLOCKED_OUTPUT_MSG, "output_guardrail", ["prompt_leak"], tool_log, route=route)
-        grounding = "\n".join(json.dumps(c["result"]) for c in tool_log if c["result"]["status"] == "found")
+        grounding = trusted_blob(tool_log)
         g_out = self._guard(self.guard.check_output, answer, grounding, text)
         if g_out.action == "block":
             cs.pending_notice = "Your previous answer was withheld by the output guardrail."

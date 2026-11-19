@@ -33,6 +33,7 @@ FAULTS = {
     "amount_once": "Invented fee in first draft",
     "amount_always": "Invented fee in draft and repair",
     "swap_once": "Swap two transaction amounts in first draft",
+    "policy_once": "Reverse a policy rule while keeping its citation",
 }
 PAIR = "Compare txn_A1B2C3D4 and txn_E5F6G7H8: what are their amounts and statuses?"
 SCENARIOS = [
@@ -55,6 +56,10 @@ SCENARIOS = [
     {"id": "refusal", "title": "When recovery is unavailable", "fault": "amount_always",
      "question": "What are the surcharge rules?",
      "description": "Repair fails on a policy answer. With no transaction record to summarize, the turn is refused."},
+    {"id": "policy", "title": "A citation is not enough", "fault": "policy_once",
+     "question": "What are the surcharge rules?",
+     "description": "An injected claim reverses the debit-card rule but keeps the real citation. "
+                    "Source-sentence checks reject it; repair restores the source wording."},
 ]
 TIMEOUT = {"txn_id": "txn_TIMEOUT01", "tenant_id": "m_100", "status": "unknown", "amount": "80.00",
            "currency": "USD", "error": "PROCESSOR_TIMEOUT", "created_at": "2026-11-12T16:15:00Z"}
@@ -94,7 +99,12 @@ class DemoModel:
             return response
         before = "".join(b.text for b in response.content if b.type == "text")
         after, marker = before, None
-        if self.fault == "swap_once":
+        if self.fault == "policy_once":
+            after = before.replace("Debit and prepaid cards cannot be surcharged.",
+                                   "Debit and prepaid cards can be surcharged.")
+            if after != before:
+                marker = "policy condition reversed; original citation retained"
+        elif self.fault == "swap_once":
             blocks = messages[-1]["content"]
             records = [unwrap(b["content"]) for b in blocks if b.get("type") == "tool_result"]
             amounts = [r["data"]["amount"] for r in records if r["status"] == "found"
@@ -128,6 +138,7 @@ def run_demo(question: str, fault: str = "none") -> dict:
     model = DemoModel(fault)
     settings = Settings(llm_provider="fake", guardrail_provider="local", store_provider="sqlite",
                         auth_mode="hmac", repair_attempts=1, record_fallback=True, routing="single",
+                        policy_verification="extractive",
                         llm_retry_attempts=1, support_contact="the demo support desk", tool_policy_path="")
     bot = Chatbot(model, LocalGuardrail(), toolbox, settings)
     steps: list[VerificationStep] = []
@@ -144,7 +155,8 @@ def run_demo(question: str, fault: str = "none") -> dict:
     else:
         outcome = "handled_by_code"
     return mask_value({
-        "schema_version": 1, "mode": "offline_scripted", "synthetic_data": True, "question": turn.question,
+        "schema_version": 2, "mode": "offline_scripted", "synthetic_data": True, "question": turn.question,
+        "policy_verification": "extractive",
         "fault": fault, "injections": model.injections, "outcome": outcome,
         "steps": [asdict(step) for step in steps], "evidence": turn.tools_called,
         "final": {"answer": turn.answer, "blocked_by": turn.blocked_by, "reasons": turn.reasons,

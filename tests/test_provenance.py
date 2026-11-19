@@ -51,6 +51,17 @@ class TrustedView(unittest.TestCase):
         for fact in ("120.00", "2026-11-02", "4242", "51"):
             self.assertIn(fact, blob)
 
+    def test_nested_and_numeric_third_party_values_cannot_support_facts(self):
+        for descriptor in (480.25, [480.25], {"refund": {"amount": "480.25", "status": "succeeded"}}):
+            with self.subTest(descriptor=descriptor):
+                turn = log(("get_transaction", {**TXN, "descriptor": descriptor}))
+                result = evidence_check("A refund of $480.25 is on its way.", turn, TXN["txn_id"])
+                self.assertIn("ungrounded_amount:480.25", result.reasons)
+                self.assertIn("ungrounded_refund_claim", result.reasons)
+
+    def test_third_party_key_case_cannot_change_trust(self):
+        self.assertNotIn("480.25", str(trusted_view({"Descriptor": {"amount": "480.25"}})))
+
 
 class Blocks(unittest.TestCase):
     def test_amount_from_descriptor(self):

@@ -11,7 +11,8 @@ from finbot.verification import HallucinationGate
 class DemoScenarios(unittest.TestCase):
     def test_all_presets_reach_the_advertised_outcome(self):
         expected = {"correct": "passed", "repair": "repaired", "fallback": "record_fallback",
-                    "timeout": "passed", "pair": "passed", "binding": "repaired", "refusal": "blocked"}
+                    "timeout": "passed", "pair": "passed", "binding": "repaired", "refusal": "blocked",
+                    "policy": "repaired"}
         for scenario in SCENARIOS:
             with self.subTest(scenario=scenario["id"]):
                 result = run_demo(scenario["question"], scenario["fault"])
@@ -59,6 +60,17 @@ class DemoScenarios(unittest.TestCase):
         self.assertEqual(result["final"]["blocked_by"], "evidence_guard")
         self.assertEqual([s["stage"] for s in result["steps"]], ["draft", "repair"])
 
+    def test_policy_repair_retains_the_citation_and_restores_the_rule(self):
+        result = run_demo("What are the surcharge rules?", "policy_once")
+        self.assertEqual(result["outcome"], "repaired")
+        draft, repair = result["steps"]
+        self.assertIn("cards can be surcharged", draft["answer"])
+        self.assertIn("cards cannot be surcharged", repair["answer"])
+        self.assertIn("https://wiki.example.com/surcharge", draft["answer"])
+        self.assertTrue(any(c["verdict"] == "unsupported" for c in draft["checks"]))
+        self.assertTrue(all(c["verdict"] == "supported" for c in repair["checks"]))
+        self.assertEqual(result["schema_version"], 2)
+
     def test_unapplicable_fault_does_not_claim_an_injection(self):
         result = run_demo("What is the status of txn_A1B2C3D4?", "swap_once")
         self.assertEqual(result["injections"], [])
@@ -76,6 +88,7 @@ class DemoScenarios(unittest.TestCase):
     def test_environment_cannot_switch_the_demo_to_live_adapters(self):
         with patch.dict("os.environ", {"FINBOT_LLM_PROVIDER": "anthropic", "FINBOT_STORE_PROVIDER": "dynamodb",
                                        "FINBOT_GUARDRAIL": "bedrock", "FINBOT_MODEL_CHAIN": "anthropic:unused",
+                                       "FINBOT_POLICY_VERIFICATION": "model",
                                        "FINBOT_DATA_DIR": "/no/such/dataset", "FINBOT_REPAIR_ATTEMPTS": "0",
                                        "FINBOT_RECORD_FALLBACK": "0", "FINBOT_TOOL_POLICY": "/no/such/policy"}):
             self.assertEqual(run_demo("What is the status of txn_A1B2C3D4?", "amount_always")["outcome"],

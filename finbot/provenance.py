@@ -29,22 +29,31 @@ from typing import Any
 
 from .dlp import EMAIL, PHONE
 
-# Keys whose string values a third party writes. Matched at any depth, so a nested
-# event ("last_authorization": {"merchant": ...}) is covered too.
+# Keys whose values a third party writes. Matched at any depth; entire subtrees
+# are excluded so structured metadata cannot launder facts through trusted child names.
 UNTRUSTED_KEYS = frozenset({"merchant_name", "merchant", "descriptor", "message", "description", "memo",
                             "payee_name", "counterparty"})
 REMOVED = "[third-party text]"
 
 
 def trusted_view(value: Any) -> Any:
-    """The value with every third-party string replaced. Numbers, booleans and our own
-    strings are kept, so a merchant-supplied amount field still counts as an amount."""
+    """Remove entire third-party fields, including nested objects and numeric values.
+
+    This is a field policy, not authenticated provenance: adapters must map external
+    fields correctly. A new untrusted field must be added here before enabling it.
+    """
     if isinstance(value, dict):
-        return {k: (REMOVED if k in UNTRUSTED_KEYS and isinstance(v, str) else trusted_view(v))
+        return {k: (REMOVED if str(k).casefold() in UNTRUSTED_KEYS else trusted_view(v))
                 for k, v in value.items()}
     if isinstance(value, list):
         return [trusted_view(v) for v in value]
     return value
+
+
+def trusted_log(tool_log: list[dict]) -> list[dict]:
+    """Evidence-only copy; keep original tool results available for inspection."""
+    return [{**call, "result": {**call["result"], "data": trusted_view(call["result"].get("data"))}}
+            for call in tool_log]
 
 
 def trusted_blob(tool_log: list[dict]) -> str:

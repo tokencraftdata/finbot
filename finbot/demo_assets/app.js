@@ -23,10 +23,10 @@ function markEdited() {
   if (trace) $("status").textContent = "Inputs changed. Results below are from the previous run; run again to update.";
 }
 
-function renderEvidence(calls) {
+function renderEvidence(calls, trustedCalls) {
   $("evidence").replaceChildren();
   if (!calls.length) $("evidence").append(node("p", "No tool evidence was retrieved for this stage.", "empty"));
-  calls.forEach((call) => {
+  calls.forEach((call, index) => {
     const record = call.result.data;
     const card = node("details");
     const id = call.input.txn_id || call.input.query || "";
@@ -36,6 +36,12 @@ function renderEvidence(calls) {
       card.append(node("p", `${record.amount} ${record.currency} · ${record.status}`, "record-line"));
     }
     card.append(node("pre", JSON.stringify(call, null, 2)));
+    if (trustedCalls && trustedCalls[index]) {
+      const trusted = node("details");
+      trusted.append(node("summary", "Evidence eligible for factual checks"),
+        node("pre", JSON.stringify(trustedCalls[index], null, 2)));
+      card.append(trusted);
+    }
     $("evidence").append(card);
   });
 }
@@ -43,7 +49,7 @@ function renderEvidence(calls) {
 function selectStage(index) {
   const step = trace.steps[index];
   [...$("stages").children].forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
-  renderEvidence(step.evidence);
+  renderEvidence(step.evidence, step.trusted_evidence);
   $("evidence-caption").textContent = `Exact evidence checked against the ${step.stage} (${step.evidence.length} tool results).`;
   const draft = $("draft");
   draft.replaceChildren(node("span", step.action === "allow" ? "Passed implemented checks" : "Rejected by checks",
@@ -59,6 +65,16 @@ function selectStage(index) {
   } else {
     draft.append(node("p", "No violation was detected by the configured verifier chain.", "check-note"));
   }
+  (step.checks || []).forEach((check) => {
+    const detail = node("details");
+    detail.append(node("summary", `Policy statement ${check.id + 1}: ${check.verdict} (${check.method})`),
+      node("p", check.text, "answer-text"));
+    check.evidence.forEach((evidence) => {
+      detail.append(node("blockquote", evidence.quote));
+      detail.append(node("p", evidence.source_url || evidence.source_id, "check-note"));
+    });
+    draft.append(detail);
+  });
 }
 
 function render(result) {

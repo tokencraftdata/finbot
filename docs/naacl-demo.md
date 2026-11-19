@@ -22,11 +22,16 @@ run creates a new in-memory session for the synthetic support account `m_100`:
 
 1. **Retrieved evidence** shows the exact tool results used for the selected verification stage.
    Expand a result to see its fields and the policy guidance computed by the existing tool layer.
+   The nested evidence view shows which fields are eligible for factual checks; entire
+   third-party fields are excluded, including nested objects and numeric values.
 2. **Draft & verification** shows the initial draft, one repair if needed, and a record-built
    fallback if one can be constructed. Click a stage to inspect its answer and failure codes.
+   Policy statements show their verdict and supporting source passages when available.
 3. **Customer answer** shows the actual final turn response, after the output guards too.
 4. **Export trace** saves a versioned JSON result, including mode, applied injections, stage
    evidence, reasons, outcome and local execution counters. No hidden model reasoning is captured.
+   Schema version 2 adds `trusted_evidence` and statement `checks` to each stage, and identifies
+   the policy-verification mode. Existing raw evidence remains in `evidence`.
 
 The frontend is vanilla HTML/CSS/JavaScript served by a separate local WSGI app. No asset CDN,
 build service or model endpoint is needed. This local diagnostic app exposes rejected drafts;
@@ -45,6 +50,7 @@ The production `/v1` API and its authorization behavior are unchanged.
 | Keep two records separate | None | Preserve each transaction's amount and status |
 | Catch swapped amounts | Exchange two real amounts in the first draft | Binding verifier rejects the incorrect associations; repair |
 | When recovery is unavailable | Add an unsupported fee to both policy drafts | Refuse because no eligible transaction summary exists |
+| A citation is not enough | Reverse the debit-card surcharge rule while retaining its source URL | Reject the unsupported sentence; repair restores source wording |
 
 Try another question, for example `What is the status of txn_E5F6G7H8?`, or an unknown
 transaction ID. Faults are applied only when applicable; the trace reports actual injections,
@@ -55,6 +61,12 @@ The gate observer is opt-in. It snapshots answer text, reasons, focus and the ev
 checked, including freshly fetched evidence on repair. It does not add diagnostic drafts to
 normal API responses, persisted sessions or audit records. Other observer consumers must
 redact and restrict access themselves; the demo masks its exported response.
+
+The demo runs the new policy verifier in `extractive` mode. Normal application deployments
+retain the default `off` until explicitly configured. `model` mode adds an isolated,
+tool-free review of each statement and quote validation, using the same bounded repair
+loop. See [verification layers](verification-layers.md) for configuration, cost and limits.
+NeMo remains deferred; Automated Reasoning is not enabled by the Bedrock Guardrails adapter.
 
 ## Paper contribution to test
 
@@ -135,3 +147,12 @@ configuration stopped 34/34 scripted attacks and answered 7/7 benign look-alikes
 checks covered all seven presets, stage selection, trace download and a 390-pixel mobile
 viewport, with no JavaScript errors. These are engineering checks, not live-model paper
 results. The Docker image build was not run because Docker is unavailable in this workspace.
+
+Guardrail update validated November 18, 2026: 561 unit tests passed; Ruff and mypy passed
+(95 source files). The unchanged default configuration passed 41/41 development and
+185/185 test cases; enabling extractive policy verification also passed 185/185 scripted
+test cases. The defended red-team configuration again stopped 34/34 attacks and answered
+7/7 benign cases. Chrome checks covered all eight presets, statement evidence, rejection
+and repair, schema-v2 trace export and a 390-pixel mobile layout, with no JavaScript errors.
+Model-assisted policy review and Bedrock responses were tested with mocks only; no live
+model calls, AWS resource creation or cloud evaluation were performed.

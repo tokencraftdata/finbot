@@ -104,6 +104,9 @@ class Settings:
     # Regenerate once with verifier feedback before falling back. 0 = never call the model a
     # second time: a failed draft is replaced by the record-built answer (or the refusal).
     repair_attempts: int = field(default_factory=lambda: int(_env("FINBOT_REPAIR_ATTEMPTS", "1")))
+    # Optional policy-prose verification: off (legacy checks), extractive (complete cited
+    # source sentences only), model (tool-free evidence review using the strong model chain).
+    policy_verification: str = field(default_factory=lambda: _env("FINBOT_POLICY_VERIFICATION", "off"))
     # When the model's answer can't be verified, state what the record shows instead of refusing.
     record_fallback: bool = field(default_factory=lambda: _env("FINBOT_RECORD_FALLBACK", "1") != "0")
     # A cited help page older than this many days gets a "may be out of date" note. 0 = off.
