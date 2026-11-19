@@ -106,12 +106,13 @@ class Settings:
     repair_attempts: int = field(default_factory=lambda: int(_env("FINBOT_REPAIR_ATTEMPTS", "1")))
     # Optional policy-prose verification: off (legacy checks), extractive (complete cited
     # source sentences only), model (tool-free evidence review using the strong model chain),
-    # strict (whole cited passages with dated/versioned evidence; no missing-lookup bypass).
+    # strict (whole cited passages with dated/versioned evidence; no missing-lookup bypass),
+    # hybrid (hard evidence requirements plus LLM support/applicability review).
     policy_verification: str = field(default_factory=lambda: _env("FINBOT_POLICY_VERIFICATION", "off"))
     # When the model's answer can't be verified, state what the record shows instead of refusing.
     record_fallback: bool = field(default_factory=lambda: _env("FINBOT_RECORD_FALLBACK", "1") != "0")
     # A cited help page older than this many days gets a "may be out of date" note. 0 = off.
-    # Strict policy mode requires a positive value and rejects stale/undated policy evidence.
+    # Strict/hybrid modes require a positive value and reject stale/undated policy evidence.
     kb_max_age_days: int = field(default_factory=lambda: int(_env("FINBOT_KB_MAX_AGE_DAYS", "540")))
     llm_retry_attempts: int = 3  # per model target: transient errors (429/5xx/timeouts), full-jitter backoff
     # Model orchestrator (finbot/models.py)

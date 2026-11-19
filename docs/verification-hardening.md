@@ -27,6 +27,11 @@ study or a claim of semantic verification for arbitrary financial answers.
    input, optional result-field expectations and an optional zero-based turn index. Both
    Banking77-derived sets now require correct arguments and a matching `found` record for
    their 208 record-backed cases each. This is separate from factuality/task success.
+6. **Opt-in LLM semantic review.** The subsequent `hybrid` mode retains source/record
+   requirements and asks the configured model for separate support and applicability
+   verdicts, backed by exact quotes. It can accept faithful paraphrases. Its protocol and
+   bounded repair have mocked integration tests; its semantic accuracy is unmeasured.
+   See [hybrid verification](hybrid-verification.md).
 
 The existing `off`, `extractive` and `model` policy modes remain available for comparison.
 The offline inspector retains its extractive baseline. Enable strict mode on the normal
@@ -60,7 +65,8 @@ On the 24 authored component cases, the recorded decisions are:
 | Extractive | 6 | 1 | 10 | 7 |
 | Strict | 5 | 2 | 0 | 17 |
 
-Both strict false rejections are valid paraphrases. These selected cases measure the
+Both strict false rejections are valid paraphrases. No `hybrid` accuracy row is reported:
+mocked reviewer approvals cannot establish accuracy. These selected cases measure the
 implemented contract, not population accuracy; no confidence interval or superiority
 claim is warranted. One allowed supported control is an abstention, not a completed task.
 The report includes source hashes and every per-case decision. Historical paper tables

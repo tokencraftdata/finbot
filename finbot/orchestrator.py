@@ -47,7 +47,13 @@ from .language import detect as detect_language
 from .memory import SessionMemory
 from .models import ModelOrchestrator, ModelTarget
 from .pii import CARD_REASONS, mask_pii, mask_value
-from .policy_documents import REVIEW_SYSTEM, STRICT_INSTRUCTION, PolicyDocumentVerifier
+from .policy_documents import (
+    HYBRID_INSTRUCTION,
+    HYBRID_REVIEW_SYSTEM,
+    REVIEW_SYSTEM,
+    STRICT_INSTRUCTION,
+    PolicyDocumentVerifier,
+)
 from .provenance import trusted_blob
 from .recordanswer import record_answer
 from .resilience import GuardrailUnavailable, ServiceUnavailable
@@ -432,8 +438,10 @@ class Chatbot:
         if cs.pending_notice:
             notices.append(cs.pending_notice)
             cs.pending_notice = None
-        if self.settings.policy_verification == "strict":
-            notices.append(STRICT_INSTRUCTION)
+        policy_instruction = {"strict": STRICT_INSTRUCTION, "hybrid": HYBRID_INSTRUCTION}.get(
+            self.settings.policy_verification)
+        if policy_instruction:
+            notices.append(policy_instruction)
         cs.history.append({"role": "user", "content": text})
         cs.history.append({"role": "system", "content": "\n".join(notices)})
 
@@ -454,8 +462,8 @@ class Chatbot:
         answer = self._loop(cs, run_tool, tool_log, tier, route["models"])
 
         def regenerate(feedback: str):  # repair always runs on the strong tier
-            if self.settings.policy_verification == "strict":
-                feedback += "\n" + STRICT_INSTRUCTION
+            if policy_instruction:
+                feedback += "\n" + policy_instruction
             cs.history.append({"role": "user", "content": feedback})
             retry_log: list[dict] = []
             out = self._loop(cs, run_tool, retry_log, "strong" if tiered else None, route["models"])
@@ -468,7 +476,8 @@ class Chatbot:
             if cs.heartbeat:
                 cs.heartbeat()
             with self.telemetry.span("finbot.policy_review") as review_span:
-                response = engine.create(REVIEW_SYSTEM, [{"role": "user", "content": json.dumps(payload)}], [],
+                review_system = HYBRID_REVIEW_SYSTEM if self.settings.policy_verification == "hybrid" else REVIEW_SYSTEM
+                response = engine.create(review_system, [{"role": "user", "content": json.dumps(payload)}], [],
                                          tier="strong", deadline=cs.deadline)
                 route["models"].append(engine.last_target or "unknown")
                 usage = getattr(response, "usage", None)
@@ -482,7 +491,8 @@ class Chatbot:
             gate = self.gate.run(answer, tool_log, lambda: cs.memory.focus, regenerate, fallback,
                                  extra_verifiers=(PolicyDocumentVerifier(self.settings.policy_verification,
                                                                          review_policy, as_of=self.today(),
-                                                                         max_age_days=self.settings.kb_max_age_days),))
+                                                                         max_age_days=self.settings.kb_max_age_days,
+                                                                         question=text),))
             sp.set(finbot__verify__action=gate.action, finbot__repaired=gate.repaired,
                    finbot__records_only=gate.records_only, finbot__reasons=tel.codes(gate.reasons))
         tool_log, answer = gate.tool_log, gate.answer

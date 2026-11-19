@@ -14,6 +14,14 @@ Run date: 2026-11-19. Python 3.12. No live model/provider calls or paid hosted C
 | `scripts/run_redteam.py` | Defended: 0/34 scripted attacks succeeded; 7/7 benign controls answered |
 | `scripts/evaluate_policy_checks.py` | All 24 strict-mode decision expectations matched |
 
+The hybrid follow-up passed the full 621-test suite, including 18 additional mocked
+reviewer tests, plus lint, type checks, both scripted development/test splits and the
+defended red-team replay. The policy component report was regenerated with current source
+hashes and unchanged off/extractive/strict counts. No hybrid accuracy row is included:
+the new tests validate protocol enforcement, isolation, evidence binding, failure handling
+and bounded recovery, not the semantic accuracy of a live LLM. See
+`docs/hybrid-verification.md` for the live evaluation still needed.
+
 The infrastructure tests initially could not find Node, then could not write the jsii
 cache outside the sandbox. The passing full run supplied the installed Node executable
 through `JSII_NODE` and a writable `/tmp/finbot-hardening-jsii-cache` directory through

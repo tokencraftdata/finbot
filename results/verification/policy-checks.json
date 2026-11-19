@@ -3,7 +3,7 @@
   "cases": 24,
   "sha256": {
     "cases": "3f726d3f265e95dfcf33395841020486060add5c86778d517b7552ffdabceb12",
-    "finbot/policy_documents.py": "cec330766ccb4c799f5f0223ff217c2eaf7bc3696df583087b65401bc8509532",
+    "finbot/policy_documents.py": "5a0d5398b7d6699fae813689e9d989ac94816f95c64cb49beceb64b8ff455881",
     "finbot/provenance.py": "d0725a627c778d144f6e202ace1443f075cd7ae490b58957d431bee4eb9c9208",
     "finbot/recordanswer.py": "3e07a0db44de417e7dd7e97d11224910f4343a039784d0b7890645357af3a1fb",
     "scripts/evaluate_policy_checks.py": "4d1b1a753809f5bfc018c168aac821f9c234c020a968a8fef6a11e208f4c5b08"
