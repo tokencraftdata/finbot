@@ -16,10 +16,15 @@ Start with the one-page diagram, then read in the order that fits your question.
 | Adding a product area, and where the design does not fit | [domains.md](domains.md) |
 | Scaling to many agents and many tenants | [platform-design.md](platform-design.md) |
 | The design and its evaluation as a paper | [paper.md](paper.md) |
+| NAACL demo contribution and evaluation plan | [naacl-demo.md](naacl-demo.md) |
+| NAACL manuscript, submission checklist and reviewer walkthrough | [naacl-2027/README.md](naacl-2027/README.md) |
+| Financial checks, policy verification and optional guardrails | [verification-layers.md](verification-layers.md) |
 | What changed in each version | [../CHANGELOG.md](../CHANGELOG.md) |
 
 Diagrams (SVG and 2x PNG, drawn by `diagrams/make.py`): the whole system, the turn pipeline,
 the hallucination gate, a domain plug-in, and the security layers.
 
-Everything here describes code that runs offline with a scripted model and synthetic data.
-Nothing has been deployed to AWS or run against a live model.
+The evidence inspector runs offline with a scripted model and synthetic data. Core
+live-model evaluation artifacts are available in `results/live_*`; they do not establish
+the accuracy of the new policy reviewer or the usability of the inspector. AWS deployment
+and new optional guardrail paths require their own validation.
