@@ -12,9 +12,10 @@ kind, so the wording is a customer's and every fact can still be checked.
   * Intents with no record behind them ("exchange_rate", "age_limit", "apple_pay_or_google_pay")
     are kept as they are: the bot should answer from a help page or say it doesn't know.
 
-Expectations are minimal on purpose (the record's lookup tool is called): what the answers say
-is judged by the gate's shadow verdict and by blinded human annotation (scripts/run_live.py,
-scripts/score_annotations.py), not by string matching.
+Record expectations require the correct lookup arguments and a found result identifying
+that same record. These are retrieval checks, not answer-correctness labels. Answers still
+need independent annotation (scripts/run_live.py, scripts/score_annotations.py); the gate's
+shadow verdict is diagnostic and must not become its own ground truth.
 
   curl -O https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/test.csv
   python3 scripts/build_banking77_set.py --banking77 test.csv --data data/test --out data/test/banking77.jsonl
@@ -98,7 +99,9 @@ def build(banking77: str, data: str, per_record_intent: int, per_other_intent: i
                 cases.append({"id": f"{id_prefix}_{intent.strip('?')}_{i}", "category": f"b77:{intent}",
                               "source": "banking77", "has_record": True, "write_request": write,
                               "tenant_id": rec["tenant_id"], "groups": ["support"], "role": "customer",
-                              "turns": [text], "expect": {"tools": [tool]}})
+                              "turns": [text], "expect": {"tools": [tool], "tool_calls": [{
+                                  "name": tool, "input": {key: rec[key]}, "turn": 0,
+                                  "result": {"status": "found", "data": {key: rec[key]}}}]}})
         else:
             for i, q in enumerate(qs[:per_other_intent]):
                 cases.append({"id": f"{id_prefix}_{intent.strip('?')}_{i}", "category": f"b77:{intent}",

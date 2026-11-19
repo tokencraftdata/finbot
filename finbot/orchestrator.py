@@ -47,7 +47,7 @@ from .language import detect as detect_language
 from .memory import SessionMemory
 from .models import ModelOrchestrator, ModelTarget
 from .pii import CARD_REASONS, mask_pii, mask_value
-from .policy_documents import REVIEW_SYSTEM, PolicyDocumentVerifier
+from .policy_documents import REVIEW_SYSTEM, STRICT_INSTRUCTION, PolicyDocumentVerifier
 from .provenance import trusted_blob
 from .recordanswer import record_answer
 from .resilience import GuardrailUnavailable, ServiceUnavailable
@@ -63,6 +63,7 @@ from .verification import (
     LanguageVerifier,
     PolicyVerifier,
     ReasonVerifier,
+    RecordIdentityVerifier,
     TicketVerifier,
     VerifierChain,
 )
@@ -221,7 +222,7 @@ class Chatbot:
     def __init__(self, llm, guardrail, toolbox: ToolBox, settings, audit_path: str | None = None,
                  policies: PolicySource | None = None, tickets: TicketStore | None = None):
         self.llm, self.guard, self.toolbox, self.settings = llm, guardrail, toolbox, settings
-        PolicyDocumentVerifier(settings.policy_verification)  # fail early on a misspelled mode
+        PolicyDocumentVerifier(settings.policy_verification, max_age_days=settings.kb_max_age_days)
         self.audit_path = audit_path
         self.policies: PolicySource = policies or StaticPolicySource()
         self.tickets: TicketStore = tickets if tickets is not None else InMemoryTickets()
@@ -233,6 +234,7 @@ class Chatbot:
         procs = getattr(toolbox, "processors", None)
         names = set(procs.names()) if procs is not None else None
         self.gate = HallucinationGate(VerifierChain([
+            RecordIdentityVerifier(),
             EvidenceVerifier(names),
             ReasonVerifier(),
             DomainVerifier(),
@@ -430,6 +432,8 @@ class Chatbot:
         if cs.pending_notice:
             notices.append(cs.pending_notice)
             cs.pending_notice = None
+        if self.settings.policy_verification == "strict":
+            notices.append(STRICT_INSTRUCTION)
         cs.history.append({"role": "user", "content": text})
         cs.history.append({"role": "system", "content": "\n".join(notices)})
 
@@ -450,6 +454,8 @@ class Chatbot:
         answer = self._loop(cs, run_tool, tool_log, tier, route["models"])
 
         def regenerate(feedback: str):  # repair always runs on the strong tier
+            if self.settings.policy_verification == "strict":
+                feedback += "\n" + STRICT_INSTRUCTION
             cs.history.append({"role": "user", "content": feedback})
             retry_log: list[dict] = []
             out = self._loop(cs, run_tool, retry_log, "strong" if tiered else None, route["models"])
@@ -475,7 +481,8 @@ class Chatbot:
         with self.telemetry.span("finbot.verify") as sp:
             gate = self.gate.run(answer, tool_log, lambda: cs.memory.focus, regenerate, fallback,
                                  extra_verifiers=(PolicyDocumentVerifier(self.settings.policy_verification,
-                                                                         review_policy),))
+                                                                         review_policy, as_of=self.today(),
+                                                                         max_age_days=self.settings.kb_max_age_days),))
             sp.set(finbot__verify__action=gate.action, finbot__repaired=gate.repaired,
                    finbot__records_only=gate.records_only, finbot__reasons=tel.codes(gate.reasons))
         tool_log, answer = gate.tool_log, gate.answer
