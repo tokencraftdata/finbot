@@ -28,10 +28,11 @@ system for examining how a support-answer pipeline checks a draft, attempts boun
 and returns a verified record summary or abstains when repair fails. The interface connects
 each verification stage to its evidence, excluded third-party fields, failure reasons and
 final customer-visible answer. Eight reproducible scenarios demonstrate record binding,
-unknown outcomes and policy contradictions over synthetic fixtures. This working draft
-describes the implementation and an evaluation protocol; comparative policy-review and
-interaction results remain pending. Scripted acceptance checks establish reproducibility of
-the examples, not effectiveness on natural model errors.
+unknown outcomes and policy contradictions over synthetic fixtures. An exploratory
+32-case component evaluation exposes both paraphrase rejection and context-related false
+allowances. An automated browser evaluation verifies the inspection workflow and motivates
+interface improvements. Independent human evaluation and live policy-review comparisons
+remain pending; the reported checks do not establish effectiveness on natural model errors.
 \end{abstract}
 
 \section{Introduction}
@@ -227,8 +228,40 @@ The failed-repair case shows why a record summary should not be mistaken for suc
 model revision. Editing the question is supported, but the scripted writer has limited
 fixture coverage. The trace records an injection only when a selected fault actually applies.
 
-\section{Evaluation: Evidence and Protocol}
+\section{Evaluation and Remaining Validation}
 \label{sec:eval}
+
+\paragraph{Exploratory policy-component evaluation.}
+We authored 32 synthetic candidate-answer cases before running the policy verifier:
+eight complete source sentences, eight valid paraphrases, eight contradictions, four
+citation failures, two context omissions and two cases without a knowledge-base lookup.
+Labels describe support by cited evidence, including conditions and context. They were
+prepared with Codex assistance and have not been independently adjudicated. The same
+candidates and evidence were passed to the component in \texttt{off} and \texttt{extractive}
+modes; no generation, retrieval, financial gate, repair or live reviewer was involved.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Mode & \shortstack{Supported\\allowed} & \shortstack{Supported\\rejected} & \shortstack{Unsupported\\allowed} \\
+\midrule
+Off & 16/16 & 0/16 & 16/16 \\
+Extractive & 8/16 & 8/16 & 4/16 \\
+\bottomrule
+\end{tabular}
+\caption{Policy component decisions on 32 purposive fixtures. Counts are not estimates of
+end-to-end system accuracy or population error rates.}
+\label{tab:policy}
+\end{table}
+
+Extractive checking rejected every contradiction and citation failure, but also every
+valid paraphrase (Table~\ref{tab:policy}). Two genuine source sentences passed despite
+omitting an eligibility restriction or presenting an obsolete rule as current. Two other
+unsupported answers passed because no KB lookup triggered review. These failures remain
+in the results. The set is exploratory rather than held out, and its construction does not
+justify population confidence intervals. The \texttt{off} condition disables this component;
+it does not imply that the complete application would release every candidate.
 
 \paragraph{Current evidence.}
 The merged implementation's local engineering validation recorded 575 unit tests, passing
@@ -239,11 +272,29 @@ eight expected outcomes, evidence snapshots and HTTP boundaries. These counts es
 regression behavior for specified fixtures; they are not independent estimates of model
 factuality, security or usability. Hosted CI/security jobs did not execute for this baseline.
 
-The repository contains core live-model runs, a judge baseline, and an annotation pack.
-Those artifacts predate the new policy-review and inspection evaluation. Preparing an
-annotation pack does not demonstrate completed human annotation. Before reuse, each run
-requires an audit of its source revision, model, configuration and data exposure. No results
-from those artifacts are attributed to the new interface or policy reviewer here.
+An audit of seven historical live-run files reproduced the summary counts for 14,854 turns
+across 26 model/condition groups. Exact tool snapshots exist for 5,580 turns; none records
+a source revision. All 3,790 examined annotation rows lack completed support/helpfulness
+labels. Writer counters omit the separate judge's usage, and the existing template condition
+still invokes the writer. These limits prevent treating the artifacts as a new independently
+scored policy comparison or as complete cost accounting.
+
+\paragraph{Automated interface evaluation.}
+A Chromium walkthrough applied 18 engineering criteria: all eight presets and trace exports,
+source inspection, keyboard stage selection, rejection explanations, policy limits, stale
+inputs, fallback completeness warnings, error recovery, blank-input validation, responsive
+layout and accessibility/error checks. Initially 13 criteria passed. We added explanations,
+preserved the displayed run's original question, disabled stale exports, made policy limits
+visible and warned that fallback may be incomplete. All 18 criteria then passed; these are
+feature acceptance checks, not measurements of user comprehension.
+
+With Playwright 1.62.1 and axe-core 4.10.3, ten scanned interface states initially reported
+the same nested-landmark best-practice issue. Replacing that landmark with a labelled note
+removed all reported violations. One textarea contrast check per state remained incomplete.
+Layout checks passed at widths of 320, 390, 768 and 1440 CSS pixels. No page JavaScript errors
+or external page requests were observed. Desktop and mobile screenshots were visually
+inspected, but screen-reader testing, other browsers and human usability remain unmeasured.
+An automated scan is not proof of accessibility conformance.
 
 \paragraph{Data and separation of evidence.}
 The planned evaluation separates fixed walkthroughs, fault-injection stress tests and
@@ -254,7 +305,7 @@ as regression data. Fresh policy and multi-record cases should be frozen after d
 with paraphrases, omitted conditions, ambiguous references, stale evidence, retrieval misses
 and unknown outcomes. Independently reviewed evidence and labels are required.
 
-\paragraph{Comparisons.}
+\paragraph{Planned live comparisons.}
 For record recovery, compare the same tool-using writer without answer verification, with
 verification only, with one repair, and with repair plus record fallback. Tool authorization
 remains active in every condition. A code-only record-summary baseline measures how much
@@ -274,15 +325,16 @@ cost. Human reviewers should score support and completeness independently of Fin
 gate. Report annotation agreement and adjudication. Use paired comparisons and uncertainty
 intervals clustered by question, or by conversation for multi-turn data.
 
-\paragraph{Inspection tasks.}
-The proposed interaction study compares the interface with the same observable trace in
-JSON. Counterbalance tasks that ask participants to identify a swapped amount, locate a
-contradicting policy source, explain a fallback decision and recognize an incomplete or
-unknown answer. Measure correctness, completion time and explanation quality, with feedback
-on confusing labels. Determine recruitment, sample size, consent, scoring and analysis
-before collecting data. No participant study or comparative policy-mode result has been
-completed for this extension. This protocol must be replaced or supplemented with measured
-evaluation before submission.
+\paragraph{Prepared human study.}
+The study kit contains eight task prompts, matching JSON traces with the same scenario hints,
+16 counterbalanced assignment slots, a two-point explanation rubric and an empty response
+template. Each assignment presents four UI and four JSON tasks, with task order and starting
+mode balanced. The formative target is 16 consenting participants with relevant support or
+evaluation experience; this is not a power-based sample-size claim. Measure explanation
+accuracy, completion time including three-minute timeouts, assistance and confusion. Use
+independent raters, adjudication and participant-clustered uncertainty. No participants have
+been recruited or evaluated. Independent labels and live policy comparisons also remain
+necessary before making broad usefulness or reliability claims.
 
 \section{Availability and Reproducibility}
 

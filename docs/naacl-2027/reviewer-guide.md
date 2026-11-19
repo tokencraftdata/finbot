@@ -56,6 +56,8 @@ For an occupied port, use `python -m finbot.demo --port 8766` and open the print
 
 Choose a scenario and click **Run inspection**. Selecting a scenario fills its question and
 fault setting; running it creates a fresh session. You can edit both before running.
+The displayed run's original question remains above the panels. Editing inputs marks the
+results as stale and disables trace export until a new run succeeds.
 
 1. **A supported answer:** expand the retrieved transaction, then select the draft stage.
    Locate the status and amount supporting the final answer.
@@ -95,8 +97,11 @@ the source wording. This illustrates a deterministic check, not a measured seman
   means the configured gate passed; `block` includes failure reasons. Policy `checks` carry
   individual statement verdicts and source excerpts where available. A citation is not
   by itself a supported verdict.
+  Rejection codes also have plain-language explanations. The policy-mode note describes
+  sentence reuse, paraphrase rejection, context loss and the KB-lookup trigger.
 - **Customer answer:** the final response after output checks. A passing intermediate stage
   is not sufficient to identify what was finally returned.
+  Record-built summaries include a reminder to check completeness across records and question parts.
 - **Export trace:** downloads JSON schema version 2. `mode=offline_scripted` and
   `synthetic_data=true` identify the run; `injections` records faults actually applied.
   `steps[].evidence` is the raw stage snapshot; `steps[].trusted_evidence` is the eligible
@@ -124,6 +129,8 @@ Expected at the documented baseline: **19 tests pass**, including all eight pres
 evidence, JSON export content, input limits, tenant isolation and local HTTP boundaries.
 The documentation smoke check on November 19, 2026 passed these tests and exercised the
 HTTP endpoints in a fresh environment. This is engineering validation, not a user study.
+The later [interface evaluation](evaluation/README.md) passed 18/18 browser criteria across
+the eight scenarios, exports, keyboard selection, stale/error states and responsive widths.
 
 For a command-line trace while the server runs, use a second terminal (macOS/Linux):
 

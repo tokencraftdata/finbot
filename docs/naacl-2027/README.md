@@ -1,7 +1,8 @@
 # NAACL 2027 demo submission workspace
 
 Working title: **Finbot: Inspectable Verification and Recovery for Financial Support Conversations**.
-Status: documentation draft, not a submission-ready paper. Baseline: merged PR #12,
+Status: working paper with exploratory component results and automated interface evaluation;
+human evaluation and live policy comparisons remain pending. Baseline: merged PR #12,
 `26d6cb6492611156ca80612de5a84c89f1bdefdd`. Documentation branch: `abose/naccl-2027-demo-doc`.
 
 ## The first three documentation steps
@@ -12,6 +13,20 @@ Status: documentation draft, not a submission-ready paper. Baseline: merged PR #
    walkthrough, related work, evaluation protocol, limitations, ethics and AI disclosure.
 3. [Reviewer guide](reviewer-guide.md): no-key installation, eight reproducible scenarios,
    expected outcomes, trace interpretation and troubleshooting.
+
+## Evaluation work completed locally
+
+The [evaluation record](evaluation/README.md) contains the 32-case policy-component experiment,
+audit of seven historical live-run artifacts, browser results before and after interface fixes,
+and reproduction commands. The updated manuscript reports these measured results with their
+limits. The [participant-study protocol](evaluation/participant-study.md) and prepared kit
+support the next human evaluation; no participants or independent annotation results are claimed.
+
+The final interface passed 18/18 engineering checks and had no reported axe violations across
+ten scanned states (one incomplete contrast check per state still needs manual review). The
+policy experiment retained its failures: eight valid paraphrases rejected and four unsupported
+candidates allowed, of which two lacked a KB trigger. Read the report before interpreting
+these component counts as evidence about the whole system.
 
 The core research manuscript [../paper.md](../paper.md), attributed to Sandip Nandi, remains
 unchanged. The software's MIT copyright notice also remains unchanged. Git commit identity
@@ -73,11 +88,14 @@ establish layout or page-limit compliance.
 ## Submission blockers
 
 - [ ] Agree authorship, affiliations, contact details and relationship to the core manuscript.
-- [ ] Freeze evaluation cases, configuration, baselines, annotation rubric and study protocol.
+- [x] Prepare a versioned exploratory policy set, reproducible local runner and study protocol.
+- [x] Audit existing live artifacts and document provenance/measurement gaps.
+- [x] Complete automated interface evaluation, address findings and save evidence.
+- [ ] Freeze independent evaluation cases, provider configuration and participant materials for collection.
 - [ ] Complete independent scoring and policy-mode comparisons; report failures and uncertainty.
 - [ ] Complete the planned interaction evaluation, or justify an alternative rigorous evaluation.
-- [ ] Audit any reused core results against run configuration, source revision and dataset exposure.
-- [ ] Replace the evaluation-protocol section with measured results and reproducibility details.
+- [ ] Resolve provenance and dataset-exposure gaps before reusing core results for new claims.
+- [x] Add measured local results and reproducibility details to the paper; retain remaining study plans.
 - [ ] Provide a reviewer-accessible package/demo and replace the manuscript's access placeholder.
 - [ ] Test that artifact from an account without private repository access; record checksum/revision.
 - [ ] Record the video, add its link and confirm the duration.

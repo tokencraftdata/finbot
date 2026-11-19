@@ -20,7 +20,26 @@ function chooseScenario() {
 }
 
 function markEdited() {
-  if (trace) $("status").textContent = "Inputs changed. Results below are from the previous run; run again to update.";
+  if (trace) {
+    $("status").textContent = "Inputs changed. Results below are from the previous run; run again to update.";
+    $("result-context").classList.add("stale");
+    $("download").disabled = true;
+  }
+}
+
+function explainReason(reason) {
+  const descriptions = {
+    status_mismatch: "The draft's payment status disagrees with the retrieved record.",
+    ungrounded_amount: "This amount is not supported by the eligible evidence.",
+    value_from_other_record: "A claimed value belongs to a different record. Check each transaction's own fields.",
+    policy_unsupported: "The policy statement has no complete supporting source sentence in its cited evidence.",
+    policy_uncertain: "The policy reviewer could not establish support for this statement.",
+    policy_empty_answer: "The draft contains no answer statement to verify.",
+    policy_review_budget_exceeded: "The policy review exceeded its statement or size limit.",
+    policy_reviewer_unavailable: "The policy reviewer was unavailable; the draft was withheld.",
+    policy_review_invalid: "The policy review did not return complete, valid evidence for every statement."
+  };
+  return descriptions[reason.split(":")[0]] || "A configured verification rule rejected this claim. See the reason code below.";
 }
 
 function renderEvidence(calls, trustedCalls) {
@@ -60,7 +79,11 @@ function selectStage(index) {
   draft.append(node("p", step.answer, "answer-text draft-text"));
   if (step.reasons.length) {
     const list = node("ul", undefined, "reason-list");
-    step.reasons.forEach((reason) => list.append(node("li", reason)));
+    step.reasons.forEach((reason) => {
+      const item = node("li");
+      item.append(node("p", explainReason(reason)), node("code", reason));
+      list.append(item);
+    });
     draft.append(list);
   } else {
     draft.append(node("p", "No violation was detected by the configured verifier chain.", "check-note"));
@@ -84,6 +107,8 @@ function render(result) {
     const title = step.stage === "fallback" ? "Record fallback" : step.stage === "repair" ? `Repair ${step.attempt}` : "Draft";
     const button = node("button", `${index + 1}. ${title} ${step.action === "allow" ? "✓" : "×"}`, "stage");
     button.type = "button";
+    button.setAttribute("aria-label", `${title}: ${step.action === "allow" ? "passed implemented checks" : "rejected by checks"}`);
+    button.setAttribute("aria-controls", "draft evidence");
     button.addEventListener("click", () => selectStage(index));
     $("stages").append(button);
   });
@@ -96,6 +121,9 @@ function render(result) {
   $("answer").replaceChildren(node("span", labels[result.outcome], `pill ${result.final.blocked_by ? "block" : ""}`),
     node("p", result.final.answer, "answer-text"));
   if (result.final.blocked_by) $("answer").append(node("p", `Stopped by: ${result.final.blocked_by}`, "check-note"));
+  if (result.outcome === "record_fallback") {
+    $("answer").append(node("p", "This summary may not cover every record or every part of your question. Check it for completeness.", "coverage-note"));
+  }
   if (result.outcome === "blocked" && result.steps.length && !result.steps.some((s) => s.stage === "fallback")) {
     $("answer").append(node("p", "No eligible record-built fallback was available.", "check-note"));
   }
@@ -104,6 +132,9 @@ function render(result) {
     ["Tool calls (including repair)", result.metrics.tool_calls], ["Injected faults applied", result.injections.length]];
   metrics.forEach(([name, value]) => $("metrics").append(node("dt", name), node("dd", value)));
   $("status").textContent = `Inspection complete · ${labels[result.outcome]} · ${result.injections.length} injected fault(s).`;
+  $("result-context").textContent = `Displayed run: ${result.question} · Fault setting: ${result.fault}`;
+  $("result-context").hidden = false;
+  $("result-context").classList.remove("stale");
   $("download").disabled = false;
 }
 
@@ -121,6 +152,7 @@ $("run-form").addEventListener("submit", async (event) => {
     render(result);
   } catch (error) {
     $("status").textContent = `${error.message} ${trace ? "Displayed results are from the previous successful run." : ""}`;
+    if (trace) $("result-context").classList.add("stale");
   } finally {
     ["scenario", "question", "fault", "run"].forEach((id) => { $(id).disabled = false; });
     $("workspace").setAttribute("aria-busy", "false");

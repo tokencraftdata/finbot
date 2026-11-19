@@ -8,6 +8,8 @@ The implementation baseline is now merged into `main` through PR #12 (commit
 `26d6cb6492611156ca80612de5a84c89f1bdefdd`). Documentation is developed on
 `abose/naccl-2027-demo-doc`. Start with the [submission workspace](naacl-2027/README.md),
 [ACL manuscript](naacl-2027/paper/main.tex) and [reviewer guide](naacl-2027/reviewer-guide.md).
+The [evaluation record](naacl-2027/evaluation/README.md) now reports exploratory policy
+component results, the historical live-artifact audit and automated interface evaluation.
 
 ## Run the first demo
 
@@ -121,11 +123,12 @@ Research questions:
 | Core live-model adapters and evaluation harness | Existing on main through PR #11 | `scripts/run_live.py`, provider adapters and committed `results/live_*` artifacts; audit their configurations before reuse |
 | Live model in inspector / new policy reviewer | Inspector is offline only; policy model path has mocked tests | Optional inspector enhancement; real-provider smoke and measured policy-review evaluation remain pending |
 | Evaluation dataset and labels | Synthetic splits, Banking77 question sets and annotation pack exist | Fresh policy and multi-record cases; independent claim/usefulness labels; documented splits and development exposure |
-| Matched baselines and ablations | Core harness and judge baseline exist | Verify matched model, data and budgets; add template-only and policy `off`/`extractive`/`model` comparisons |
-| Demo-extension evaluation results | Pending | Unsupported-claim rate, false rejection, useful/complete answer rate, abstention, repair/fallback rates, p50/p95 latency, tokens/cost; denominators and uncertainty |
-| Interaction evaluation | Pending | Defined inspection tasks, task success and user feedback with appropriate participant consent |
+| Matched baselines and ablations | Core harness, judge and template condition exist; 32-case offline policy component comparison complete | Historical template condition still invokes writer; add a genuinely code-only baseline and independently scored live policy comparisons |
+| Demo-extension evaluation results | Exploratory `off`/`extractive` results recorded; live `model` results pending | Independent support/completeness labels, matched comparisons, full usage accounting and uncertainty |
+| Interface engineering evaluation | 18/18 browser criteria pass; no reported axe violations in ten states after fixes | Stale/error states, export fidelity, keyboard interaction and four viewport widths; incomplete contrast checks retained |
+| Human interaction evaluation | Protocol, balanced assignments and annotation sheets prepared; zero participants | Consented task responses, independent scoring and participant-clustered analysis |
 | Reviewer installation or hosted demo | Source launcher and reviewer guide available; fresh-environment smoke passed | Accessible download or hosted demo still required; private repository alone is insufficient |
-| Paper and video | Separate ACL manuscript draft started; video pending | Complete authorship, measured evaluation, reviewer access URL and video; check page limit and AI assistance disclosure |
+| Paper and video | ACL manuscript includes local results and failure cases; video pending | Complete authorship, independent evaluation, reviewer access URL and video; check page limit and AI assistance disclosure |
 
 Keep three types of evidence separate: fixed demonstration scenarios, fault-injection stress
 tests, and uninjected live-model runs. Retain failures and incomplete answers in all reported
@@ -223,3 +226,12 @@ including 185/185 with extractive policy checking. The defended red team stopped
 scripted attacks and answered 7/7 benign cases. This records local engineering evidence;
 hosted CI/security jobs did not run. Earlier core live-run artifacts remain separate from
 these checks. The new model-policy and Bedrock paths have only mocked validation.
+
+Evaluation follow-up on November 19, 2026: the same 575-test suite, Ruff, mypy, scripted
+splits and defended red team passed after the interface changes. A 32-case component probe
+found 8/16 supported candidates rejected and 4/16 unsupported candidates allowed by
+extractive policy checking. The four allowances include two absent KB-lookup triggers.
+These are assistant-authored exploratory fixtures; see the evaluation record for all
+denominators, failure categories and limits. Browser acceptance improved from 13/18 to
+18/18 criteria, and a repeated landmark issue was removed from all ten axe-scanned states.
+No human usability or live policy-review result is claimed.
