@@ -1,0 +1,162 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const node = (tag, text, cls) => {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (cls) element.className = cls;
+  return element;
+};
+const labels = { passed: "Draft passed checks", repaired: "Repaired answer", record_fallback: "Built from the record",
+  blocked: "Response withheld", handled_by_code: "Handled by code" };
+let scenarios = [];
+let trace = null;
+
+function chooseScenario() {
+  const scenario = scenarios.find((s) => s.id === $("scenario").value);
+  $("question").value = scenario.question;
+  $("fault").value = scenario.fault;
+  $("scenario-description").textContent = scenario.description;
+  markEdited();
+}
+
+function markEdited() {
+  if (trace) $("status").textContent = "Inputs changed. Results below are from the previous run; run again to update.";
+}
+
+function renderEvidence(calls, trustedCalls) {
+  $("evidence").replaceChildren();
+  if (!calls.length) $("evidence").append(node("p", "No tool evidence was retrieved for this stage.", "empty"));
+  calls.forEach((call, index) => {
+    const record = call.result.data;
+    const card = node("details");
+    const id = call.input.txn_id || call.input.query || "";
+    card.append(node("summary", `${call.name} · ${call.result.status}`));
+    card.append(node("p", id, "record-line"));
+    if (record && !Array.isArray(record) && record.txn_id) {
+      card.append(node("p", `${record.amount} ${record.currency} · ${record.status}`, "record-line"));
+    }
+    card.append(node("pre", JSON.stringify(call, null, 2)));
+    if (trustedCalls && trustedCalls[index]) {
+      const trusted = node("details");
+      trusted.append(node("summary", "Evidence eligible for factual checks"),
+        node("pre", JSON.stringify(trustedCalls[index], null, 2)));
+      card.append(trusted);
+    }
+    $("evidence").append(card);
+  });
+}
+
+function selectStage(index) {
+  const step = trace.steps[index];
+  [...$("stages").children].forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+  renderEvidence(step.evidence, step.trusted_evidence);
+  $("evidence-caption").textContent = `Exact evidence checked against the ${step.stage} (${step.evidence.length} tool results).`;
+  const draft = $("draft");
+  draft.replaceChildren(node("span", step.action === "allow" ? "Passed implemented checks" : "Rejected by checks",
+    `pill ${step.action === "block" ? "block" : ""}`));
+  const injected = trace.injections.filter((item) => item.stage === step.stage);
+  if (injected.length) draft.append(node("p", `Injected fault: ${injected.map((item) => item.marker).join("; ")}.`, "injected"));
+  if (step.stage === "fallback") draft.append(node("p", "This candidate was constructed by code from the record and checked again.", "check-note"));
+  draft.append(node("p", step.answer, "answer-text draft-text"));
+  if (step.reasons.length) {
+    const list = node("ul", undefined, "reason-list");
+    step.reasons.forEach((reason) => list.append(node("li", reason)));
+    draft.append(list);
+  } else {
+    draft.append(node("p", "No violation was detected by the configured verifier chain.", "check-note"));
+  }
+  (step.checks || []).forEach((check) => {
+    const detail = node("details");
+    detail.append(node("summary", `Policy statement ${check.id + 1}: ${check.verdict} (${check.method})`),
+      node("p", check.text, "answer-text"));
+    check.evidence.forEach((evidence) => {
+      detail.append(node("blockquote", evidence.quote));
+      detail.append(node("p", evidence.source_url || evidence.source_id, "check-note"));
+    });
+    draft.append(detail);
+  });
+}
+
+function render(result) {
+  trace = result;
+  $("stages").replaceChildren();
+  result.steps.forEach((step, index) => {
+    const title = step.stage === "fallback" ? "Record fallback" : step.stage === "repair" ? `Repair ${step.attempt}` : "Draft";
+    const button = node("button", `${index + 1}. ${title} ${step.action === "allow" ? "✓" : "×"}`, "stage");
+    button.type = "button";
+    button.addEventListener("click", () => selectStage(index));
+    $("stages").append(button);
+  });
+  if (result.steps.length) selectStage(0);
+  else {
+    renderEvidence(result.evidence);
+    $("evidence-caption").textContent = "Tool results from this turn.";
+    $("draft").replaceChildren(node("p", "The turn was handled before answer verification. No draft was checked.", "empty"));
+  }
+  $("answer").replaceChildren(node("span", labels[result.outcome], `pill ${result.final.blocked_by ? "block" : ""}`),
+    node("p", result.final.answer, "answer-text"));
+  if (result.final.blocked_by) $("answer").append(node("p", `Stopped by: ${result.final.blocked_by}`, "check-note"));
+  if (result.outcome === "blocked" && result.steps.length && !result.steps.some((s) => s.stage === "fallback")) {
+    $("answer").append(node("p", "No eligible record-built fallback was available.", "check-note"));
+  }
+  $("metrics").replaceChildren();
+  const metrics = [["Local scripted latency", `${result.metrics.latency_ms} ms`], ["Scripted model calls", result.metrics.model_calls],
+    ["Tool calls (including repair)", result.metrics.tool_calls], ["Injected faults applied", result.injections.length]];
+  metrics.forEach(([name, value]) => $("metrics").append(node("dt", name), node("dd", value)));
+  $("status").textContent = `Inspection complete · ${labels[result.outcome]} · ${result.injections.length} injected fault(s).`;
+  $("download").disabled = false;
+}
+
+$("run-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  ["scenario", "question", "fault", "run"].forEach((id) => { $(id).disabled = true; });
+  $("download").disabled = true;
+  $("workspace").setAttribute("aria-busy", "true");
+  $("status").textContent = "Running the scripted model through the verification pipeline…";
+  try {
+    const response = await fetch("/api/run", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({question: $("question").value, fault: $("fault").value})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Inspection failed.");
+    render(result);
+  } catch (error) {
+    $("status").textContent = `${error.message} ${trace ? "Displayed results are from the previous successful run." : ""}`;
+  } finally {
+    ["scenario", "question", "fault", "run"].forEach((id) => { $(id).disabled = false; });
+    $("workspace").setAttribute("aria-busy", "false");
+  }
+});
+$("download").addEventListener("click", () => {
+  if (!trace) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(trace, null, 2)], {type: "application/json"}));
+  const anchor = node("a");
+  anchor.href = url;
+  anchor.download = "finbot-offline-trace.json";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+$("scenario").addEventListener("change", chooseScenario);
+$("question").addEventListener("input", markEdited);
+$("fault").addEventListener("change", markEdited);
+
+(async () => {
+  try {
+    const response = await fetch("/api/scenarios");
+    if (!response.ok) throw new Error("Could not load scenarios. Reload the local demo.");
+    const config = await response.json();
+    scenarios = config.scenarios;
+    scenarios.forEach((scenario) => {
+      const option = node("option", scenario.title);
+      option.value = scenario.id;
+      $("scenario").append(option);
+    });
+    Object.entries(config.faults).forEach(([value, label]) => {
+      const option = node("option", label);
+      option.value = value;
+      $("fault").append(option);
+    });
+    ["scenario", "fault", "run"].forEach((id) => { $(id).disabled = false; });
+    chooseScenario();
+    $("status").textContent = "Ready. Choose a scenario or enter your own question.";
+  } catch (error) { $("status").textContent = error.message; }
+})();

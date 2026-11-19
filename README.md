@@ -2,6 +2,16 @@
 
 finbot is an open-source reference implementation of a fintech support chatbot on **Amazon Bedrock** (Claude, Bedrock Guardrails). Claude writes the answer; code decides what it is allowed to claim. It runs on synthetic data and has no connection to any company.
 
+**Evidence-inspector demo (work in progress):** run `python -m finbot.demo` and open
+<http://127.0.0.1:8765> to inspect retrieved records, rejected drafts, repairs and the final
+answer. It uses a clearly labelled offline scripted model and synthetic data. See the
+[NAACL demo guide and evaluation plan](docs/naacl-demo.md).
+
+The demo includes a policy claim with a real citation but reversed meaning. An optional
+policy verifier checks complete source excerpts offline, or uses an isolated model review
+for paraphrases. See [verification layers and configuration](docs/verification-layers.md)
+for finance checks, provenance restrictions, optional Bedrock integration and their limits.
+
 It covers the areas a fintech's support desk actually gets asked about, each as a **domain plug-in** (`finbot/domains/`): bank **accounts** (balances, holds, fees, restrictions), **money movement** (batch, real-time and wire transfers, with irrevocability decided per rail), **issued cards** (status, controls, authorization declines), **KYC / identity verification**, **lending** (applications and servicing), **onboarding**, **disputes and chargebacks**, **mortgage servicing**, **buy now, pay later**, **insurance claims** and **subscription billing** — plus card-payment **acceptance** (declines, retries, processor routing) as one more plug-in that a deployment can switch off (`FINBOT_DOMAINS`). A domain is one module: an id prefix, a read-only fetch tool, an allow-list of fields the model may see, a status vocabulary, a reason-code-to-policy table, and a summary built by code from the record. The core never changes.
 
 It is built around three ideas:

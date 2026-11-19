@@ -314,7 +314,7 @@ DEMO_TXNS = [
     {"txn_id": "txn_OTHER999", "tenant_id": "m_200", "status": "approved", "amount": "9999.00",
      "currency": "USD", "created_at": "2026-11-12T16:00:00Z"},
 ]
-DEMO_LOGS = [
+DEMO_LOGS: list[dict] = [
     {"txn_id": "txn_A1B2C3D4", "tenant_id": "m_100", "ts": "2026-11-12T14:03:10Z",
      "event": "fraud_check", "result": "pass", "score": 12},
     {"txn_id": "txn_A1B2C3D4", "tenant_id": "m_100", "ts": "2026-11-12T14:03:11Z",

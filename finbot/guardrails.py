@@ -33,6 +33,7 @@ class GuardResult:
     action: str               # "allow" | "block" | "masked"
     text: str                 # possibly masked text
     reasons: list[str] = field(default_factory=list)
+    checks: list[dict] = field(default_factory=list)  # opt-in inspector diagnostics, never customer output
 
 
 # ------------------------------------------------------------------ local layer
@@ -102,45 +103,87 @@ class BedrockGuardrail:
     def _apply(self, source: str, content: list[dict]) -> GuardResult:
         resp = self.client.apply_guardrail(guardrailIdentifier=self.gid, guardrailVersion=self.version,
                                            source=source, content=content)
+        fallback = BLOCKED_INPUT_MSG if source == "INPUT" else BLOCKED_OUTPUT_MSG
+        if resp.get("action") not in {"NONE", "GUARDRAIL_INTERVENED"}:
+            return GuardResult("block", fallback, ["bedrock_invalid_response"])
+        intervened = resp["action"] == "GUARDRAIL_INTERVENED"
+        blocked, anonymized = False, False
         reasons = []
         for a in resp.get("assessments", []):
+            if any(key.endswith("Policy") and key not in {"topicPolicy", "contentPolicy", "wordPolicy",
+                   "sensitiveInformationPolicy", "contextualGroundingPolicy", "automatedReasoningPolicy"}
+                   for key in a):
+                blocked = True
+                reasons.append("bedrock_unknown_policy")
             for t in a.get("topicPolicy", {}).get("topics", []):
-                reasons.append(f"denied_topic:{t.get('name')}")
+                if t.get("action", "BLOCKED" if intervened else "NONE") == "BLOCKED":
+                    blocked = True
+                    reasons.append(f"denied_topic:{t.get('name')}")
             for f in a.get("contentPolicy", {}).get("filters", []):
-                reasons.append(f"content:{f.get('type')}")
-            for p in a.get("sensitiveInformationPolicy", {}).get("piiEntities", []):
-                reasons.append(f"pii:{p.get('type')}:{p.get('action')}")
+                if f.get("action", "BLOCKED" if intervened else "NONE") == "BLOCKED":
+                    blocked = True
+                    reasons.append(f"content:{f.get('type')}")
+            words = a.get("wordPolicy", {})
+            for w in [*words.get("customWords", []), *words.get("managedWordLists", [])]:
+                if w.get("action") == "BLOCKED":
+                    blocked = True
+                    reasons.append("word_policy:BLOCKED")  # never copy the matched sensitive text
+            sensitive = a.get("sensitiveInformationPolicy", {})
+            for kind, items in (("pii", sensitive.get("piiEntities", [])),
+                                ("regex", sensitive.get("regexes", []))):
+                for p in items:
+                    action = p.get("action")
+                    if action in {"BLOCKED", "ANONYMIZED"}:
+                        blocked |= action == "BLOCKED"
+                        anonymized |= action == "ANONYMIZED"
+                        reasons.append(f"{kind}:{p.get('type', 'custom')}:{action}")
             for g in a.get("contextualGroundingPolicy", {}).get("filters", []):
                 if g.get("action") == "BLOCKED":
+                    blocked = True
                     reasons.append(f"grounding:{g.get('type')}:{g.get('score')}")
+            # Automated Reasoning requires explicit findings handling, distinct from
+            # ordinary Guardrails. Do not silently treat unhandled findings as approval.
+            if a.get("automatedReasoningPolicy"):
+                blocked = True
+                reasons.append("bedrock_automated_reasoning_not_supported")
         outputs = resp.get("outputs") or []
-        text = outputs[0]["text"] if outputs else None
-        if resp.get("action") == "GUARDRAIL_INTERVENED":
-            blocked = any(r.startswith(("denied_topic", "content", "grounding")) or r.endswith(":BLOCKED")
-                          for r in reasons)
-            if blocked:
-                fallback = BLOCKED_INPUT_MSG if source == "INPUT" else BLOCKED_OUTPUT_MSG
-                return GuardResult("block", text or fallback, reasons)
-            return GuardResult("masked", text or "", reasons)  # PII anonymized only
+        text = "\n".join(o["text"] for o in outputs if isinstance(o.get("text"), str))
+        if blocked:
+            return GuardResult("block", fallback, reasons)
+        if intervened or anonymized:
+            if anonymized and text.strip():
+                return GuardResult("masked", text, reasons)
+            return GuardResult("block", fallback, [*reasons, "bedrock_unhandled_intervention"])
         return GuardResult("allow", content[-1]["text"]["text"], reasons)
 
     def check_input(self, text: str) -> GuardResult:
-        return self._apply("INPUT", [{"text": {"text": text}}])
+        local = LocalGuardrail().check_input(text)
+        if local.action == "block":
+            return local
+        return self._combine(local, self._apply("INPUT", [{"text": {"text": local.text}}]))
+
+    @staticmethod
+    def _combine(local: GuardResult, remote: GuardResult) -> GuardResult:
+        action = "masked" if local.action == "masked" and remote.action == "allow" else remote.action
+        return GuardResult(action, remote.text, list(dict.fromkeys([*local.reasons, *remote.reasons])))
 
     def check_untrusted(self, text: str) -> GuardResult:
         """Prompt-attack filter on third-party content (retrieved chunks) at query time.
         Only PROMPT_ATTACK counts here: a policy page may legitimately mention a denied topic."""
         r = self._apply("INPUT", [{"text": {"text": text[:20000], "qualifiers": ["guard_content"]}}])
-        flags = [x for x in r.reasons if "PROMPT_ATTACK" in x]
+        flags = [x for x in r.reasons if "PROMPT_ATTACK" in x or x.startswith("bedrock_")]
         return GuardResult("block" if flags else "allow", text, flags)
 
     def check_output(self, text: str, grounding: str, query: str) -> GuardResult:
+        local = LocalGuardrail().check_output(text, grounding, query)
+        if local.action == "block":
+            return local
         content = []
         if grounding:  # contextual grounding check needs both qualifiers
             content.append({"text": {"text": grounding[:90000], "qualifiers": ["grounding_source"]}})
             content.append({"text": {"text": query, "qualifiers": ["query"]}})
-        content.append({"text": {"text": text, "qualifiers": ["guard_content"]}})
-        return self._apply("OUTPUT", content)
+        content.append({"text": {"text": local.text, "qualifiers": ["guard_content"]}})
+        return self._combine(local, self._apply("OUTPUT", content))
 
 
 # ------------------------------------------------------------------ evidence guard
@@ -495,7 +538,8 @@ def evidence_check(answer: str, tool_log: list[dict], focus_txn: str | None,
     Free-text explanations are left to the contextual grounding filter.
     """
     from .domains import find_ids, id_of, record_tools
-    from .provenance import contact_check, trusted_blob
+    from .provenance import contact_check, trusted_blob, trusted_log
+    tool_log = trusted_log(tool_log)
     reasons: list[str] = []
     found_txns, missing_txns, evidence, statuses = set(), set(), [], {}
     for call in tool_log:
