@@ -168,8 +168,9 @@ def run_demo(question: str, fault: str = "none", *, records: list[dict] | None =
 
 
 class DemoApp:
-    def __init__(self, port: int = 8765):
+    def __init__(self, port: int = 8765, study_model: dict | None = None):
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self.study_model = study_model
 
     def __call__(self, environ, start_response):
         status, mime, body = "200 OK", "application/json; charset=utf-8", b""
@@ -179,12 +180,16 @@ class DemoApp:
             if host not in self.hosts or environ.get("HTTP_ORIGIN", f"http://{host}") != f"http://{host}":
                 status, payload = "403 Forbidden", {"error": "Use the local demo origin."}
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] in {
-                    "/", "/app.js", "/style.css", "/clarification", "/clarification.js"}:
+                    "/", "/app.js", "/style.css", "/clarification", "/clarification.js",
+                    "/study", "/study.js", "/study.css"}:
                 filename, mime = {"/": ("index.html", "text/html; charset=utf-8"),
                                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                                   "/clarification": ("clarification.html", "text/html; charset=utf-8"),
-                                  "/clarification.js": ("clarification.js", "text/javascript; charset=utf-8")
+                                  "/clarification.js": ("clarification.js", "text/javascript; charset=utf-8"),
+                                  "/study": ("study.html", "text/html; charset=utf-8"),
+                                  "/study.js": ("study.js", "text/javascript; charset=utf-8"),
+                                  "/study.css": ("study.css", "text/css; charset=utf-8")
                                   }[environ["PATH_INFO"]]
                 body = (ASSETS / filename).read_bytes()
                 payload = None
@@ -193,7 +198,11 @@ class DemoApp:
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] == "/api/clarification/cases":
                 from .clarification_demo import case_catalogue
                 payload = case_catalogue()
-            elif environ["REQUEST_METHOD"] == "POST" and environ["PATH_INFO"] in {"/api/run", "/api/clarification"}:
+            elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] == "/api/study":
+                from .clarification_study import study_info
+                payload = study_info(self.study_model)
+            elif environ["REQUEST_METHOD"] == "POST" and environ["PATH_INFO"] in {
+                    "/api/run", "/api/clarification", "/api/study"}:
                 if environ.get("CONTENT_TYPE", "").split(";")[0].strip() != "application/json":
                     status, payload = "415 Unsupported Media Type", {"error": "Send application/json."}
                 else:
@@ -202,7 +211,10 @@ class DemoApp:
                         status, payload = "413 Content Too Large", {"error": "Request size must be 1–8192 bytes."}
                     else:
                         request = json.loads(environ["wsgi.input"].read(size))
-                        if environ["PATH_INFO"] == "/api/clarification":
+                        if environ["PATH_INFO"] == "/api/study":
+                            from .clarification_study import run_study
+                            payload = run_study(request, self.study_model)
+                        elif environ["PATH_INFO"] == "/api/clarification":
                             from .clarification_demo import run_clarification
                             payload = run_clarification(request)
                         else:
@@ -226,10 +238,19 @@ class DemoApp:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--study-model", type=Path, help="Frozen local development model JSON for study evaluation")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("port must be between 1024 and 65535")
-    with make_server("127.0.0.1", args.port, DemoApp(args.port)) as server:
+    study_model = None
+    if args.study_model:
+        from .clarification_study import validate_model
+        try:
+            study_model = json.loads(args.study_model.read_text())
+            validate_model(study_model)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            parser.error(f"Invalid frozen study model: {exc}")
+    with make_server("127.0.0.1", args.port, DemoApp(args.port, study_model)) as server:
         print(f"Evidence inspector: http://127.0.0.1:{args.port} (offline; synthetic data only)", flush=True)
         try:
             server.serve_forever()

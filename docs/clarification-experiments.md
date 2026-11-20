@@ -107,6 +107,11 @@ intervals or claims about human populations.
 
 ## Next empirical step
 
+The [structured participant pilot](clarification-study.md) now implements a local
+collection screen, completed-session exports, development response fitting,
+model freezing, and guarded evaluation. Open `/study` to rehearse it. Its authored
+pilot tasks and automated checks are not human study results.
+
 Collect consented replies to assigned tasks with known intended records. Record
 question type, wording, option order, reply, and corrections. Estimate response
 channels on development participants, pooling across question types where data

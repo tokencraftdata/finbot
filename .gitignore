@@ -7,3 +7,5 @@ kb_vectors.json*
 .venv/
 .mypy_cache/
 .ruff_cache/
+# Private participant exports, fitted models and analysis; never commit study data.
+.study/
