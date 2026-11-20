@@ -156,3 +156,10 @@ test cases. The defended red-team configuration again stopped 34/34 attacks and 
 and repair, schema-v2 trace export and a 390-pixel mobile layout, with no JavaScript errors.
 Model-assisted policy review and Bedrock responses were tested with mocks only; no live
 model calls, AWS resource creation or cloud evaluation were performed.
+
+## Clarification extension
+
+The separate `/clarification` route provides bounded template selection and
+explicit record confirmation before the existing financial-answer pipeline.
+See [clarification experiments](clarification-experiments.md) for the scope,
+assumptions, reproduction commands, and initial simulation findings.

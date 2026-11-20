@@ -122,7 +122,7 @@ class DemoModel:
         return NS(stop_reason="end_turn", content=[NS(type="text", text=after)])
 
 
-def run_demo(question: str, fault: str = "none") -> dict:
+def run_demo(question: str, fault: str = "none", *, records: list[dict] | None = None) -> dict:
     if not isinstance(question, str) or not question.strip() or len(question) > 2000:
         raise ValueError("Enter a question of 1–2000 characters.")
     if not isinstance(fault, str) or fault not in FAULTS:
@@ -132,8 +132,7 @@ def run_demo(question: str, fault: str = "none") -> dict:
     kb = Index()
     for page in DEMO_DOCS:
         kb.upsert_page(copy.deepcopy(page))
-    rows: list[dict] = copy.deepcopy(DEMO_TXNS)
-    rows.append(copy.deepcopy(TIMEOUT))
+    rows: list[dict] = copy.deepcopy(records if records is not None else [*DEMO_TXNS, TIMEOUT])
     toolbox = ToolBox(InMemoryTxns(rows), InMemoryLogs(copy.deepcopy(DEMO_LOGS)), kb, domains=["payments"])
     model = DemoModel(fault)
     settings = Settings(llm_provider="fake", guardrail_provider="local", store_provider="sqlite",
@@ -180,15 +179,21 @@ class DemoApp:
             if host not in self.hosts or environ.get("HTTP_ORIGIN", f"http://{host}") != f"http://{host}":
                 status, payload = "403 Forbidden", {"error": "Use the local demo origin."}
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] in {
-                    "/", "/app.js", "/style.css"}:
+                    "/", "/app.js", "/style.css", "/clarification", "/clarification.js"}:
                 filename, mime = {"/": ("index.html", "text/html; charset=utf-8"),
                                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-                                  "/style.css": ("style.css", "text/css; charset=utf-8")}[environ["PATH_INFO"]]
+                                  "/style.css": ("style.css", "text/css; charset=utf-8"),
+                                  "/clarification": ("clarification.html", "text/html; charset=utf-8"),
+                                  "/clarification.js": ("clarification.js", "text/javascript; charset=utf-8")
+                                  }[environ["PATH_INFO"]]
                 body = (ASSETS / filename).read_bytes()
                 payload = None
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] == "/api/scenarios":
                 payload = {"scenarios": SCENARIOS, "faults": FAULTS, "mode": "offline_scripted"}
-            elif environ["REQUEST_METHOD"] == "POST" and environ["PATH_INFO"] == "/api/run":
+            elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] == "/api/clarification/cases":
+                from .clarification_demo import case_catalogue
+                payload = case_catalogue()
+            elif environ["REQUEST_METHOD"] == "POST" and environ["PATH_INFO"] in {"/api/run", "/api/clarification"}:
                 if environ.get("CONTENT_TYPE", "").split(";")[0].strip() != "application/json":
                     status, payload = "415 Unsupported Media Type", {"error": "Send application/json."}
                 else:
@@ -197,13 +202,17 @@ class DemoApp:
                         status, payload = "413 Content Too Large", {"error": "Request size must be 1–8192 bytes."}
                     else:
                         request = json.loads(environ["wsgi.input"].read(size))
-                        if not isinstance(request, dict) or set(request) - {"question", "fault"}:
-                            raise ValueError("Unexpected request fields.")
-                        payload = run_demo(request.get("question", ""), request.get("fault", "none"))
+                        if environ["PATH_INFO"] == "/api/clarification":
+                            from .clarification_demo import run_clarification
+                            payload = run_clarification(request)
+                        else:
+                            if not isinstance(request, dict) or set(request) - {"question", "fault"}:
+                                raise ValueError("Unexpected request fields.")
+                            payload = run_demo(request.get("question", ""), request.get("fault", "none"))
             else:
                 status, payload = "404 Not Found", {"error": "Route not found."}
         except (ValueError, TypeError, UnicodeError):
-            status, payload = "400 Bad Request", {"error": "Use a question of 1–2000 characters and a listed fault."}
+            status, payload = "400 Bad Request", {"error": "Invalid request, option, or stale clarification reply."}
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = [("Content-Type", mime), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),

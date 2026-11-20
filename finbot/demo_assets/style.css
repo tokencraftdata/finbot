@@ -53,5 +53,9 @@ pre { font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-sp
 #metrics { border-top: 1px solid var(--line); margin-top: 26px; padding-top: 14px; display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 11px; }
 dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; }
 footer { color: var(--muted); font-size: 11px; padding-top: 24px; max-width: 950px; }
+.clarify-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.clarify-buttons button { overflow-wrap: anywhere; text-align: left; max-width: 100%; }
+#start { margin-top: 10px; }
+.clarification-workspace h3 { font-size: 14px; margin-top: 24px; }
 @media (max-width: 1000px) { .intro { align-items: start; } .mode { max-width: 245px; flex-shrink: 1; } .controls { grid-template-columns: 1fr 1fr; } .question-control { grid-row: span 2; } .run-control { grid-column: 1; } .workspace { grid-template-columns: 1fr 1fr; } .answer-panel { grid-column: 1 / -1; min-height: 0; } }
 @media (max-width: 650px) { header { padding: 16px 5vw; } .badge { display: none; } main { padding: 26px 5vw; } .intro { flex-direction: column; gap: 20px; } .mode { max-width: none; } .controls, .workspace { grid-template-columns: 1fr; } .question-control { grid-row: auto; } .controls { padding: 18px; gap: 18px; } .panel { min-height: 0; } .run-status { padding: 14px 0; } }
