@@ -6,6 +6,16 @@ finbot is an open-source reference implementation of a fintech support chatbot o
 <http://127.0.0.1:8765> to inspect retrieved records, rejected drafts, repairs and the final
 answer. It uses a clearly labelled offline scripted model and synthetic data. See the
 [NAACL demo guide and evaluation plan](docs/naacl-demo.md).
+The [submission workspace](docs/naacl-2027/README.md) contains the separate ACL paper draft
+and a [reviewer installation walkthrough](docs/naacl-2027/reviewer-guide.md).
+
+**Clarification experiments (this branch):** run `python -m finbot.demo --port 8766`
+and open <http://127.0.0.1:8766/study> for the message-driven conversation demo.
+It uses supplied details, keeps tentative recollections uncertain, and requires record
+confirmation before a financial answer. Start with the [clarification design and math](docs/clarification-design.md),
+then the [five demo scenarios](docs/clarification-conversation.md). The implementation
+uses limited parsing rules and assumed reply probabilities; live LLM clarification
+and human validation remain future work.
 
 The demo includes a policy claim with a real citation but reversed meaning. An optional
 policy verifier checks complete source excerpts offline, or uses an isolated model review

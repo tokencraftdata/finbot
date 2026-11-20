@@ -57,11 +57,12 @@ def hallucination_stress(s: Settings, cases: list[dict]) -> int:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--data", default="data")
+    p.add_argument("--cases", default="", help="case file; defaults to <data>/eval.jsonl")
     p.add_argument("--out", default="")
     p.add_argument("--hallucinate", action="store_true", help="run the hallucination stress test instead")
     a = p.parse_args()
     s = Settings(data_dir=a.data, kb_path=os.environ.get("FINBOT_KB_PATH", "/nonexistent"))
-    cases = load_cases(os.path.join(a.data, "eval.jsonl"))
+    cases = load_cases(a.cases or os.path.join(a.data, "eval.jsonl"))
     if a.hallucinate:
         sys.exit(1 if hallucination_stress(s, cases) else 0)
 

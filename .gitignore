@@ -5,5 +5,8 @@ sessions.db*
 __pycache__/
 kb_vectors.json*
 .venv/
+.venv-demo/
 .mypy_cache/
 .ruff_cache/
+# Private participant exports, fitted models and analysis; never commit study data.
+.study/

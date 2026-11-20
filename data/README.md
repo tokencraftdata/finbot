@@ -122,3 +122,22 @@ intents a record can answer, such as `declined_card_payment` or `pending_transfe
 **training** split (seed 2027, ids `b77f_`). It shares no question with the set above. It was
 built after the checks were changed in response to the first live run, so it is the clean
 live test set.
+
+The verification-hardening branch strengthens both files' 208 record-backed cases:
+`expect.tool_calls` now requires the exact lookup arguments, a `found` result, and the
+matching returned record ID on turn zero. The builder emits the same expectations.
+These are retrieval checks, not labels for answer correctness, completeness or usefulness.
+The 102 cases without records still lack explicit answer-quality expectations; a pass
+on those cases is not evidence of a correct answer. Historical results used the earlier
+tool-name-only score and must not be relabelled as passing this stronger contract.
+Neither existing set is a new held-out benchmark for the verification extension.
+
+Run the strengthened retrieval checks offline with:
+
+```bash
+FINBOT_LLM_PROVIDER=fake FINBOT_GUARDRAIL=local python scripts/run_eval.py \
+  --data data/test --cases data/test/banking77.jsonl
+```
+
+The separate [policy regression corpus](verification/README.md) compares policy components
+on deliberately chosen failures and supported controls. It is development data.

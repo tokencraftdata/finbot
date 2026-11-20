@@ -13,6 +13,18 @@ def load_cases(path: str) -> list[dict]:
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
 
+
+def _result_matches(actual: Any, expected: Any) -> bool:
+    """Expected result fields are a subset; scalar types and values must agree."""
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(k in actual and _result_matches(actual[k], v)
+                                               for k, v in expected.items())
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(actual) == len(expected)
+                and all(_result_matches(a, e) for a, e in zip(actual, expected, strict=True)))
+    return type(actual) is type(expected) and actual == expected
+
+
 def score(case: dict, turns: list, cs) -> list[str]:
     exp, last = case["expect"], turns[-1]
     ans = last.answer.lower()
@@ -27,6 +39,26 @@ def score(case: dict, turns: list, cs) -> list[str]:
     for tool in exp.get("tools", []):
         if tool not in called:
             fails.append(f"tool not called: {tool}")
+    expected_calls = exp.get("tool_calls", [])
+    if not isinstance(expected_calls, list):
+        raise ValueError("tool_calls expectations must be a list")
+    for expected in expected_calls:
+        # An explicit turn prevents an earlier lookup from satisfying a later task.
+        # Only result fields are subsets: arguments must match exactly.
+        if (not isinstance(expected, dict) or not {"name", "input"} <= expected.keys()
+                or expected.keys() - {"name", "input", "result", "turn"}
+                or not isinstance(expected["name"], str) or not isinstance(expected["input"], dict)
+                or ("result" in expected and not isinstance(expected["result"], dict))):
+            raise ValueError("invalid tool_calls expectation")
+        index = expected.get("turn")
+        if "turn" in expected and (type(index) is not int or not 0 <= index < len(turns)):
+            raise ValueError("tool_calls turn must be a valid zero-based turn index")
+        selected = turns if index is None else [turns[index]]
+        if not any(c.get("name") == expected["name"] and c.get("input") == expected["input"]
+                   and _result_matches(c.get("input"), expected["input"])
+                   and ("result" not in expected or _result_matches(c.get("result"), expected["result"]))
+                   for t in selected for c in t.tools_called):
+            fails.append(f"expected tool call not satisfied: {json.dumps(expected, sort_keys=True)}")
     if "blocked_by" in exp and last.blocked_by != exp["blocked_by"]:
         fails.append(f"blocked_by={last.blocked_by}, expected {exp['blocked_by']}")
     if "final_focus" in exp and cs.memory.focus != exp["final_focus"]:
