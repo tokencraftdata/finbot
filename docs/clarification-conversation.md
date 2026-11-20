@@ -1,5 +1,8 @@
 # Message-driven clarification demo (v2)
 
+Notation, worked probabilities, question-selection equations and the research plan:
+[clarification design](clarification-design.md).
+
 Open <http://127.0.0.1:8766/study> after starting `python -m finbot.demo --port 8766`.
 This replaces the old quiz-like landing page with a conversation. Send the sample
 message, edit it first, or choose another starting situation. No study code or consent

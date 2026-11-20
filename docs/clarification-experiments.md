@@ -4,6 +4,9 @@ This branch adds a local, bounded clarification workflow before Finbot's existin
 financial-answer pipeline. It is a development experiment, not a completed human
 study or a claim of improved live-model accuracy. The paper draft is unchanged.
 
+For the consolidated notation, equations, design decisions and implementation status,
+start with [clarification design and mathematics](clarification-design.md).
+
 ## Run the demo
 
 Install the repository requirements in a Python 3.11+ environment, then run:
@@ -12,11 +15,13 @@ Install the repository requirements in a Python 3.11+ environment, then run:
 python -m finbot.demo --port 8766
 ```
 
-Open <http://127.0.0.1:8766/clarification>. The original evidence inspector remains
-available at `/`. The server binds to loopback, enforces the existing host/origin
+Open <http://127.0.0.1:8766/study> for the current [message-driven demo](clarification-conversation.md).
+Open <http://127.0.0.1:8766/clarification> for the original mathematical inspector
+described below. The financial evidence inspector remains available at `/`.
+The server binds to loopback, enforces the existing host/origin
 checks, accepts no credentials and makes no paid or live-model calls.
 
-Try these paths:
+Try these paths in the original mathematical inspector:
 
 1. Start **Two possible payments**. Inspect the ranked template questions, select
    **Bank transfer**, then **Greenway**, and confirm `txn_BANK0002`. The final
@@ -36,7 +41,12 @@ Try these paths:
    strategies still require explicit record confirmation; posterior confidence
    never authorizes access or substitutes for confirmation.
 
-## Implemented boundaries
+## Original inspector boundaries
+
+The following details describe `ClarificationSession` and `/clarification`. The
+v2 conversation has [different interpretation and stopping rules](clarification-conversation.md):
+it consumes free-form details with limited rules, skips supplied/unavailable fields,
+and suggests a single working match without waiting for a probability threshold.
 
 - `finbot/clarification.py` provides three reusable template types: payment kind,
   merchant/recipient, and date. Templates with missing or nondiscriminating
@@ -129,7 +139,7 @@ and unit-test pass rates do not replace these measurements.
 
 ## Local validation
 
-The implementation passed the full 643-test unit suite (22 new clarification
+The initial clarification commit `4ac89ee` passed the full 643-test unit suite (22 new clarification
 tests), Ruff, and mypy over 99 source files. Scripted evaluation passed 41/41
 development and 185/185 test expectations. The defended red-team configuration
 stopped 34/34 authored attacks and handled 7/7 benign cases. These existing
@@ -140,3 +150,9 @@ correction evidence isolation, unresolved replies, all six presets, injected
 failure repair/fallback, JSON trace export, the original inspector, and 320/390px
 layouts, with no JavaScript errors. The focused tests and browser checks were
 rerun after the final display changes. Docker and hosted CI were not run.
+
+The later conversation-demo commit `edeaaa8` passed 685 unit tests, Ruff and mypy
+over 101 source files. Browser checks covered the v2 conversation and the retained
+v1 collector: consuming complete messages without questions, tentative alternatives,
+unavailable dates, corrections, missing records, reference separation, exports and
+mobile layouts. These are software checks, not human-performance results.

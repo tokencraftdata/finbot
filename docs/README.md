@@ -9,6 +9,10 @@ Start with the one-page diagram, then read in the order that fits your question.
 | Which requirements are met, with evidence | [requirements.md](requirements.md) |
 | Why it is built this way | [decisions.md](decisions.md) (13 architecture decisions) |
 | The layers, patterns and deployment overview | [design.md](design.md) |
+| Clarification questions, Bayesian beliefs, information gain, decision value and research scope | [clarification-design.md](clarification-design.md) |
+| Try message-driven clarification, uncertain replies and corrections | [clarification-conversation.md](clarification-conversation.md) |
+| Reproduce synthetic clarification results | [clarification-experiments.md](clarification-experiments.md), [results](../results/clarification/README.md) |
+| Original structured probes, exports, response fitting and model freezing | [clarification-study.md](clarification-study.md) (v1 engineering pilot) |
 | Components, interfaces, data model, resiliency, reconciliation, capacity, compliance | [technical-design.md](technical-design.md) |
 | How a release is cut, checked, rolled out and rolled back | [release.md](release.md) |
 | Security: injection, red team, PCI, keys, identity | [security.md](security.md), [agent-security.md](agent-security.md) |
