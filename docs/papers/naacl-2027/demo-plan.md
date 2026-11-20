@@ -2,13 +2,13 @@
 
 Target track: [NAACL 2027 System Demonstrations](https://2027.naacl.org/calls/system_demonstration/).
 This is an implementation and evaluation plan, not a claim that the system is submission-ready.
-The existing manuscript in `docs/paper.md` remains a separate draft with its original attribution.
+The existing manuscript in `docs/papers/kdd-2027/paper.md` remains a separate draft with its original attribution.
 
 The implementation baseline is now merged into `main` through PR #12 (commit
 `26d6cb6492611156ca80612de5a84c89f1bdefdd`). Documentation is developed on
-`abose/naccl-2027-demo-doc`. Start with the [submission workspace](naacl-2027/README.md),
-[ACL manuscript](naacl-2027/paper/main.tex) and [reviewer guide](naacl-2027/reviewer-guide.md).
-The [evaluation record](naacl-2027/evaluation/README.md) now reports exploratory policy
+`abose/naccl-2027-demo-doc`. Start with the [submission workspace](README.md),
+[ACL manuscript](paper/main.tex) and [reviewer guide](reviewer-guide.md).
+The [evaluation record](evaluation/README.md) now reports exploratory policy
 component results, the historical live-artifact audit and automated interface evaluation.
 
 ## Run the first demo
@@ -72,7 +72,7 @@ redact and restrict access themselves; the demo masks its exported response.
 The demo runs the new policy verifier in `extractive` mode. Normal application deployments
 retain the default `off` until explicitly configured. `model` mode adds an isolated,
 tool-free review of each statement and quote validation, using the same bounded repair
-loop. See [verification layers](verification-layers.md) for configuration, cost and limits.
+loop. See [verification layers](../../verification/layers.md) for configuration, cost and limits.
 NeMo remains deferred; Automated Reasoning is not enabled by the Bedrock Guardrails adapter.
 
 ## Paper contribution to test
@@ -165,7 +165,7 @@ study has been completed for this extension. Do not treat developers' walkthroug
 Existing live core results are useful artifacts, but do not establish policy-review accuracy
 or inspector usability. An annotation pack is not a completed human evaluation. Seed 1013
 and other splits used to fix defects are regression sets, not untouched held-out evidence;
-see [data provenance](../data/README.md). Audit overlap with the separate core/KDD manuscript
+see [data provenance](../../../data/README.md). Audit overlap with the separate core/KDD manuscript
 with all authors before selecting results for an archival submission.
 
 Known limitations for the first version:
@@ -240,5 +240,5 @@ No human usability or live policy-review result is claimed.
 
 The separate `/clarification` route provides bounded template selection and
 explicit record confirmation before the existing financial-answer pipeline.
-See [clarification experiments](clarification-experiments.md) for the scope,
+See [clarification experiments](../../clarification/experiments.md) for the scope,
 assumptions, reproduction commands, and initial simulation findings.

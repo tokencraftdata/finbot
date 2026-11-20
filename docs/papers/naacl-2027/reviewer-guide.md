@@ -165,7 +165,7 @@ are masked, but a production diagnostic workflow needs explicit access and reten
 
 The inspector enables **extractive** policy verification. Normal application configuration
 defaults to `off`; optional `model` review and Bedrock Guardrails are separate paths described
-in [verification-layers.md](../verification-layers.md). They may require credentials and
+in [verification-layers.md](../../verification/layers.md). They may require credentials and
 incur provider charges, and are not enabled by this guide. Automated Reasoning and NeMo are
 not integrated. A legitimate paraphrase may fail extractive checks, while a reused sentence
 can still omit important context. Multi-record fallback can be incomplete. Passing the
@@ -173,9 +173,9 @@ implemented checks is not a universal correctness or financial-safety guarantee.
 
 ## License and data
 
-The code is [MIT licensed](../../LICENSE), copyright 2026 Sandip Nandi. The inspector uses
+The code is [MIT licensed](../../../LICENSE), copyright 2026 Sandip Nandi. The inspector uses
 synthetic fixtures from `finbot/tools.py` and `finbot/demo.py`. Separate evaluation sets use
 Banking77 wording under **CC-BY-4.0**, with attribution and modifications documented in
-[data/README.md](../../data/README.md); Banking77 is not real customer transaction data.
+[data/README.md](../../../data/README.md); Banking77 is not real customer transaction data.
 Preserve these notices in any reviewer package. Policies and records are examples for
 evaluation, not production financial advice.

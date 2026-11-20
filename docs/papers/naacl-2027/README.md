@@ -7,7 +7,7 @@ human evaluation and live policy comparisons remain pending. Baseline: merged PR
 
 ## The first three documentation steps
 
-1. [Contribution and evaluation plan](../naacl-demo.md): system contribution, users,
+1. [Contribution and evaluation plan](demo-plan.md): system contribution, users,
    research questions, baselines, measurement protocol and implementation status.
 2. [ACL manuscript source](paper/main.tex): separate demo paper with architecture,
    walkthrough, related work, evaluation protocol, limitations, ethics and AI disclosure.
@@ -28,7 +28,7 @@ policy experiment retained its failures: eight valid paraphrases rejected and fo
 candidates allowed, of which two lacked a KB trigger. Read the report before interpreting
 these component counts as evidence about the whole system.
 
-The core research manuscript [../paper.md](../paper.md), attributed to Sandip Nandi, remains
+The core research manuscript [../kdd-2027/paper.md](../kdd-2027/paper.md), attributed to Sandip Nandi, remains
 unchanged. The software's MIT copyright notice also remains unchanged. Git commit identity
 does not determine paper authorship. Authors, order, affiliations and corresponding author
 must be agreed before replacing the explicit working-draft author placeholder.

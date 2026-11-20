@@ -5,21 +5,21 @@ finbot is an open-source reference implementation of a fintech support chatbot o
 **Evidence-inspector demo (work in progress):** run `python -m finbot.demo` and open
 <http://127.0.0.1:8765> to inspect retrieved records, rejected drafts, repairs and the final
 answer. It uses a clearly labelled offline scripted model and synthetic data. See the
-[NAACL demo guide and evaluation plan](docs/naacl-demo.md).
-The [submission workspace](docs/naacl-2027/README.md) contains the separate ACL paper draft
-and a [reviewer installation walkthrough](docs/naacl-2027/reviewer-guide.md).
+[NAACL demo guide and evaluation plan](docs/papers/naacl-2027/demo-plan.md).
+The [submission workspace](docs/papers/naacl-2027/README.md) contains the separate ACL paper draft
+and a [reviewer installation walkthrough](docs/papers/naacl-2027/reviewer-guide.md).
 
-**Clarification experiments (this branch):** run `python -m finbot.demo --port 8766`
+**Clarification experiments:** run `python -m finbot.demo --port 8766`
 and open <http://127.0.0.1:8766/study> for the message-driven conversation demo.
 It uses supplied details, keeps tentative recollections uncertain, and requires record
-confirmation before a financial answer. Start with the [clarification design and math](docs/clarification-design.md),
-then the [five demo scenarios](docs/clarification-conversation.md). The implementation
+confirmation before a financial answer. Start with the [clarification design and math](docs/clarification/design.md),
+then the [five demo scenarios](docs/clarification/conversation.md). The implementation
 uses limited parsing rules and assumed reply probabilities; live LLM clarification
 and human validation remain future work.
 
 The demo includes a policy claim with a real citation but reversed meaning. An optional
 policy verifier checks complete source excerpts offline, or uses an isolated model review
-for paraphrases. See [verification layers and configuration](docs/verification-layers.md)
+for paraphrases. See [verification layers and configuration](docs/verification/layers.md)
 for finance checks, provenance restrictions, optional Bedrock integration and their limits.
 
 It covers the areas a fintech's support desk actually gets asked about, each as a **domain plug-in** (`finbot/domains/`): bank **accounts** (balances, holds, fees, restrictions), **money movement** (batch, real-time and wire transfers, with irrevocability decided per rail), **issued cards** (status, controls, authorization declines), **KYC / identity verification**, **lending** (applications and servicing), **onboarding**, **disputes and chargebacks**, **mortgage servicing**, **buy now, pay later**, **insurance claims** and **subscription billing** — plus card-payment **acceptance** (declines, retries, processor routing) as one more plug-in that a deployment can switch off (`FINBOT_DOMAINS`). A domain is one module: an id prefix, a read-only fetch tool, an allow-list of fields the model may see, a status vocabulary, a reason-code-to-policy table, and a summary built by code from the record. The core never changes.
@@ -163,7 +163,11 @@ data/                    synthetic dev split (600 payments + 176 domain records,
                          21 planted attacks); routing traces on every payment; see data/README.md
 docs/diagrams/           article diagrams: make.py draws SVG, export.sh renders 2x PNG
 docs/domains.md          domains: what ships, how to add one, where the design fits and doesn't
-docs/paper.md            the design and its evaluation written up as a paper, including value provenance
+docs/papers/              the two papers and what each one claims (see docs/papers/README.md)
+docs/papers/kdd-2027/     KDD 2027 Research paper: the method, value provenance and its evaluation
+docs/papers/naacl-2027/   NAACL 2027 demo paper: the clarify-then-verify system, ACL sources, reviewer guide
+docs/clarification/      Bayesian clarification: design and math, demo guide, experiments, study kit
+docs/verification/       verification layers, the hardening scope, hybrid LLM policy review
 docs/reliability.md      crash recovery, session store, hallucination control
 docs/design.svg          design diagram: layers, control plane, ingestion
 docs/security.md         prompt injection, red-team results, other controls, research references

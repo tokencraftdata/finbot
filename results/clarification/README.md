@@ -6,7 +6,7 @@ regimes, and five strategy/control conditions: 600 comparison rows per budget.
 The two files contain the same families at budgets of one and two questions.
 They are not 1,200 independent test cases and are unrelated to Banking77.
 
-Reproduction and limitations: [experiment documentation](../../docs/clarification-experiments.md).
+Reproduction and limitations: [experiment documentation](../../docs/clarification/experiments.md).
 
 ## Findings
 

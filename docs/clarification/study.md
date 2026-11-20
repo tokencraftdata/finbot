@@ -3,7 +3,7 @@
 The original `/study/probes` page collects coded, structured replies and exports a completed
 session. It is infrastructure for a pilot, **not a completed human study**. The
 default rehearsal uses assumed reply probabilities and fictional tasks. The new
-[`/study` conversation demo](clarification-conversation.md) uses customer messages
+[`/study` conversation demo](conversation.md) uses customer messages
 and separates private role-play notes from assistant inputs. These v1 probes remain
 engineering checks; they do not establish realistic clarification performance. The collector makes
 no paid model calls. The existing `/clarification` inspector remains available.

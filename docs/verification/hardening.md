@@ -31,7 +31,7 @@ study or a claim of semantic verification for arbitrary financial answers.
    requirements and asks the configured model for separate support and applicability
    verdicts, backed by exact quotes. It can accept faithful paraphrases. Its protocol and
    bounded repair have mocked integration tests; its semantic accuracy is unmeasured.
-   See [hybrid verification](hybrid-verification.md).
+   See [hybrid verification](hybrid.md).
 
 The existing `off`, `extractive` and `model` policy modes remain available for comparison.
 The offline inspector retains its extractive baseline. Enable strict mode on the normal
