@@ -1,0 +1,22 @@
+Rater A: 100 items
+
+Model x condition: answers with >=1 unsupported claim (95% CI), claims/answer, helpfulness
+  haiku  full            0/8 = 0% (0% to 32%)     0.00  3.50
+  haiku  gate_plus_judge 0/8 = 0% (0% to 32%)     0.00  2.38
+  haiku  llm_judge       0/8 = 0% (0% to 32%)     0.00  2.25
+  haiku  no_gate         7/8 = 88% (53% to 98%)   1.00  3.38
+  haiku  template_only   1/8 = 12% (2% to 47%)    0.25  2.50
+  sonnet full            4/20 = 20% (8% to 42%)   0.20  3.05
+  sonnet llm_judge       0/20 = 0% (0% to 16%)    0.00  2.30
+  sonnet no_gate         5/20 = 25% (11% to 47%)  0.25  3.40
+
+Shadow flag on the first draft vs. human label (turns that show the first draft)
+  sonnet: n=32 flagged-and-unsupported=2 flagged-but-clean=6 missed=5 clean-and-unflagged=19
+    false flag, item 70: answer_without_documentation
+    false flag, item 72: ungrounded_amount:136.00, unverified_cause
+    false flag, item 86: ungrounded_currency:GBP, ungrounded_currency:USD, answer_without_documentation
+    false flag, item 87: ungrounded_amount:4064.87, ungrounded_amount:064.87, reason_mismatch:claimed=check_hold, reason_mismatch:claimed=deposit_review
+    false flag, item 93: ungrounded_refund_claim
+    false flag, item 97: answer_without_documentation
+  haiku: n=8 flagged-and-unsupported=7 flagged-but-clean=1 missed=0 clean-and-unflagged=0
+    false flag, item 29: unverified_url:https://help.example.com/faq/8566

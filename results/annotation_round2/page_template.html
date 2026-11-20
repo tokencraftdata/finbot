@@ -88,7 +88,7 @@ textarea { width: 100%; min-height: 38px; resize: vertical; font: inherit; color
   <header>
     <div>
       <h1>Finbot Answer Scoring</h1>
-      <div class="sub">300 support answers, shown in random order with no hint of which system wrote them.</div>
+      <div class="sub">100 support answers, shown in random order with no hint of which system wrote them.</div>
     </div>
     <div class="status" id="status">Loading your saved scores…</div>
   </header>
@@ -96,7 +96,7 @@ textarea { width: 100%; min-height: 38px; resize: vertical; font: inherit; color
   <div class="bar">
     <span class="label">Your progress</span>
     <div class="track" aria-hidden="true"><div class="fill" id="fill"></div></div>
-    <span class="count" id="count">0 / 300</span>
+    <span class="count" id="count">0 / 100</span>
     <button class="ghost" id="nextOpen" type="button">Next unscored</button>
   </div>
 
@@ -122,7 +122,7 @@ textarea { width: 100%; min-height: 38px; resize: vertical; font: inherit; color
 
   <div class="desk">
     <section class="pane" aria-labelledby="evh">
-      <div class="nav"><span class="label" id="evh">Question and records</span><span class="itemno" id="itemno">Item 1 of 300</span></div>
+      <div class="nav"><span class="label" id="evh">Question and records</span><span class="itemno" id="itemno">Item 1 of 100</span></div>
       <div class="question" id="question"></div>
       <div id="records"></div>
     </section>
@@ -147,7 +147,7 @@ textarea { width: 100%; min-height: 38px; resize: vertical; font: inherit; color
     </div>
     <div class="nav">
       <div class="jump"><button class="ghost" id="prev" type="button">← Previous</button>
-        <label class="sub" for="goto">Go to</label><input id="goto" type="number" min="1" max="300" inputmode="numeric"></div>
+        <label class="sub" for="goto">Go to</label><input id="goto" type="number" min="1" max="100" inputmode="numeric"></div>
       <span class="saved" id="saved" aria-live="polite"></span>
       <button class="primary" id="next" type="button">Next →</button>
     </div>
