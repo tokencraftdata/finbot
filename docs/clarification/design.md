@@ -186,7 +186,7 @@ straight to confirmation when one record matches the latest explicitly supplied
 details. Tentative details affect beliefs while preserving alternatives. It uses
 the latest observation per field rather than counting a repeated statement as
 independent evidence. A still-useful pending question is retained when a message
-does not answer it. See the [v2 guide](clarification-conversation.md) for exact rules.
+does not answer it. See the [v2 guide](conversation.md) for exact rules.
 
 Explicit statements define the customer's working reference, not verified intent.
 The belief display can therefore retain nonzero mass outside those working matches.
@@ -198,8 +198,8 @@ be evaluated separately.
 
 | Component | Current state |
 |---|---|
-| Finite question bank, Bayes update, entropy, information gain, decision value | Implemented in [`finbot/clarification.py`](../finbot/clarification.py) |
-| Message interpretation, private-reference separation, corrections, avoiding redundant questions | Implemented with limited rules in [`finbot/clarification_conversation.py`](../finbot/clarification_conversation.py) |
+| Finite question bank, Bayes update, entropy, information gain, decision value | Implemented in [`finbot/clarification.py`](../../finbot/clarification.py) |
+| Message interpretation, private-reference separation, corrections, avoiding redundant questions | Implemented with limited rules in [`finbot/clarification_conversation.py`](../../finbot/clarification_conversation.py) |
 | Reply reliability | Hand-set in demonstrations/simulation; 0.65 for tentative v2 recollections is also assumed |
 | Response fitting and model freeze | Implemented for v1 structured exports; not a calibrated v2 language model |
 | Human reply collection and independent answer judgments | Not performed; a realistic v2 protocol and fresh materials are still needed |
@@ -237,8 +237,8 @@ model, information gain at budget two gives 48.75%, slightly below the no-questi
 baseline's 48.89%. These are exact synthetic expectations, not measured improvements
 for people or live models, and do not evaluate the new v2 interpretation rules.
 
-Full results and source hashes: [results/clarification](../results/clarification/README.md).
-Reproduction: [experiment guide](clarification-experiments.md).
+Full results and source hashes: [results/clarification](../../results/clarification/README.md).
+Reproduction: [experiment guide](experiments.md).
 
 ## Next empirical steps
 

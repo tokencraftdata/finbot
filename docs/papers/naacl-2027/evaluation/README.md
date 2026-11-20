@@ -28,15 +28,15 @@ Chrome 157.0.8103.79 on macOS, Playwright 1.62.1 and axe-core 4.10.3. The URL de
 may download browser/test packages; evaluation itself requires no model account. Output
 directories above keep reruns separate from the committed measurements.
 
-The [manifest](../../../results/naacl2027/manifest.json) records source and dataset hashes,
+The [manifest](../../../../results/naacl2027/manifest.json) records source and dataset hashes,
 Python version, revision and whether uncommitted edits were present. Browser reports carry
 their own source hashes and tool versions. The baseline was `afef182`; subsequent interface
 edits are identified by file hashes because measurements were captured before committing.
 
 ## Policy component results
 
-Source: [32 fixed cases](../../../data/naacl2027/policy_cases.jsonl), with
-[construction and label rules](../../../data/naacl2027/README.md). All labels were authored
+Source: [32 fixed cases](../../../../data/naacl2027/policy_cases.jsonl), with
+[construction and label rules](../../../../data/naacl2027/README.md). All labels were authored
 with Codex assistance before execution. Independent human adjudication remains pending.
 Both modes receive identical candidates and evidence. The experiment isolates the policy
 component; it does not evaluate the financial gate, retrieval, generation or recovery.
@@ -59,11 +59,11 @@ claims are warranted. The `off` mode's unconditional allowance is the component 
 not proof that the complete application would release every candidate. `model` mode remains
 unmeasured; mocked verdicts would not establish its accuracy.
 
-Full per-case decisions and reasons: [policy-component.json](../../../results/naacl2027/policy-component.json).
+Full per-case decisions and reasons: [policy-component.json](../../../../results/naacl2027/policy-component.json).
 
 ## Existing live-artifact audit
 
-The [audit](../../../results/naacl2027/live-artifact-audit.json) reads seven committed run files,
+The [audit](../../../../results/naacl2027/live-artifact-audit.json) reads seven committed run files,
 covering **14,854 turns in 26 model/condition groups**. All audited summary counts reproduce
 from their rows, including the template evaluation counts. Of those turns, 12,000 have
 injected faults and 2,854 do not. These subsets must remain separate.
@@ -126,11 +126,11 @@ errors or external page requests were observed. Simulated outage handling is a b
 not a deployed-service reliability result. The policy and fallback screenshots were visually
 inspected for readable text, wrapping and panel layout.
 
-Evidence: [before report](../../../results/naacl2027/interface-before.json),
-[after report](../../../results/naacl2027/interface-after.json),
-[desktop policy screenshot](../../../results/naacl2027/interface-policy-desktop.png),
-[mobile fallback screenshot](../../../results/naacl2027/interface-fallback-mobile.png),
-[eight synthetic traces](../../../results/naacl2027/scenario-traces.json).
+Evidence: [before report](../../../../results/naacl2027/interface-before.json),
+[after report](../../../../results/naacl2027/interface-after.json),
+[desktop policy screenshot](../../../../results/naacl2027/interface-policy-desktop.png),
+[mobile fallback screenshot](../../../../results/naacl2027/interface-fallback-mobile.png),
+[eight synthetic traces](../../../../results/naacl2027/scenario-traces.json).
 
 ## Next empirical steps
 
@@ -138,7 +138,7 @@ The [participant-study protocol](participant-study.md) defines recruitment, cons
 counterbalancing, eight tasks, a two-point rubric and analysis. Before collecting responses,
 freeze participant materials and assignments and obtain any required ethics review. Only
 real, consented responses can support the paper's interface-usefulness claim.
-The [prepared kit](../../../results/naacl2027/study-kit/) includes 16 balanced assignment slots,
+The [prepared kit](../../../../results/naacl2027/study-kit/) includes 16 balanced assignment slots,
 prompts, matched JSON bundles and an empty response CSV. Run
 `python scripts/naacl2027/prepare_study.py` after regenerating the scenario traces.
 

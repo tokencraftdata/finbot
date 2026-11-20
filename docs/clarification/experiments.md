@@ -5,7 +5,7 @@ financial-answer pipeline. It is a development experiment, not a completed human
 study or a claim of improved live-model accuracy. The paper draft is unchanged.
 
 For the consolidated notation, equations, design decisions and implementation status,
-start with [clarification design and mathematics](clarification-design.md).
+start with [clarification design and mathematics](design.md).
 
 ## Run the demo
 
@@ -15,7 +15,7 @@ Install the repository requirements in a Python 3.11+ environment, then run:
 python -m finbot.demo --port 8766
 ```
 
-Open <http://127.0.0.1:8766/study> for the current [message-driven demo](clarification-conversation.md).
+Open <http://127.0.0.1:8766/study> for the current [message-driven demo](conversation.md).
 Open <http://127.0.0.1:8766/clarification> for the original mathematical inspector
 described below. The financial evidence inspector remains available at `/`.
 The server binds to loopback, enforces the existing host/origin
@@ -44,7 +44,7 @@ Try these paths in the original mathematical inspector:
 ## Original inspector boundaries
 
 The following details describe `ClarificationSession` and `/clarification`. The
-v2 conversation has [different interpretation and stopping rules](clarification-conversation.md):
+v2 conversation has [different interpretation and stopping rules](conversation.md):
 it consumes free-form details with limited rules, skips supplied/unavailable fields,
 and suggests a single working match without waiting for a probability threshold.
 
@@ -117,12 +117,12 @@ intervals or claims about human populations.
 
 ## Next empirical step
 
-The [structured participant pilot](clarification-study.md) now implements a local
+The [structured participant pilot](study.md) now implements a local
 collection screen, completed-session exports, development response fitting,
 model freezing, and guarded evaluation. Open `/study/probes` to rehearse it. Its authored
 pilot tasks and automated checks are not human study results.
 
-The default `/study` page is now the [message-driven conversation demo](clarification-conversation.md):
+The default `/study` page is now the [message-driven conversation demo](conversation.md):
 initial details are consumed, tentative replies retain alternatives, and private
 role-play notes/reference targets do not enter the assistant's inference.
 

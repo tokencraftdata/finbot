@@ -14,7 +14,7 @@ sample-size claim. Record relevant experience in broad categories without employ
 identifiers. Obtain any required institutional review before recruitment. Participation must
 be voluntary; explain that the interface is being evaluated, not the person's job performance.
 
-Prepared materials are in [study-kit](../../../results/naacl2027/study-kit/): 16 assignment
+Prepared materials are in [study-kit](../../../../results/naacl2027/study-kit/): 16 assignment
 slots, eight task prompts, eight baseline JSON bundles, checksums and an empty response CSV.
 Regenerate them with `python scripts/naacl2027/prepare_study.py`. Assignment slots are not
 participant records and do not imply that anyone has participated.

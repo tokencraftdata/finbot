@@ -20,7 +20,7 @@ defended red-team replay. The policy component report was regenerated with curre
 hashes and unchanged off/extractive/strict counts. No hybrid accuracy row is included:
 the new tests validate protocol enforcement, isolation, evidence binding, failure handling
 and bounded recovery, not the semantic accuracy of a live LLM. See
-`docs/hybrid-verification.md` for the live evaluation still needed.
+`docs/verification/hybrid.md` for the live evaluation still needed.
 
 The infrastructure tests initially could not find Node, then could not write the jsii
 cache outside the sandbox. The passing full run supplied the installed Node executable
@@ -37,4 +37,4 @@ and source/input hashes. Strict mode rejected all 17 unsupported candidates and 
 supported controls. The two false rejections are valid paraphrases. One allowed control is
 an abstention. These authored fixtures are regression evidence, not independently labelled
 held-out results or end-to-end reliability measurements. See the scope and next evaluation
-steps in `docs/verification-hardening.md`.
+steps in `docs/verification/hardening.md`.

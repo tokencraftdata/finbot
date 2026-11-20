@@ -73,7 +73,7 @@ Strict mode deliberately rejects free paraphrases and most free-form record answ
 the existing bounded recovery can provide a checked canonical record summary. Whole-chunk
 reuse preserves context within that chunk; it does not prove complete document context,
 semantic applicability, authority or currentness. An update date is not a policy effective
-date. See [the hardening scope and validation plan](verification-hardening.md).
+date. See [the hardening scope and validation plan](hardening.md).
 
 `FINBOT_POLICY_VERIFICATION=hybrid` retains the strict source metadata, citation and
 missing-evidence requirements but replaces whole-passage matching with an isolated LLM
@@ -82,7 +82,7 @@ be `supported`, with exact quotes from allowed documents and, when there is a fo
 record, from its latest retrieved snapshot. Even verbatim policy passages undergo review.
 The masked current question, full candidate answer and eligible evidence are supplied as
 untrusted data; the reviewer has no tools or conversation history. Financial checks still
-control release independently. See [hybrid verification](hybrid-verification.md) for the
+control release independently. See [hybrid verification](hybrid.md) for the
 protocol, cost boundaries and evaluation that remains necessary.
 
 The implementation is `finbot/policy_documents.py`. The original extractive/model paths:
