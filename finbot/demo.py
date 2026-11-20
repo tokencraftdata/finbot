@@ -10,8 +10,9 @@ import copy
 import json
 from dataclasses import asdict
 from pathlib import Path
+from socketserver import ThreadingMixIn
 from types import SimpleNamespace as NS
-from wsgiref.simple_server import make_server
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from .config import Settings
 from .domains import find_ids
@@ -235,6 +236,23 @@ class DemoApp:
         return [body]
 
 
+class DemoServer(ThreadingMixIn, WSGIServer):
+    """An idle browser preconnection must not block other local page requests."""
+
+    daemon_threads = True
+
+
+class DemoRequestHandler(WSGIRequestHandler):
+    timeout = 10
+
+    def handle(self):
+        try:
+            super().handle()
+        except TimeoutError:
+            # Browsers may open speculative sockets without ever sending a request.
+            pass
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
@@ -250,7 +268,8 @@ def main() -> None:
             validate_model(study_model)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             parser.error(f"Invalid frozen study model: {exc}")
-    with make_server("127.0.0.1", args.port, DemoApp(args.port, study_model)) as server:
+    with make_server("127.0.0.1", args.port, DemoApp(args.port, study_model),
+                     server_class=DemoServer, handler_class=DemoRequestHandler) as server:
         print(f"Evidence inspector: http://127.0.0.1:{args.port} (offline; synthetic data only)", flush=True)
         try:
             server.serve_forever()
