@@ -109,8 +109,12 @@ intervals or claims about human populations.
 
 The [structured participant pilot](clarification-study.md) now implements a local
 collection screen, completed-session exports, development response fitting,
-model freezing, and guarded evaluation. Open `/study` to rehearse it. Its authored
+model freezing, and guarded evaluation. Open `/study/probes` to rehearse it. Its authored
 pilot tasks and automated checks are not human study results.
+
+The default `/study` page is now the [message-driven conversation demo](clarification-conversation.md):
+initial details are consumed, tentative replies retain alternatives, and private
+role-play notes/reference targets do not enter the assistant's inference.
 
 Collect consented replies to assigned tasks with known intended records. Record
 question type, wording, option order, reply, and corrections. Estimate response

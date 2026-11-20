@@ -182,13 +182,17 @@ class DemoApp:
                 status, payload = "403 Forbidden", {"error": "Use the local demo origin."}
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] in {
                     "/", "/app.js", "/style.css", "/clarification", "/clarification.js",
-                    "/study", "/study.js", "/study.css"}:
+                    "/study", "/study/probes", "/study.js", "/study.css",
+                    "/conversation.js", "/conversation.css"}:
                 filename, mime = {"/": ("index.html", "text/html; charset=utf-8"),
                                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                                   "/clarification": ("clarification.html", "text/html; charset=utf-8"),
                                   "/clarification.js": ("clarification.js", "text/javascript; charset=utf-8"),
-                                  "/study": ("study.html", "text/html; charset=utf-8"),
+                                  "/study": ("conversation.html", "text/html; charset=utf-8"),
+                                  "/study/probes": ("study.html", "text/html; charset=utf-8"),
+                                  "/conversation.js": ("conversation.js", "text/javascript; charset=utf-8"),
+                                  "/conversation.css": ("conversation.css", "text/css; charset=utf-8"),
                                   "/study.js": ("study.js", "text/javascript; charset=utf-8"),
                                   "/study.css": ("study.css", "text/css; charset=utf-8")
                                   }[environ["PATH_INFO"]]
@@ -202,8 +206,11 @@ class DemoApp:
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] == "/api/study":
                 from .clarification_study import study_info
                 payload = study_info(self.study_model)
+            elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] == "/api/conversation/scenarios":
+                from .clarification_conversation import scenario_catalogue
+                payload = scenario_catalogue()
             elif environ["REQUEST_METHOD"] == "POST" and environ["PATH_INFO"] in {
-                    "/api/run", "/api/clarification", "/api/study"}:
+                    "/api/run", "/api/clarification", "/api/study", "/api/conversation"}:
                 if environ.get("CONTENT_TYPE", "").split(";")[0].strip() != "application/json":
                     status, payload = "415 Unsupported Media Type", {"error": "Send application/json."}
                 else:
@@ -212,7 +219,10 @@ class DemoApp:
                         status, payload = "413 Content Too Large", {"error": "Request size must be 1–8192 bytes."}
                     else:
                         request = json.loads(environ["wsgi.input"].read(size))
-                        if environ["PATH_INFO"] == "/api/study":
+                        if environ["PATH_INFO"] == "/api/conversation":
+                            from .clarification_conversation import run_conversation
+                            payload = run_conversation(request)
+                        elif environ["PATH_INFO"] == "/api/study":
                             from .clarification_study import run_study
                             payload = run_study(request, self.study_model)
                         elif environ["PATH_INFO"] == "/api/clarification":

@@ -1,8 +1,11 @@
 # Structured clarification pilot
 
-The local `/study` page collects coded, structured replies and exports a completed
+The original `/study/probes` page collects coded, structured replies and exports a completed
 session. It is infrastructure for a pilot, **not a completed human study**. The
-default rehearsal uses assumed reply probabilities and fictional tasks. It makes
+default rehearsal uses assumed reply probabilities and fictional tasks. The new
+[`/study` conversation demo](clarification-conversation.md) uses customer messages
+and separates private role-play notes from assistant inputs. These v1 probes remain
+engineering checks; they do not establish realistic clarification performance. The collector makes
 no paid model calls. The existing `/clarification` inspector remains available.
 
 ## Try the UI
@@ -13,7 +16,7 @@ From a Python environment with the repository requirements installed:
 python -m finbot.demo --port 8766
 ```
 
-Open <http://127.0.0.1:8766/study>. Keep **Rehearsal**, **Evaluation tasks**, and
+Open <http://127.0.0.1:8766/study/probes>. Keep **Rehearsal**, **Evaluation tasks**, and
 code **P001**. Start, answer the questions, select a record (or leave unresolved),
 and save each of the four tasks. A record selection can be corrected before saving.
 The researcher view appears only after all tasks; download its JSON to retain it.

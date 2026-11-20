@@ -14,7 +14,7 @@ const path = require('node:path');
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1100}});
     const errors = []; page.on('pageerror', e => errors.push(e.message));
-    await page.goto(`${base}/study`);
+    await page.goto(`${base}/study/probes`);
     await page.waitForFunction(() => !document.getElementById('study-start').disabled);
     await page.selectOption('#study-mode', 'participant');
     assert.equal(await page.locator('#study-start').isDisabled(), true);
