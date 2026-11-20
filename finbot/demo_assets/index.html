@@ -14,8 +14,8 @@
       <div><p class="eyebrow">PAYMENT SUPPORT · INSPECT THE DECISION</p><h1>Evidence before answers.</h1>
         <p class="lede">See the retrieved facts, inspect a draft, and follow what happens when a claim fails a check.</p>
         <p><a href="/clarification">Explore clarification experiments →</a></p></div>
-      <aside class="mode"><span class="dot"></span><strong>Offline · scripted model</strong>
-        <p>Synthetic records. Real verification pipeline.<br>No live model or payment system is connected.</p></aside>
+      <div class="mode" role="note" aria-label="Demo mode"><span class="dot"></span><strong>Offline · scripted model</strong>
+        <p>Synthetic records. Real verification pipeline.<br>No live model or payment system is connected.</p></div>
     </section>
 
     <form id="run-form" class="controls">
@@ -31,6 +31,7 @@
 
     <div class="run-status"><p id="status" role="status" aria-live="polite">Loading scenarios…</p>
       <button id="download" type="button" class="secondary" disabled>Export trace ↓</button></div>
+    <p id="result-context" class="result-context" hidden></p>
     <section id="workspace" class="workspace" aria-label="Inspection results" aria-busy="false">
       <article class="panel evidence-panel"><div class="panel-title"><span class="number">01</span><h2>Retrieved evidence</h2></div>
         <p class="hint" id="evidence-caption">The selected stage's exact tool results appear here.</p>
@@ -38,6 +39,9 @@
       </article>
       <article class="panel draft-panel"><div class="panel-title"><span class="number">02</span><h2>Draft &amp; verification</h2></div>
         <p class="hint">Diagnostic drafts may contain false claims. These are not customer answers.</p>
+        <p id="policy-mode" class="check-note">Policy checking uses source-sentence reuse (extractive).
+          Valid paraphrases may be rejected; a copied sentence can omit context.
+          Policy review runs only after a knowledge-base lookup.</p>
         <nav id="stages" aria-label="Verification stages"></nav>
         <div id="draft"><p class="empty">Follow the initial draft, the repair attempt, and any record-built fallback.</p></div>
       </article>

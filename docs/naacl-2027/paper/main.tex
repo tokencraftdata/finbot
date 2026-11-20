@@ -1,0 +1,388 @@
+\documentclass[11pt]{article}
+% Single-blind track: preprint keeps names and page numbers. Do not use anonymous review mode.
+\usepackage[preprint]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+\title{Finbot: Inspectable Verification and Recovery\\for Financial Support Conversations}
+\author{Working draft: authors and affiliations pending agreement}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Financial-support answers must associate claims with the correct authorized records and
+preserve the conditions of retrieved policies. A plausible answer, or even a valid citation,
+does not establish either property. We present Finbot's evidence inspector, an interactive
+system for examining how a support-answer pipeline checks a draft, attempts bounded repair,
+and returns a verified record summary or abstains when repair fails. The interface connects
+each verification stage to its evidence, excluded third-party fields, failure reasons and
+final customer-visible answer. Eight reproducible scenarios demonstrate record binding,
+unknown outcomes and policy contradictions over synthetic fixtures. An exploratory
+32-case component evaluation exposes both paraphrase rejection and context-related false
+allowances. An automated browser evaluation verifies the inspection workflow and motivates
+interface improvements. Independent human evaluation and live policy-review comparisons
+remain pending; the reported checks do not establish effectiveness on natural model errors.
+\end{abstract}
+
+\section{Introduction}
+
+A payment-support assistant may correctly retrieve two transactions yet attach the first
+transaction's amount to the second. It may cite the right surcharge document while reversing
+its rule. It may also interpret a processor timeout as a decline and advise a retry before
+the original payment's status is known. These errors require attention to record identity,
+policy conditions and uncertainty, beyond fluent response generation.
+
+For support engineers assessing such a system, the final answer alone conceals important
+decisions. A corrected response might result from successful model repair, a code-built
+summary, or a refusal that avoids an unsupported claim without solving the user's task.
+An inspection interface should make these distinctions visible without representing the
+model's hidden reasoning as an explanation.
+
+Finbot provides a local interface over an existing financial-support verification pipeline.
+Its intended users are support engineers, system evaluators and reviewers investigating
+answer failures. They can select a scenario, modify a question or fault setting, inspect
+authorized evidence, compare rejected and repaired drafts, and export an observable trace.
+The current inspector uses a deterministic scripted model and synthetic records. The core
+application also has live-provider adapters, but the inspector does not activate them.
+
+Our proposed demonstration contribution is the integration of three inspection capabilities:
+(1) associating financial claims with particular records and exposing evidence eligibility;
+(2) distinguishing a citation's presence from support for the cited policy statement; and
+(3) showing bounded recovery together with residual incompleteness or abstention.
+Verification, retry and template fallback are established patterns. We do not propose a new
+language model, a general semantic verifier or a formal security guarantee. The contribution
+must be assessed through comparative answer evaluation and inspection tasks, as specified
+in Section~\ref{sec:eval}.
+
+\paragraph{Artifact status.}
+The current repository is private. A reviewer-accessible package or hosted-demo URL and a
+video URL must be supplied before submission. This manuscript is an internal working draft,
+with authorship and evaluation still to be completed; it is not ready for submission.
+
+\section{Related Work}
+
+\citet{gao-etal-2023-rarr} introduce RARR, which seeks evidence and revises unsupported
+generated text. Finbot's optional policy review follows a related check-and-revise pattern,
+but operates on the support system's retrieved evidence and bounded repair mechanism. It
+does not implement RARR's algorithm. The offline inspector uses a stricter sentence-reuse
+check whose behavior should not be equated with semantic entailment.
+
+NeMo Guardrails offers programmable controls for language-model applications
+\citep{rebedea-etal-2023-nemo}. Finbot retains its own orchestration and financial checks;
+NeMo is not a dependency. CaMeL separates control and data flow and enforces capability-based
+policies \citep{debenedetti2025camel}. Finbot's restrictions on record identifiers and eligible
+evidence share that motivation, but its field-name filtering is not CaMeL's interpreter or
+authenticated information-flow tracking.
+
+Amazon Bedrock documents Automated Reasoning checks and a verification-and-rewriting
+workflow \citep{aws2026reasoning}. Finbot has an optional Bedrock Guardrails adapter, but
+Automated Reasoning is not integrated. These systems establish that controlling and revising
+model outputs is not itself novel. Our focus is the inspectable connection between
+domain-specific evidence, rejection and recovery. No superiority over these systems has
+been measured.
+
+\section{System Design}
+\label{sec:system}
+
+\begin{figure*}[t]
+\centering
+\input{architecture}
+\caption{The implemented inspection workflow. Code controls tool access, verification and
+recovery budgets; the writer chooses permitted tools and drafts text. Dashed links expose
+observable stage snapshots to the local inspector. The offline writer is scripted. Policy
+checking is extractive in the inspector; model review and Bedrock are optional core paths.}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{Authorized retrieval and eligible evidence}
+
+Figure~\ref{fig:architecture} separates model choices from code-controlled decisions. The
+writer requests tools; a gateway restricts the record identifiers and operations available
+under the user's session and tenant. Retrieved records and policy documents then inform the
+draft. Authorization is enforced by the gateway, not inferred from text generated by the
+writer or granted by a verifier.
+
+Evidence eligibility is a separate boundary. Designated third-party fields, such as
+merchant-controlled text, cannot support factual claims. The filter removes the entire
+field, including nested objects, lists and numeric values. Screened tool content can still
+be visible to the writer and inspector; the verification view distinguishes it from the
+eligible subset. This is a maintained field-name policy. It depends on adapters correctly
+classifying external fields and does not authenticate the underlying records.
+
+\subsection{Financial and policy verification}
+
+The financial gate checks supported record values and associations, including amounts,
+status, causes, retry instructions and commitments. Binding matters: finding an amount
+somewhere in the retrieved evidence is insufficient if it belongs to another transaction.
+The checks are implemented rules with known language and coverage limits. Passing them is
+not a guarantee that every possible claim in an answer is correct.
+
+Optional policy verification operates when a knowledge-base lookup is present in the
+current evidence snapshot. The normal application's default is \texttt{off}. The inspector
+explicitly uses \texttt{extractive}: non-abstention statements must match complete sentences
+from sources cited in the same paragraph. This mode rejects the reversed-rule example but
+can also reject a valid paraphrase. Reusing a sentence does not establish that its broader
+context or exceptions were preserved.
+
+The optional \texttt{model} mode instead reviews numbered statements against eligible
+records and cited documents in an isolated request with no tools or conversation history.
+It requires a verdict for every statement, valid source identifiers and exact source quotes
+for supported verdicts. Missing coverage, fabricated quotes, unavailable reviewers and
+malformed responses block the answer. Review is limited to 24 statements, 80,000 serialized
+input characters and a 24,000-character response. Exceeding a limit blocks rather than
+silently reviewing a prefix.
+
+These structural checks constrain the review protocol; they do not establish that a quoted
+passage entails a statement. The reviewer may share the writer's model and errors. It also
+adds model calls and cost. This path has mocked tests but no measured policy-review accuracy
+in the present draft. Record-only turns do not establish that every policy-related claim
+triggered document retrieval or review.
+
+\subsection{Bounded repair and final output}
+
+A failed draft can return to the writer with verification feedback and one repair attempt
+by default. The writer may retrieve fresh evidence through the same gateway. Each model
+pass allows at most six tool rounds by default, subject to the turn's shared budgets and
+deadline. Deadline checks prevent starting a request after expiry; they do not cancel a
+synchronous provider call already in progress.
+
+If repair fails, code attempts to construct a summary from an eligible focused record.
+The summary must pass the financial gate. An exact match to that code-built summary skips
+policy-document review; it is not a second model-generated repair. With no eligible fallback,
+the system abstains. On a multi-record question, a focused-record summary can be supported
+yet incomplete. Evaluation must distinguish that outcome from full task resolution.
+
+Final output checks, and optional Bedrock Guardrails when configured in the core application,
+run before releasing the customer answer. A passing intermediate draft is therefore not
+necessarily the returned answer. The local inspector uses local output checks and creates
+no cloud resources.
+
+\subsection{Observation without hidden reasoning}
+
+An opt-in observer records the draft text, stage, action, reasons and exact evidence snapshot
+used for each check. Refetched evidence on repair is preserved separately from earlier
+evidence. Policy findings include statement verdicts and source passages when available.
+These are observable decisions, not hidden model chain-of-thought. The observer does not
+add rejected drafts to normal API responses or persisted conversation history.
+
+The inspector exports schema-version-2 JSON with mode labels, actual fault injections,
+stage evidence, the eligible subset, policy findings, the final result and execution
+counters. It labels the run as scripted and synthetic. Local timings and scripted-call
+counts cannot be interpreted as provider latency or monetary cost.
+
+\section{Demonstration Walkthrough}
+
+The interface has three linked views: retrieved evidence, draft and verification stages,
+and the final customer answer. Selecting a stage changes the evidence view to the snapshot
+used at that stage. Users can expand records, compare excluded fields with eligible
+evidence, and export the trace. Each run starts an independent in-memory session for a
+fixed synthetic support account; the inspector is not a multi-turn chat interface.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabularx}{\columnwidth}{@{}Xl@{}}
+\toprule
+Scenario & Expected outcome \\
+\midrule
+Supported answer & Pass \\
+Wrong status in initial draft & Repair \\
+Unsupported fee in both drafts & Record fallback \\
+Processor timeout & Preserve unknown \\
+Two separate records & Pass \\
+Amounts swapped across records & Repair \\
+Failed policy repair, no record & Abstain \\
+Reversed rule with real citation & Repair \\
+\bottomrule
+\end{tabularx}
+\caption{Eight deterministic presets. Outcomes describe scripted acceptance behavior, not
+frequencies of naturally occurring model errors.}
+\label{tab:cases}
+\end{table}
+
+Table~\ref{tab:cases} lists the presets. For example, the two-record case contains a declined
+payment for 129.00 USD and an approved payment for 54.20 USD. The injected swap places real
+amounts against the wrong records. The rejection reason identifies an amount from another
+record, and the repair restores the associations. This exposes a failure that a bag-of-values
+check would miss, without claiming that the demonstration establishes its real-world rate.
+
+In the policy case, the synthetic document says ``Debit and prepaid cards cannot be
+surcharged.'' The injected draft changes \emph{cannot} to \emph{can} while retaining the
+retrieved citation. The inspector shows the unsupported statement and the source used to
+check it; repair restores the source sentence. A separate case injects an unsupported fee
+into both policy drafts. With no transaction record to summarize, the system refuses.
+
+The timeout case preserves uncertainty and the instruction to check status before retrying.
+The failed-repair case shows why a record summary should not be mistaken for successful
+model revision. Editing the question is supported, but the scripted writer has limited
+fixture coverage. The trace records an injection only when a selected fault actually applies.
+
+\section{Evaluation and Remaining Validation}
+\label{sec:eval}
+
+\paragraph{Exploratory policy-component evaluation.}
+We authored 32 synthetic candidate-answer cases before running the policy verifier:
+eight complete source sentences, eight valid paraphrases, eight contradictions, four
+citation failures, two context omissions and two cases without a knowledge-base lookup.
+Labels describe support by cited evidence, including conditions and context. They were
+prepared with Codex assistance and have not been independently adjudicated. The same
+candidates and evidence were passed to the component in \texttt{off} and \texttt{extractive}
+modes; no generation, retrieval, financial gate, repair or live reviewer was involved.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Mode & \shortstack{Supported\\allowed} & \shortstack{Supported\\rejected} & \shortstack{Unsupported\\allowed} \\
+\midrule
+Off & 16/16 & 0/16 & 16/16 \\
+Extractive & 8/16 & 8/16 & 4/16 \\
+\bottomrule
+\end{tabular}
+\caption{Policy component decisions on 32 purposive fixtures. Counts are not estimates of
+end-to-end system accuracy or population error rates.}
+\label{tab:policy}
+\end{table}
+
+Extractive checking rejected every contradiction and citation failure, but also every
+valid paraphrase (Table~\ref{tab:policy}). Two genuine source sentences passed despite
+omitting an eligibility restriction or presenting an obsolete rule as current. Two other
+unsupported answers passed because no KB lookup triggered review. These failures remain
+in the results. The set is exploratory rather than held out, and its construction does not
+justify population confidence intervals. The \texttt{off} condition disables this component;
+it does not imply that the complete application would release every candidate.
+
+\paragraph{Current evidence.}
+The merged implementation's local engineering validation recorded 575 unit tests, passing
+lint and type checks, 41 development and 185 test scripted evaluation cases, and a defended
+red-team replay with zero successes among 34 scripted attacks and seven passing benign
+cases. A fresh Python 3.12 environment also passed all 19 inspector tests, including the
+eight expected outcomes, evidence snapshots and HTTP boundaries. These counts establish
+regression behavior for specified fixtures; they are not independent estimates of model
+factuality, security or usability. Hosted CI/security jobs did not execute for this baseline.
+
+An audit of seven historical live-run files reproduced the summary counts for 14,854 turns
+across 26 model/condition groups. Exact tool snapshots exist for 5,580 turns; none records
+a source revision. All 3,790 examined annotation rows lack completed support/helpfulness
+labels. Writer counters omit the separate judge's usage, and the existing template condition
+still invokes the writer. These limits prevent treating the artifacts as a new independently
+scored policy comparison or as complete cost accounting.
+
+\paragraph{Automated interface evaluation.}
+A Chromium walkthrough applied 18 engineering criteria: all eight presets and trace exports,
+source inspection, keyboard stage selection, rejection explanations, policy limits, stale
+inputs, fallback completeness warnings, error recovery, blank-input validation, responsive
+layout and accessibility/error checks. Initially 13 criteria passed. We added explanations,
+preserved the displayed run's original question, disabled stale exports, made policy limits
+visible and warned that fallback may be incomplete. All 18 criteria then passed; these are
+feature acceptance checks, not measurements of user comprehension.
+
+With Playwright 1.62.1 and axe-core 4.10.3, ten scanned interface states initially reported
+the same nested-landmark best-practice issue. Replacing that landmark with a labelled note
+removed all reported violations. One textarea contrast check per state remained incomplete.
+Layout checks passed at widths of 320, 390, 768 and 1440 CSS pixels. No page JavaScript errors
+or external page requests were observed. Desktop and mobile screenshots were visually
+inspected, but screen-reader testing, other browsers and human usability remain unmeasured.
+An automated scan is not proof of accessibility conformance.
+
+\paragraph{Data and separation of evidence.}
+The planned evaluation separates fixed walkthroughs, fault-injection stress tests and
+uninjected live-model runs. Existing Banking77-derived questions \citep{casanueva-etal-2020-efficient}
+are paired with synthetic financial records; they are not real banking transactions.
+Several synthetic splits were used to diagnose and fix earlier defects and must be treated
+as regression data. Fresh policy and multi-record cases should be frozen after development,
+with paraphrases, omitted conditions, ambiguous references, stale evidence, retrieval misses
+and unknown outcomes. Independently reviewed evidence and labels are required.
+
+\paragraph{Planned live comparisons.}
+For record recovery, compare the same tool-using writer without answer verification, with
+verification only, with one repair, and with repair plus record fallback. Tool authorization
+remains active in every condition. A code-only record-summary baseline measures how much
+task coverage actually needs generation. For policy support, hold financial checks fixed
+and compare \texttt{off}, \texttt{extractive} and \texttt{model}. Freeze model versions,
+prompts, evidence access, seeds and budgets; report actual additional calls and include
+matched-budget comparisons where applicable. The implementation effort and feasibility
+of any external-system baseline must be established before claiming a comparison with it.
+
+\paragraph{Answer metrics.}
+Report unsupported claims divided by all factual claims, and turns containing any unsupported
+claim divided by all turns. Measure false rejection among independently labelled supported
+candidates, and complete supported answers among all questions. Keep refusals, incomplete
+fallbacks and retrieval misses in the denominator. Report repair and fallback success with
+their eligible-attempt denominators, alongside abstention, p50/p95 latency, token use and
+cost. Human reviewers should score support and completeness independently of Finbot's own
+gate. Report annotation agreement and adjudication. Use paired comparisons and uncertainty
+intervals clustered by question, or by conversation for multi-turn data.
+
+\paragraph{Prepared human study.}
+The study kit contains eight task prompts, matching JSON traces with the same scenario hints,
+16 counterbalanced assignment slots, a two-point explanation rubric and an empty response
+template. Each assignment presents four UI and four JSON tasks, with task order and starting
+mode balanced. The formative target is 16 consenting participants with relevant support or
+evaluation experience; this is not a power-based sample-size claim. Measure explanation
+accuracy, completion time including three-minute timeouts, assistance and confusion. Use
+independent raters, adjudication and participant-clustered uncertainty. No participants have
+been recruited or evaluated. Independent labels and live policy comparisons also remain
+necessary before making broad usefulness or reliability claims.
+
+\section{Availability and Reproducibility}
+
+The inspector runs from the source root with \texttt{python -m finbot.demo} on Python 3.11
+or later and serves loopback port 8765. It requires no third-party packages, model account
+or cloud service. The reviewer guide specifies installation, all presets, expected traces,
+export interpretation and troubleshooting. The broader application has additional optional
+dependencies that are unnecessary for this entry point. The software is MIT licensed,
+copyright 2026 Sandip Nandi. Banking77-derived evaluation wording retains CC-BY-4.0 attribution.
+
+An accessible artifact URL, frozen release revision, archive checksum and demonstration
+video remain submission blockers. A private repository URL alone does not provide reviewer
+access. The downloadable offline mode must remain clearly labelled even if an optional live
+mode is added later.
+
+\section{Limitations}
+
+Financial checks are English-oriented rules and do not cover arbitrary language or every
+financial claim. Field-based eligibility is not authenticated lineage. Extractive policy
+checking rejects some valid paraphrases and may miss context dependence; model review is
+fallible, can share writer errors and has not been evaluated live for this extension.
+Neither verifies whether the source itself is correct or current. A policy lookup must be
+present to trigger policy checking. Recovery may produce a partial answer, and the inspector
+does not yet expose multi-turn interactions. Scripted faults establish inspectable behavior
+under chosen interventions, not their prevalence, deployment impact or general attack
+resistance. These limitations belong in the six-page content budget.
+
+\section*{Ethics and Broader Impact}
+
+Incorrect payment-support advice can lead to repeated charges, disclosure or misleading
+customer commitments. The demonstration uses synthetic records and example policies; it
+does not execute payments or provide approved financial advice. Rejected drafts are visible
+only for diagnosis and must not be mistaken for customer-ready guidance. The local server
+restricts Host and Origin and masks exported traces, but it is not a public deployment.
+Any deployment with customer data needs separate authorization, retention and diagnostic
+access controls. Participant evaluation requires informed consent and appropriate handling
+of responses. Visual prominence of a passing check can create overconfidence, so inspection
+tasks should assess recognition of coverage limits as well as successful verification.
+
+\section*{Acknowledgements and AI Assistance}
+
+OpenAI Codex assisted with implementation, documentation drafting and manuscript preparation
+in this project. The final authors must verify all claims, references, code and results,
+confirm the complete disclosure of tools used across the project, and approve the manuscript.
+This draft preserves the existing software copyright and the separately attributed core
+manuscript; author names, contributions and affiliations remain to be agreed.
+
+\bibliography{references}
+\bibliographystyle{acl_natbib}
+
+\end{document}

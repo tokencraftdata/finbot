@@ -1,8 +1,15 @@
-# NAACL 2027 System Demonstrations: working branch
+# NAACL 2027 System Demonstrations: contribution and evaluation plan
 
 Target track: [NAACL 2027 System Demonstrations](https://2027.naacl.org/calls/system_demonstration/).
 This is an implementation and evaluation plan, not a claim that the system is submission-ready.
 The existing manuscript in `docs/paper.md` remains a separate draft with its original attribution.
+
+The implementation baseline is now merged into `main` through PR #12 (commit
+`26d6cb6492611156ca80612de5a84c89f1bdefdd`). Documentation is developed on
+`abose/naccl-2027-demo-doc`. Start with the [submission workspace](naacl-2027/README.md),
+[ACL manuscript](naacl-2027/paper/main.tex) and [reviewer guide](naacl-2027/reviewer-guide.md).
+The [evaluation record](naacl-2027/evaluation/README.md) now reports exploratory policy
+component results, the historical live-artifact audit and automated interface evaluation.
 
 ## Run the first demo
 
@@ -78,11 +85,33 @@ and a template fallback are established software patterns; this implementation a
 establish a new ML method. The paper should explain which payment-specific claims are checked,
 what the inspector lets users understand, where checks fail, and the measured tradeoffs.
 
+Intended users are payment-support engineers and reviewers debugging generated support
+answers. The demo contribution consists of three connected capabilities:
+
+1. **Inspect record-bound claims.** Connect amounts, statuses and causes to the particular
+   authorized record; show which third-party fields cannot support claims. Two correct
+   amounts attached to the wrong transactions still constitute an error.
+2. **Inspect policy support.** Show why a real citation can accompany a false statement.
+   The offline example checks source-sentence reuse; optional model review is a separate,
+   fallible mode whose accuracy and cost still need measurement.
+3. **Inspect recovery and its limits.** Compare the rejected draft, one repair and a verified
+   record summary or refusal. Preserve each stage's evidence, including refetched records.
+   A supported but incomplete fallback must remain distinguishable from a complete answer.
+
+RARR supplies a related retrieve-and-revise approach; CaMeL motivates separation of trusted
+control from external data; NeMo provides programmable conversation controls. These systems
+are related work, not imported implementations or measured baselines here. Bedrock Guardrails
+is an optional adapter, with Automated Reasoning explicitly unsupported. The paper should
+claim a domain-specific inspection workflow only to the extent supported by evaluation;
+it should not claim a new general verification algorithm or proven security guarantees.
+
 Research questions:
 
 - How much do record-bound checks reduce unsupported claims compared with the same prompted,
   tool-using model without the gate?
 - How much useful answer coverage does repair or record fallback recover, and at what latency/cost?
+- How do `off`, `extractive` and `model` policy checking trade unsupported claims against
+  false rejections, especially for valid paraphrases and missing conditions?
 - Can a support user identify the relevant evidence, a rejected claim and the final decision
   using the interface? Does the interface make limitations understandable?
 
@@ -90,14 +119,16 @@ Research questions:
 
 | Milestone | Current status | Acceptance evidence |
 |---|---|---|
-| Offline inspector and reproducible scenarios | Implemented on this branch | Scenario, trace and HTTP tests; browser exercise |
-| Real-model integration | Pending provider choice and access | Provider-compatible request history, bounded calls, successful end-to-end smoke runs; accurate mode labels |
-| Evaluation dataset | Pending | Held-out questions and independently reviewed claim/usefulness labels; publish construction and splits |
-| Matched baselines and ablations | Pending | Same data, model, prompt and budget: ungated, verification only, +repair, +record fallback |
-| Evaluation results | Pending | Unsupported-claim rate, false rejection, useful/complete answer rate, abstention, repair/fallback rates, p50/p95 latency, tokens/cost; denominators and uncertainty |
-| Interaction evaluation | Pending | Defined inspection tasks, task success and user feedback with appropriate participant consent |
-| Reviewer installation or hosted demo | Local source launcher available | Clean-machine installation test and reviewer instructions; a hosted version needs separate access/data controls |
-| Paper and video | Pending | Track-compliant manuscript, limitations, reproducibility details, short demo video and AI assistance disclosure |
+| Offline inspector and eight scenarios | Merged in PR #12 | Scenario, trace and HTTP tests; browser exercise |
+| Core live-model adapters and evaluation harness | Existing on main through PR #11 | `scripts/run_live.py`, provider adapters and committed `results/live_*` artifacts; audit their configurations before reuse |
+| Live model in inspector / new policy reviewer | Inspector is offline only; policy model path has mocked tests | Optional inspector enhancement; real-provider smoke and measured policy-review evaluation remain pending |
+| Evaluation dataset and labels | Synthetic splits, Banking77 question sets and annotation pack exist | Fresh policy and multi-record cases; independent claim/usefulness labels; documented splits and development exposure |
+| Matched baselines and ablations | Core harness, judge and template condition exist; 32-case offline policy component comparison complete | Historical template condition still invokes writer; add a genuinely code-only baseline and independently scored live policy comparisons |
+| Demo-extension evaluation results | Exploratory `off`/`extractive` results recorded; live `model` results pending | Independent support/completeness labels, matched comparisons, full usage accounting and uncertainty |
+| Interface engineering evaluation | 18/18 browser criteria pass; no reported axe violations in ten states after fixes | Stale/error states, export fidelity, keyboard interaction and four viewport widths; incomplete contrast checks retained |
+| Human interaction evaluation | Protocol, balanced assignments and annotation sheets prepared; zero participants | Consented task responses, independent scoring and participant-clustered analysis |
+| Reviewer installation or hosted demo | Source launcher and reviewer guide available; fresh-environment smoke passed | Accessible download or hosted demo still required; private repository alone is insufficient |
+| Paper and video | ACL manuscript includes local results and failure cases; video pending | Complete authorship, independent evaluation, reviewer access URL and video; check page limit and AI assistance disclosure |
 
 Keep three types of evidence separate: fixed demonstration scenarios, fault-injection stress
 tests, and uninjected live-model runs. Retain failures and incomplete answers in all reported
@@ -106,6 +137,37 @@ per-claim and per-turn results explicitly, and use independent review rather tha
 verifier as the sole judge of its own output. Include paraphrases, ambiguous references,
 multiple records, stale evidence, missing tools and unknown processor outcomes.
 
+### Evaluation design to freeze before collection
+
+Use the same questions and authorized evidence across comparisons. For the core recovery
+ablation, compare a tool-using model without answer verification, verification alone,
+verification plus one repair, and verification plus repair and record fallback. Keep tool
+authorization in every condition. Add a code-only record-summary baseline to establish what
+language generation contributes. For policy checking, hold the financial gate fixed and
+compare `off`, `extractive` and `model`. Record actual calls, tokens, latency and cost because
+extra verification and repair intentionally change resource usage; include a matched-budget
+comparison where applicable. Freeze model versions, prompts, seeds and configurations.
+
+Score each factual claim against independently reviewed source evidence, and each turn for
+complete task resolution. Report unsupported claims / all factual claims, turns with any
+unsupported claim / all turns, false rejection among supported candidates, and complete
+supported answers / all questions. Also report retrieval misses, refusals, partial answers,
+repair/fallback outcomes and their separate denominators. Bootstrap uncertainty by question
+(or conversation for multi-turn data), preserving paired comparisons and claim clustering.
+
+For interaction evaluation, counterbalance inspection with the UI versus the same trace in
+JSON. Tasks: identify a swapped amount, locate the source contradicting a policy claim,
+explain why fallback was used, and recognize incomplete or unknown answers. Record task
+accuracy and time, plus explanation quality and participant feedback. Set participant count,
+recruitment, consent, scoring rubric and analysis before collecting data; no participant
+study has been completed for this extension. Do not treat developers' walkthroughs as one.
+
+Existing live core results are useful artifacts, but do not establish policy-review accuracy
+or inspector usability. An annotation pack is not a completed human evaluation. Seed 1013
+and other splits used to fix defects are regression sets, not untouched held-out evidence;
+see [data provenance](../data/README.md). Audit overlap with the separate core/KDD manuscript
+with all authors before selecting results for an archival submission.
+
 Known limitations for the first version:
 
 - Offline questions are answered by deterministic scripts; editing a question is not equivalent
@@ -113,21 +175,22 @@ Known limitations for the first version:
 - Checks are English-oriented and rule-based. A passed check is not a general factuality guarantee.
 - On a multi-record question, the existing fallback can summarize only the focused record.
   A technically supported answer can therefore still be incomplete.
-- Existing provider handling of internal session-state messages needs an explicit compatibility
-  check before enabling live mode; successful scripted tests do not establish provider support.
+- Core provider adapters and committed live runs exist, but the inspector does not expose
+  them. Any future live inspector mode needs end-to-end provider and session-message checks.
 - The current inspector runs independent single turns. Multi-turn context-switch cases and richer
   explanations of individual verifier reasons are follow-up work.
 
 ## Submission timing
 
-The official call, checked November 16, 2026, lists **December 4, 2026, 23:59 AoE** as the
+The official call, checked November 19, 2026, lists **December 4, 2026, 23:59 AoE** as the
 submission deadline, a six-page paper, up to two appendix pages, a video of at most 2.5 minutes,
 and a live website or installable package reviewers can interact with. Recheck the linked call
 for changes and all formatting requirements before submission. Review is single blind.
 
-Suggested working schedule: finish the local inspection experience November 17–20; integrate
-and smoke-test a real model November 21–23; run held-out evaluations and interaction checks
-November 24–29; finalize the paper, installation instructions and video November 30–December 3.
+Suggested working schedule: document the merged system and freeze the evaluation protocol
+November 19–20; audit existing results and validate the selected live policy path November
+21–23; run fresh evaluations and interaction checks November 24–29; finalize the manuscript,
+reviewer package and video November 30–December 3. This schedule is a plan, not completed work.
 If useful evaluation evidence is not ready, reconsider the target rather than presenting
 scripted success as a research result. Observe the track's overlapping-submission restrictions.
 
@@ -156,6 +219,22 @@ test cases. The defended red-team configuration again stopped 34/34 attacks and 
 and repair, schema-v2 trace export and a 390-pixel mobile layout, with no JavaScript errors.
 Model-assisted policy review and Bedrock responses were tested with mocks only; no live
 model calls, AWS resource creation or cloud evaluation were performed.
+
+Merged-baseline validation on November 19, 2026: 575 unit tests, Ruff and mypy (97 source
+files) passed locally; scripted evaluation passed 41/41 development and 185/185 test cases,
+including 185/185 with extractive policy checking. The defended red team stopped 34/34
+scripted attacks and answered 7/7 benign cases. This records local engineering evidence;
+hosted CI/security jobs did not run. Earlier core live-run artifacts remain separate from
+these checks. The new model-policy and Bedrock paths have only mocked validation.
+
+Evaluation follow-up on November 19, 2026: the same 575-test suite, Ruff, mypy, scripted
+splits and defended red team passed after the interface changes. A 32-case component probe
+found 8/16 supported candidates rejected and 4/16 unsupported candidates allowed by
+extractive policy checking. The four allowances include two absent KB-lookup triggers.
+These are assistant-authored exploratory fixtures; see the evaluation record for all
+denominators, failure categories and limits. Browser acceptance improved from 13/18 to
+18/18 criteria, and a repeated landmark issue was removed from all ten axe-scanned states.
+No human usability or live policy-review result is claimed.
 
 ## Clarification extension
 
