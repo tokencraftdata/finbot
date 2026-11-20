@@ -51,6 +51,8 @@ Choose `FINBOT_POLICY_VERIFICATION` for the normal application:
 | `off` (default) | Existing financial checks and citation checks only | None |
 | `extractive` | Each non-abstention statement must equal a complete sentence from a source cited in the same paragraph | None |
 | `model` | Review each statement against cited documents and retrieved record evidence, including conditions and exceptions | At most one review request per checked draft/repair; normal provider retries/failover can add attempts |
+| `strict` | Require complete cited passages with dated/versioned evidence; review runs even without a KB lookup. Only exact abstentions and canonical record summaries are exempt. | None for verification; ordinary bounded repair can still call the writer |
+| `hybrid` | Enforce source/record requirements, then review both semantic support and applicability to the question. Faithful paraphrases can pass. | At most one review request per checked draft/repair; provider retries/failover can add attempts |
 
 The local inspector explicitly selects `extractive`, irrespective of environment variables.
 It never enables a live provider. For a normal application that already has a configured
@@ -58,7 +60,32 @@ model provider, opt in with `FINBOT_POLICY_VERIFICATION=model`. No new account o
 is selected automatically. Review uses the configured strong model chain; it may therefore
 use the same model as the answer writer and adds billed usage when that provider is live.
 
-The implementation is `finbot/policy_documents.py`. It:
+For the new conservative contract, set `FINBOT_POLICY_VERIFICATION=strict` on the normal
+application. `FINBOT_KB_MAX_AGE_DAYS` must be positive (default 540). This mode requires the
+whole retrieved chunk in one cited paragraph, a nonempty chunk ID, a positive integer
+version and an ISO `YYYY-MM-DD` update date within the configured age window. It rejects
+future dates, older retrieved versions of the same URL, conflicting chunk identities,
+missing citations and missing retrieval. A successful record lookup also undergoes the
+new `RecordIdentityVerifier`, active in all policy modes: returned IDs must match requested
+IDs. Neither check replaces gateway authorization.
+
+Strict mode deliberately rejects free paraphrases and most free-form record answers;
+the existing bounded recovery can provide a checked canonical record summary. Whole-chunk
+reuse preserves context within that chunk; it does not prove complete document context,
+semantic applicability, authority or currentness. An update date is not a policy effective
+date. See [the hardening scope and validation plan](verification-hardening.md).
+
+`FINBOT_POLICY_VERIFICATION=hybrid` retains the strict source metadata, citation and
+missing-evidence requirements but replaces whole-passage matching with an isolated LLM
+review. Every statement needs separate `verdict` and `applicability` decisions. Both must
+be `supported`, with exact quotes from allowed documents and, when there is a focused
+record, from its latest retrieved snapshot. Even verbatim policy passages undergo review.
+The masked current question, full candidate answer and eligible evidence are supplied as
+untrusted data; the reviewer has no tools or conversation history. Financial checks still
+control release independently. See [hybrid verification](hybrid-verification.md) for the
+protocol, cost boundaries and evaluation that remains necessary.
+
+The implementation is `finbot/policy_documents.py`. The original extractive/model paths:
 
 1. Uses only the current verification snapshot's authorized, screened tool results.
 2. Splits the answer into numbered statements. Document citations are scoped to paragraphs.
@@ -106,9 +133,10 @@ silently treating them as approval.
 - Model review is fallible. Exact quotes establish where evidence came from, not that it
   logically supports the claim. Prompt-injection screening and structured output do not
   make the reviewer immune to malicious documents or correlated model errors.
-- This extension is triggered by a KB lookup in the current evidence snapshot. It does not
+- The `extractive` and `model` modes are triggered by a KB lookup in the current evidence
+  snapshot. They do not
   establish that the agent searched for every policy-related statement. Record-only turns
-  continue to use the existing financial checks.
+  continue to use the financial checks. `strict` and `hybrid` do not have this trigger exemption.
 - An exact match to the code-built record summary skips document review, while still passing
   the financial verifier chain. A multi-record fallback can be supported but incomplete.
 - Policies in this repository are synthetic examples, not approved financial advice.
@@ -117,7 +145,7 @@ The tests cover contradictory policy wording with a valid citation, omitted cond
 wrong/missing sources, incomplete reviewer coverage, invented quotes, reviewer outages,
 fresh evidence on repair, nested third-party fields and mocked AWS responses. These are
 engineering checks, not live-model accuracy results. Before a paper claim, compare `off`,
-`extractive` and `model` under matched budgets, include a template-only baseline, and measure
+`extractive`, `strict`, `model` and `hybrid` under matched budgets, include a template-only baseline, and measure
 false blocks, supported complete answers, repair success, latency and cost using independent
 human-reviewed labels.
 

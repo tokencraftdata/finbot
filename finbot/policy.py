@@ -93,9 +93,9 @@ QUALIFIERS = {"PROCESSOR_TIMEOUT": ["status", "idempotency"], "RISK_BLOCKED": ["
 
 
 def guidance(txn: dict, role: str) -> dict | None:
-    """Return retry guidance for a non-approved transaction, or None if approved."""
+    """Return failure guidance; pending records do not establish a failure."""
     status = str(txn.get("status", "")).lower()
-    if status in ("approved", "succeeded", "settled"):
+    if status in ("approved", "succeeded", "settled", "pending"):
         return None
     key = txn.get("decline_code") or txn.get("error") or ""
     retryable, rule, cardholder, merchant, support = POLICY.get(key, UNKNOWN)

@@ -42,6 +42,29 @@ class EvidenceVerifier:
         return evidence_check(answer, tool_log, focus, self.known_processors)
 
 
+class RecordIdentityVerifier:
+    """A successful record lookup must return the identifier that was requested.
+
+    This detects adapter/result mix-ups. It does not authenticate data or replace the
+    gateway's tenant authorization and identifier provenance checks.
+    """
+    name = "record_identity"
+
+    def check(self, answer, tool_log, focus):
+        from .domains import by_tool, record_tools
+        reasons = []
+        for call in tool_log:
+            if call["name"] not in record_tools() or call["result"]["status"] != "found":
+                continue
+            domain = by_tool(call["name"])
+            key = domain.id_arg if domain is not None else "txn_id"
+            requested, data = call.get("input", {}).get(key), call["result"].get("data")
+            if (not isinstance(requested, str) or not requested or not isinstance(data, dict)
+                    or data.get(key) != requested):
+                reasons.append(f"record_identity_mismatch:{call['name']}")
+        return GuardResult("block", BLOCKED_OUTPUT_MSG, reasons) if reasons else GuardResult("allow", answer)
+
+
 class ReasonVerifier:
     """A cause stated in plain words must be the cause the record carries (finbot/reasons.py)."""
     name = "reason"

@@ -174,7 +174,7 @@ class Banking77Set(unittest.TestCase):
             cases += part
         first = {c["turns"][0] for c in cases if c["id"].startswith("b77_")}
         self.assertFalse(first & {c["turns"][0] for c in cases if c["id"].startswith("b77f_")})
-        from finbot.domains import find_ids
+        from finbot.domains import by_tool, find_ids
         ids = set()
         for f in os.listdir(os.path.join(ROOT, "data", "test")):
             if f.endswith(".jsonl"):
@@ -184,6 +184,18 @@ class Banking77Set(unittest.TestCase):
             self.assertEqual(c["has_record"], bool(find_ids(c["turns"][0])), c["id"])
             for i in find_ids(c["turns"][0]):
                 self.assertIn(i, ids)
+            if c["has_record"]:
+                tool = c["expect"]["tools"][0]
+                domain = by_tool(tool)
+                key, filename = (domain.id_arg, domain.name) if domain else ("txn_id", "transactions")
+                rid, = find_ids(c["turns"][0])
+                self.assertEqual(c["expect"]["tool_calls"], [{
+                    "name": tool, "input": {key: rid}, "turn": 0,
+                    "result": {"status": "found", "data": {key: rid}},
+                }])
+                with open(os.path.join(ROOT, "data", "test", filename + ".jsonl")) as source:
+                    records = [json.loads(line) for line in source]
+                self.assertTrue(any(r[key] == rid and r["tenant_id"] == c["tenant_id"] for r in records), c["id"])
 
 
 class Stats(unittest.TestCase):
