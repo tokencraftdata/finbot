@@ -86,13 +86,12 @@ establish layout or page-limit compliance.
 - [x] Interface acceptance checks and axe scans rerun on the combined flow.
 - [x] Manuscript rewritten around these results; six pages in the official ACL style, fonts embedded.
 - [x] Deploy the hosted demo (see [deploy/demo/README.md](../../../deploy/demo/README.md)): live at https://finbot-demo-20852907589.us-central1.run.app/study since 2026-11-20, and linked in the paper.
-- [ ] Make the repository (or a release package) public and test it from an account with no access.
+- [ ] Public release repository https://github.com/soovadeep/finbot-demo (a one-commit snapshot without `docs/papers/kdd-2027`, `results/kdd2027`, `results/live_*`, the annotation round, KDD scripts, the demo plan and blog drafts): push, make public, and test it from an account with no access.
 - [ ] Record the video, add its link and confirm it is at most 2.5 minutes.
 - [ ] All authors confirm the AI-assistance disclosure and approve the PDF.
 - [ ] OpenReview profiles for all four authors, then submit.
-- [ ] Check that the public repository link does not reveal the KDD submission during its review.
+- [x] The paper links the release repository, not this one, so the KDD submission stays private.
 
-The repository is currently private. Its GitHub URL is not sufficient reviewer access.
-No public release, video, participant study or conference submission is
-created by this documentation change. A live-model inspector is an optional enhancement;
+This repository stays private; reviewers get the hosted demo and the public release repository.
+To refresh the release, rebuild the snapshot from `main` with the same exclusions. A live-model inspector is an optional enhancement;
 the call permits an installable package, and the offline interface must remain labelled.
