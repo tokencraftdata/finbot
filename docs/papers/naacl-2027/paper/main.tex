@@ -372,7 +372,7 @@ all ``has not settled yet'' about a pending transfer, which the gate then answer
 (Appendix~\ref{app:inject}).
 
 \paragraph{A live writer.} Llama 3.3 70B answered about each of the 128 targets that are card
-payments, the records the demonstration's answering step serves. 125 first drafts pass; the other
+payments (the run covers this record type only). 125 first drafts pass; the other
 three are false rejections (``American Express'' for \texttt{amex}, a channel value read as an ID),
 recovered by repair or the record-built answer. We compared every passing answer with its record: none states a wrong amount, status, code,
 cause or advice, nine give the expected settlement date as the date it settled, and one omits a
@@ -439,9 +439,8 @@ thinking) and \texttt{meta-llama/llama-3.3-70b-instruct} (OpenRouter, temperatur
 \texttt{claude-sonnet-5-5}; live writer: the Llama model (at most 400 output tokens). The benchmark
 uses seed 2027 and personas are seeded by episode ID, so every selector meets the same customer.
 Every simulator reply is cached with its prompt, so all tables recompute without model calls
-(\texttt{scripts/naacl2027/}). Prompts, the full settings, the 192-episode comparison, the interface
-checks and the live-writer audit are in \url{docs/papers/naacl-2027/evaluation/paper-details.md}
-in the repository.
+(\texttt{scripts/naacl2027/}). Prompts, the full settings, the 192-episode comparison and the live-writer
+audit are in \url{docs/papers/naacl-2027/evaluation/paper-details.md} in the repository.
 
 \section{Benchmark and personas}
 \label{app:bench}
@@ -584,5 +583,15 @@ written after that change and run once. Held-out misses: dates as 11/12/2026, th
 rejections are ``has not settled yet'' about a pending transfer.}
 \label{tab:inject}
 \end{table}
+
+\section{Interface checks}
+\label{app:ui}
+
+An automated Chromium walkthrough runs 18 acceptance checks on the inspector (every preset
+scenario, trace export, keyboard navigation, stale inputs, layouts from 320 to 1440 pixels); all
+pass. A second script exercises the conversation page (parsing, questions, unknown replies,
+corrections, an unmatched payment, the mobile layout). axe-core 4.10.3 finds no WCAG 2.1 A or AA
+violations in 14 interface states, and no page makes an external request or raises a script error.
+These are feature checks, not measures of user comprehension.
 
 \end{document}

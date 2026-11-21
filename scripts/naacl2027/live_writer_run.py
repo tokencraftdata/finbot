@@ -5,8 +5,8 @@ Run from the repository root with an OpenAI-compatible endpoint, for example Ope
   FINBOT_OPENAI_BASE_URL=https://openrouter.ai/api/v1 FINBOT_OPENAI_API_KEY=... \\
   python scripts/naacl2027/live_writer_run.py
 
-For every card-payment target in data/naacl2027/ambiguity-8.jsonl (the hosted demo's answering
-step reads card payments), the stored record is the only record the answering step can read, as
+For every card-payment target in data/naacl2027/ambiguity-8.jsonl (the run covers this record
+type only: the targets whose records are in data/test/transactions.jsonl), the stored record is the only record the answering step can read, as
 after a confirmation. A live model writes the answer under three faults injected after it writes:
 none, an invented fee in the first draft only (amount_once), and in the draft and the repair
 (amount_always). The script records the gate's outcome: passed, repaired, answer built from the

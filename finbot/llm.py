@@ -292,7 +292,7 @@ class FakeLLM:
                     if d.get("guidance"):
                         g = d["guidance"]
                         s += f". Next step: {g['next_step']} Retry policy: {g['retry_rule']}"
-                    parts.append(s + ".")
+                    parts.append(s if s.endswith(".") else s + ".")
             elif r["source"] == "routing" and r["status"] == "found":
                 parts.append(self._routing(r["data"]))
             elif r["source"] == "processor_health" and r["status"] == "found":
