@@ -180,8 +180,10 @@ class DemoApp:
     def __init__(self, port: int = 8765, study_model: dict | None = None, public_host: str | None = None,
                  max_concurrent: int = 32):
         self.origins = {f"127.0.0.1:{port}": "http", f"localhost:{port}": "http"}
-        if public_host:
-            self.origins[public_host] = "https"
+        # A comma-separated list lets a host's several URLs (e.g. both Cloud Run addresses) work.
+        for name in (public_host or "").split(","):
+            if name.strip():
+                self.origins[name.strip()] = "https"
         self.public = bool(public_host)
         self.study_model = study_model
         self.slots = threading.BoundedSemaphore(max_concurrent)
@@ -297,7 +299,7 @@ def main() -> None:
     parser.add_argument("--host", default=os.environ.get("FINBOT_DEMO_BIND", "127.0.0.1"),
                         help="interface to listen on; use 0.0.0.0 only inside a container behind HTTPS")
     parser.add_argument("--public-host", default=os.environ.get("FINBOT_DEMO_PUBLIC_HOST") or None,
-                        help="public HTTPS hostname of a hosted copy, e.g. finbot-demo-abc.a.run.app")
+                        help="public HTTPS hostname(s) of a hosted copy, comma-separated")
     parser.add_argument("--study-model", type=Path, help="Frozen local development model JSON for study evaluation")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
@@ -317,7 +319,7 @@ def main() -> None:
     app = DemoApp(args.port, study_model, public_host=args.public_host)
     with make_server(args.host, args.port, app,
                      server_class=DemoServer, handler_class=DemoRequestHandler) as server:
-        where = f"https://{args.public_host}" if args.public_host else f"http://127.0.0.1:{args.port}"
+        where = f"https://{args.public_host.split(',')[0].strip()}" if args.public_host else f"http://127.0.0.1:{args.port}"
         print(f"Evidence inspector: {where} and {where}/study (offline; synthetic data only)", flush=True)
         try:
             server.serve_forever()

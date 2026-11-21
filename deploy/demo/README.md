@@ -33,7 +33,7 @@ gcloud run services update finbot-demo --region $REGION \
   --set-env-vars FINBOT_DEMO_PUBLIC_HOST=finbot-demo-abc123-uc.a.run.app
 ```
 
-Then open `https://<that host>/study`. `--max-instances 3` caps cost if the link is shared widely.
+Cloud Run gives a service two addresses (`...-<project number>.<region>.run.app` and `...-<hash>-uc.a.run.app`); to accept both, pass them comma-separated, quoting the value as `^;^FINBOT_DEMO_PUBLIC_HOST=host1,host2` because gcloud splits on commas. Then open `https://<that host>/study`. `--max-instances 3` caps cost if the link is shared widely.
 
 ## Any other container host
 

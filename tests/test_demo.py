@@ -182,6 +182,14 @@ class DemoHttp(unittest.TestCase):
         self.assertEqual(call(HTTP_HOST="127.0.0.1:8765")[0], "200 OK")
         self.assertNotIn("Strict-Transport-Security", self.request()[1])
 
+    def test_several_public_hosts(self):
+        app = DemoApp(public_host="a.run.app, b.run.app")
+        statuses = []
+        for host in ("a.run.app", "b.run.app"):
+            b"".join(app({"PATH_INFO": "/", "REQUEST_METHOD": "GET", "HTTP_HOST": host},
+                         lambda status, hdrs: statuses.append(status)))
+        self.assertEqual(statuses, ["200 OK", "200 OK"])
+
     def test_excess_concurrent_requests_get_503(self):
         app = DemoApp(max_concurrent=1)
         app.slots.acquire()
