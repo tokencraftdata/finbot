@@ -2,12 +2,13 @@
 
 finbot is an open-source reference implementation of a fintech support chatbot on **Amazon Bedrock** (Claude, Bedrock Guardrails). Claude writes the answer; code decides what it is allowed to claim. It runs on synthetic data and has no connection to any company.
 
-**Evidence-inspector demo (work in progress):** run `python -m finbot.demo` and open
-<http://127.0.0.1:8765> to inspect retrieved records, rejected drafts, repairs and the final
-answer. It uses a clearly labelled offline scripted model and synthetic data. See the
-[NAACL demo guide and evaluation plan](docs/papers/naacl-2027/demo-plan.md).
-The [submission workspace](docs/papers/naacl-2027/README.md) contains the separate ACL paper draft
-and a [reviewer installation walkthrough](docs/papers/naacl-2027/reviewer-guide.md).
+**Clarify-then-verify demo (NAACL 2027 System Demonstrations):** hosted at
+<https://finbot-demo-20852907589.us-central1.run.app/>; locally, run `python -m finbot.demo` and open
+<http://127.0.0.1:8765/> (conversation) or <http://127.0.0.1:8765/inspector> (evidence inspector).
+It uses a clearly labelled offline scripted model and synthetic data. The public release of this
+demo is <https://github.com/soovadeep/finbot-demo>, a snapshot without the KDD material. See the
+[submission workspace](docs/papers/naacl-2027/README.md) and the
+[reviewer walkthrough](docs/papers/naacl-2027/reviewer-guide.md).
 
 **Clarification experiments:** run `python -m finbot.demo --port 8766`
 and open <http://127.0.0.1:8766/study> for the message-driven conversation demo.
