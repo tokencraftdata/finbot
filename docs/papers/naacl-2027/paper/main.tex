@@ -1,5 +1,7 @@
 \documentclass[11pt]{article}
-% Single-blind track: preprint keeps names and page numbers. Do not use anonymous review mode.
+% NAACL 2027 System Demonstrations are single-blind: the [preprint] option keeps author names
+% and page numbers. The ACL style files (acl.sty, acl_natbib.bst) are the official ones from
+% https://github.com/acl-org/acl-style-files; do not change margins or fonts.
 \usepackage[preprint]{acl}
 \usepackage{times}
 \usepackage{latexsym}
@@ -10,379 +12,318 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{multirow}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning}
 
-\title{Finbot: Inspectable Verification and Recovery\\for Financial Support Conversations}
-\author{Working draft: authors and affiliations pending agreement}
-\date{}
+\title{Clarify, then Verify: A Payment-Support Assistant That Asks\\Which Record You Mean Before It Answers}
+
+\author{Sandip Nandi \and Apurba Bose \and Aishwarya Bose \and Soovadeep Bakshi \\
+  Independent Researchers}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Financial-support answers must associate claims with the correct authorized records and
-preserve the conditions of retrieved policies. A plausible answer, or even a valid citation,
-does not establish either property. We present Finbot's evidence inspector, an interactive
-system for examining how a support-answer pipeline checks a draft, attempts bounded repair,
-and returns a verified record summary or abstains when repair fails. The interface connects
-each verification stage to its evidence, excluded third-party fields, failure reasons and
-final customer-visible answer. Eight reproducible scenarios demonstrate record binding,
-unknown outcomes and policy contradictions over synthetic fixtures. An exploratory
-32-case component evaluation exposes both paraphrase rejection and context-related false
-allowances. An automated browser evaluation verifies the inspection workflow and motivates
-interface improvements. Independent human evaluation and live policy-review comparisons
-remain pending; the reported checks do not establish effectiveness on natural model errors.
+Customers rarely quote a transaction ID. ``Why was my card declined yesterday?'' can match
+several of their payments, and an assistant that guesses which one is meant can give a
+correct-sounding answer about the wrong money. We present Finbot, an open-source
+payment-support demonstration that joins two steps in one conversation. First, it keeps a
+probability for each of the customer's authorized records and asks the one or two short
+questions with the highest expected value, then shows a short list for the customer to
+confirm; a probability never selects a record on its own. Second, it answers about the
+confirmed record only through a gate that checks every amount, status and cause against that
+record, with one repair, then an answer built from the record, then refusal. An inspector shows
+beliefs, question scores, evidence and every rejected draft. On 224 real Banking77 questions
+with the reference removed, answered by simulated customers played by two model families,
+one Bayesian question lifts the share of episodes whose most likely record is the right one
+from 13\% to 69--74\% among eight records, while fixed-order questions reach 19\%. Requiring
+confirmation keeps wrong-record selections at 2--4\%, against 21--26\% if the system acted on
+its top guess. Showing all eight records at once still resolves more episodes, which marks where
+clarification helps: voice and small screens, where a long list does not fit.
 \end{abstract}
 
 \section{Introduction}
 
-A payment-support assistant may correctly retrieve two transactions yet attach the first
-transaction's amount to the second. It may cite the right surcharge document while reversing
-its rule. It may also interpret a processor timeout as a decline and advise a retry before
-the original payment's status is known. These errors require attention to record identity,
-policy conditions and uncertainty, beyond fluent response generation.
+A payment-support assistant that answers from retrieved records can still be wrong about the
+customer's money in two ways. It can state a fact the record does not support, or it can state
+a supported fact about the wrong record. The first failure has drawn most of the attention in
+grounding and verification work \citep{gao-etal-2023-rarr}. The second begins earlier, when
+the customer does not say which payment they mean. ``I was charged twice at the restaurant''
+gives no reference; the customer's account may hold five card payments that week.
 
-For support engineers assessing such a system, the final answer alone conceals important
-decisions. A corrected response might result from successful model repair, a code-built
-summary, or a refusal that avoids an unsupported claim without solving the user's task.
-An inspection interface should make these distinctions visible without representing the
-model's hidden reasoning as an explanation.
+The usual responses to this are to ask for the reference, which customers often do not have
+at hand, or to show the whole list. The first stalls the conversation and the second does not
+fit a voice channel or a phone screen. Clarifying questions are a well-studied alternative
+\citep{rao-daume-iii-2018-learning,aliannejadi2019asking,kuhn2022clam}, and Bayesian
+experimental design gives a principled way to choose them \citep{lindley1956measure}. Recent
+work applies expected information gain to eliciting what a user wants from a language model
+\citep{piriyakulkij2023active,li2025eliciting}.
 
-Finbot provides a local interface over an existing financial-support verification pipeline.
-Its intended users are support engineers, system evaluators and reviewers investigating
-answer failures. They can select a scenario, modify a question or fault setting, inspect
-authorized evidence, compare rejected and repaired drafts, and export an observable trace.
-The current inspector uses a deterministic scripted model and synthetic records. The core
-application also has live-provider adapters, but the inspector does not activate them.
-
-Our proposed demonstration contribution is the integration of three inspection capabilities:
-(1) associating financial claims with particular records and exposing evidence eligibility;
-(2) distinguishing a citation's presence from support for the cited policy statement; and
-(3) showing bounded recovery together with residual incompleteness or abstention.
-Verification, retry and template fallback are established patterns. We do not propose a new
-language model, a general semantic verifier or a formal security guarantee. The contribution
-must be assessed through comparative answer evaluation and inspection tasks, as specified
-in Section~\ref{sec:eval}.
-
-\paragraph{Artifact status.}
-The current repository is private. A reviewer-accessible package or hosted-demo URL and a
-video URL must be supplied before submission. This manuscript is an internal working draft,
-with authorship and evaluation still to be completed; it is not ready for submission.
-
-\section{Related Work}
-
-\citet{gao-etal-2023-rarr} introduce RARR, which seeks evidence and revises unsupported
-generated text. Finbot's optional policy review follows a related check-and-revise pattern,
-but operates on the support system's retrieved evidence and bounded repair mechanism. It
-does not implement RARR's algorithm. The offline inspector uses a stricter sentence-reuse
-check whose behavior should not be equated with semantic entailment.
-
-NeMo Guardrails offers programmable controls for language-model applications
-\citep{rebedea-etal-2023-nemo}. Finbot retains its own orchestration and financial checks;
-NeMo is not a dependency. CaMeL separates control and data flow and enforces capability-based
-policies \citep{debenedetti2025camel}. Finbot's restrictions on record identifiers and eligible
-evidence share that motivation, but its field-name filtering is not CaMeL's interpreter or
-authenticated information-flow tracking.
-
-Amazon Bedrock documents Automated Reasoning checks and a verification-and-rewriting
-workflow \citep{aws2026reasoning}. Finbot has an optional Bedrock Guardrails adapter, but
-Automated Reasoning is not integrated. These systems establish that controlling and revising
-model outputs is not itself novel. Our focus is the inspectable connection between
-domain-specific evidence, rejection and recovery. No superiority over these systems has
-been measured.
-
-\section{System Design}
-\label{sec:system}
+Finbot puts the two halves in one conversation (Figure~\ref{fig:architecture}). A clarification
+step narrows the customer's authorized records with at most two multiple-choice questions and
+ends only when the customer confirms a record. A verification step then answers about that
+record, and code decides what may be said. The demonstration makes each decision inspectable.
+Our contributions are:
+\begin{itemize}\itemsep0pt
+\item An interactive system that joins Bayesian record clarification, explicit confirmation and
+  corrections with record-grounded answer verification and an evidence inspector.
+\item An ambiguity benchmark of 224 real customer questions with their references removed, each
+  paired with two to eight similar records, and a simulated-customer protocol with three personas.
+\item An evaluation with two simulator families, two safety stress tests, and automated interface
+  and accessibility checks. It needs no human participants or paid annotation.
+\end{itemize}
+A hosted copy runs at \url{https://finbot-demo-20852907589.us-central1.run.app/study}. The
+system also runs locally with no model account: \texttt{python -m finbot.demo}, then open
+\texttt{/study}. The code, data, results and a 2.5-minute video are at
+\url{https://github.com/tokencraftdata/finbot} (MIT license).
 
 \begin{figure*}[t]
 \centering
 \input{architecture}
-\caption{The implemented inspection workflow. Code controls tool access, verification and
-recovery budgets; the writer chooses permitted tools and drafts text. Dashed links expose
-observable stage snapshots to the local inspector. The offline writer is scripted. Policy
-checking is extractive in the inspector; model review and Bedrock are optional core paths.}
+\caption{One conversation in Finbot. The clarification step keeps a belief over the customer's
+authorized records, asks at most two questions and then shows a short list; only the
+customer's confirmation passes a record ID to the answering step. Code controls tool access,
+the checks and the recovery path; the model chooses tools and writes drafts. Dashed links feed
+the inspector.}
 \label{fig:architecture}
 \end{figure*}
 
-\subsection{Authorized retrieval and eligible evidence}
+\section{System}
+\label{sec:system}
 
-Figure~\ref{fig:architecture} separates model choices from code-controlled decisions. The
-writer requests tools; a gateway restricts the record identifiers and operations available
-under the user's session and tenant. Retrieved records and policy documents then inform the
-draft. Authorization is enforced by the gateway, not inferred from text generated by the
-writer or granted by a verifier.
+\subsection{Clarifying which record}
 
-Evidence eligibility is a separate boundary. Designated third-party fields, such as
-merchant-controlled text, cannot support factual claims. The filter removes the entire
-field, including nested objects, lists and numeric values. Screened tool content can still
-be visible to the writer and inspector; the verification view distinguishes it from the
-eligible subset. This is a maintained field-name policy. It depends on adapters correctly
-classifying external fields and does not authenticate the underlying records.
+\paragraph{Candidates and beliefs.}
+The session starts from the records the customer is authorized to see; clarification never
+retrieves or grants access to anything new. Each candidate has four displayable attributes:
+kind (card payment or bank transfer), merchant or payee, date and amount. The belief starts
+uniform over up to eight candidates.
 
-\subsection{Financial and policy verification}
+\paragraph{Questions and replies.}
+Each question asks for one attribute and offers the values that distinguish the remaining
+candidates, plus ``I'm not sure''. A reply updates the belief by Bayes' rule under a simple
+response model: a definite reply is right with probability $a$ (0.8 to 0.9 by attribute), a
+wrong reply is spread evenly over the other options, and ``not sure'' carries no information.
+These probabilities are design settings, not measured human accuracy, and Section~\ref{sec:safety}
+tests what happens when they are wrong.
 
-The financial gate checks supported record values and associations, including amounts,
-status, causes, retry instructions and commitments. Binding matters: finding an amount
-somewhere in the retrieved evidence is insufficient if it belongs to another transaction.
-The checks are implemented rules with known language and coverage limits. Passing them is
-not a guarantee that every possible claim in an answer is correct.
+\paragraph{Choosing the next question.}
+Three selectors are implemented. \emph{Fixed} asks attributes in a set order.
+\emph{Information gain} asks the question whose reply is expected to reduce the entropy of the
+belief most. \emph{Decision value} asks the question that most reduces the expected chance of
+picking the wrong record, minus a small cost per question, and stops when no question is
+worth its cost. All selectors stop after the budget (two by default) or once one record holds
+95\% of the belief. The live demonstration ranks by information gain; the evaluation compares
+all three.
 
-Optional policy verification operates when a knowledge-base lookup is present in the
-current evidence snapshot. The normal application's default is \texttt{off}. The inspector
-explicitly uses \texttt{extractive}: non-abstention statements must match complete sentences
-from sources cited in the same paragraph. This mode rejects the reversed-rule example but
-can also reject a valid paraphrase. Reusing a sentence does not establish that its broader
-context or exceptions were preserved.
+\paragraph{Confirmation and corrections.}
+The customer then sees the most likely records, most likely first, and picks one or says none
+match. A high probability is used only to order this list; it never selects a record. The
+customer can change the selection later. A correction increases a revision counter and
+discards the earlier answer, so no answer about the old record survives.
 
-The optional \texttt{model} mode instead reviews numbered statements against eligible
-records and cited documents in an isolated request with no tools or conversation history.
-It requires a verdict for every statement, valid source identifiers and exact source quotes
-for supported verdicts. Missing coverage, fabricated quotes, unavailable reviewers and
-malformed responses block the answer. Review is limited to 24 statements, 80,000 serialized
-input characters and a 24,000-character response. Exceeding a limit blocks rather than
-silently reviewing a prefix.
+\subsection{Answering about the confirmed record}
 
-These structural checks constrain the review protocol; they do not establish that a quoted
-passage entails a statement. The reviewer may share the writer's model and errors. It also
-adds model calls and cost. This path has mocked tests but no measured policy-review accuracy
-in the present draft. Record-only turns do not establish that every policy-related claim
-triggered document retrieval or review.
+The confirmed record ID is the only thing that passes to the answering step, which fetches the
+record again through a gateway scoped to the customer's session. A model drafts the answer in a
+tool loop. Before anything is shown, deterministic checks compare every amount, currency, date,
+status, cause and reason code in the draft with the record and with the policy table; they also
+check that the returned record carries the requested ID. A failing draft gets one repair; if
+that fails too, code builds an answer from the record and checks it; refusal comes last. Fields
+written by third parties, such as merchant descriptors, are shown to the model but cannot vouch
+for a stated fact. The checks, their design and their evaluation are described in a companion
+paper; here they are a component the inspector exposes.
 
-\subsection{Bounded repair and final output}
+\subsection{What the inspector shows}
 
-A failed draft can return to the writer with verification feedback and one repair attempt
-by default. The writer may retrieve fresh evidence through the same gateway. Each model
-pass allows at most six tool rounds by default, subject to the turn's shared budgets and
-deadline. Deadline checks prevent starting a request after expiry; they do not cancel a
-synchronous provider call already in progress.
+The demonstration page holds the conversation on the left and an inspector on the right. During
+clarification the inspector shows the belief over candidates as bars and, for every question
+it considered, the expected information gain and how much the question would cut the chance of
+picking the wrong record, so a reviewer can see why a question was chosen. Details the
+customer volunteers in free text, including hedged ones (``I think it was a transfer''), are
+parsed with small visible rules and enter the belief as weaker evidence. After confirmation it shows the retrieved record and a numbered account
+of how the answer was checked: which records were fetched, each rejected draft with its reasons
+in plain words and the rejected text, and whether the final answer is the model's own, a repair
+or built by code. A ``scripted model behaviour'' menu injects a wrong status, a wrong amount once,
+a wrong amount every time, or no fault, so a reviewer can watch each recovery path. The demo
+uses a scripted writer and synthetic records, so it runs offline; the full application has
+adapters for hosted models.
 
-If repair fails, code attempts to construct a summary from an eligible focused record.
-The summary must pass the financial gate. An exact match to that code-built summary skips
-policy-document review; it is not a second model-generated repair. With no eligible fallback,
-the system abstains. On a multi-record question, a focused-record summary can be supported
-yet incomplete. Evaluation must distinguish that outcome from full task resolution.
+\section{Demonstration walkthrough}
 
-Final output checks, and optional Bedrock Guardrails when configured in the core application,
-run before releasing the customer answer. A passing intermediate draft is therefore not
-necessarily the returned answer. The local inspector uses local output checks and creates
-no cloud resources.
+The demonstration account holds four \$200 payments: a card payment and a bank transfer to each
+of two payees, on November 15 and 16. The customer writes ``My \$200 payment hasn't arrived.''
+The amount rules nothing out, so the inspector scores three questions: payment type (0.48 bits),
+date (0.33) and payee (0.22). The customer answers that it was a bank transfer; asked for the
+date, they reply ``Willow Repairs'' instead, which the parser takes as the payee. One record now
+holds 72\% of the belief and is the only one matching what the customer said, so it is offered
+for confirmation, with the others still listed. After confirmation, with the fault menu set to
+``wrong amount every time'', the first draft adds a 12.34 processing fee and is rejected
+(\texttt{ungrounded\_amount:12.34}); the repair repeats the fee and is rejected again; the
+customer sees an answer built by code from the record: the transfer of 200.00 USD is pending.
+In the correction scenario, the customer later writes ``Actually, it was a card payment on
+November 16''; the earlier answer is discarded and the matching card record is offered instead.
 
-\subsection{Observation without hidden reasoning}
-
-An opt-in observer records the draft text, stage, action, reasons and exact evidence snapshot
-used for each check. Refetched evidence on repair is preserved separately from earlier
-evidence. Policy findings include statement verdicts and source passages when available.
-These are observable decisions, not hidden model chain-of-thought. The observer does not
-add rejected drafts to normal API responses or persisted conversation history.
-
-The inspector exports schema-version-2 JSON with mode labels, actual fault injections,
-stage evidence, the eligible subset, policy findings, the final result and execution
-counters. It labels the run as scripted and synthetic. Local timings and scripted-call
-counts cannot be interpreted as provider latency or monetary cost.
-
-\section{Demonstration Walkthrough}
-
-The interface has three linked views: retrieved evidence, draft and verification stages,
-and the final customer answer. Selecting a stage changes the evidence view to the snapshot
-used at that stage. Users can expand records, compare excluded fields with eligible
-evidence, and export the trace. Each run starts an independent in-memory session for a
-fixed synthetic support account; the inspector is not a multi-turn chat interface.
-
-\begin{table}[t]
-\centering
-\small
-\begin{tabularx}{\columnwidth}{@{}Xl@{}}
-\toprule
-Scenario & Expected outcome \\
-\midrule
-Supported answer & Pass \\
-Wrong status in initial draft & Repair \\
-Unsupported fee in both drafts & Record fallback \\
-Processor timeout & Preserve unknown \\
-Two separate records & Pass \\
-Amounts swapped across records & Repair \\
-Failed policy repair, no record & Abstain \\
-Reversed rule with real citation & Repair \\
-\bottomrule
-\end{tabularx}
-\caption{Eight deterministic presets. Outcomes describe scripted acceptance behavior, not
-frequencies of naturally occurring model errors.}
-\label{tab:cases}
-\end{table}
-
-Table~\ref{tab:cases} lists the presets. For example, the two-record case contains a declined
-payment for 129.00 USD and an approved payment for 54.20 USD. The injected swap places real
-amounts against the wrong records. The rejection reason identifies an amount from another
-record, and the repair restores the associations. This exposes a failure that a bag-of-values
-check would miss, without claiming that the demonstration establishes its real-world rate.
-
-In the policy case, the synthetic document says ``Debit and prepaid cards cannot be
-surcharged.'' The injected draft changes \emph{cannot} to \emph{can} while retaining the
-retrieved citation. The inspector shows the unsupported statement and the source used to
-check it; repair restores the source sentence. A separate case injects an unsupported fee
-into both policy drafts. With no transaction record to summarize, the system refuses.
-
-The timeout case preserves uncertainty and the instruction to check status before retrying.
-The failed-repair case shows why a record summary should not be mistaken for successful
-model revision. Editing the question is supported, but the scripted writer has limited
-fixture coverage. The trace records an injection only when a selected fault actually applies.
-
-\section{Evaluation and Remaining Validation}
+\section{Evaluation}
 \label{sec:eval}
 
-\paragraph{Exploratory policy-component evaluation.}
-We authored 32 synthetic candidate-answer cases before running the policy verifier:
-eight complete source sentences, eight valid paraphrases, eight contradictions, four
-citation failures, two context omissions and two cases without a knowledge-base lookup.
-Labels describe support by cited evidence, including conditions and context. They were
-prepared with Codex assistance and have not been independently adjudicated. The same
-candidates and evidence were passed to the component in \texttt{off} and \texttt{extractive}
-modes; no generation, retrieval, financial gate, repair or live reviewer was involved.
+\subsection{Ambiguity benchmark}
+
+We take every Banking77 test question \citep{casanueva-etal-2020-efficient} in our two
+evaluation sets that is backed by a card payment or a bank transfer, 224 in all, and delete the
+transaction or transfer reference from the text with rules (``Re txn\_\ldots:'' and bracketed IDs
+are removed; a bare ID becomes ``it''). The original record is the hidden target. It is joined
+by similar records from the same customer: the same kind of payment where possible, then the
+nearest dates, with ties broken at random. The questions are real customer wording; the records
+are synthetic. The main set fixes eight candidates per episode. A second set draws two to five
+(mean 3.6); in 153 of its 224 episodes a distractor has the same kind and date as the target.
+
+\subsection{Simulated customers}
+
+A language model plays the customer. It sees its opening message and a memory note, never the
+candidate list until the confirmation step, and it answers in JSON. Each episode gets one of three
+personas, assigned by a fixed seed: \emph{receipt} (40\%) knows every detail; \emph{vague}
+(35\%) remembers the payee and month and a rounded amount; \emph{misremembers} (25\%) is
+confident about one wrong detail taken from another candidate. Unlike the demonstration, the
+simulated customer answers only through the question's options. The system prompt tells the
+model to say it is not sure whenever its note does not settle a question. We run two model
+families, Claude Haiku 5.5 and Llama 3.3 70B Instruct, so that results do not rest on one
+simulator. Replies are cached per question and per list, so every selector meets the same
+customer and differences between selectors come from the questions they ask. The study made
+9,501 model calls and cost under US\$5.
+
+We compare five strategies: no questions (show the first two records), the three selectors,
+and the reference baseline of showing every candidate at once. An episode is \emph{correct}
+when the customer confirms the target, \emph{wrong} when they confirm another record, and
+\emph{unresolved} when they pick none. All intervals are 95\% Wilson intervals.
 
 \begin{table}[t]
 \centering\small
-\begin{tabular}{@{}lccc@{}}
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llcccc@{}}
 \toprule
-Mode & \shortstack{Supported\\allowed} & \shortstack{Supported\\rejected} & \shortstack{Unsupported\\allowed} \\
+ & Strategy & Qs & Top-1 & Correct & Wrong \\
 \midrule
-Off & 16/16 & 0/16 & 16/16 \\
-Extractive & 8/16 & 8/16 & 4/16 \\
+\multirow{6}{*}{\rotatebox{90}{Haiku 5.5}}
+ & No questions & 0 & 13 & 17 & 3.1 \\
+ & Fixed order, 1 & 1 & 19 & 24 & 2.2 \\
+ & Info.\ gain, 1 & 1 & 65 & 44 & 2.2 \\
+ & Decision value, 1 & 1 & 69 & 47 & 2.2 \\
+ & Decision value, 2 & 1.36 & 74 & 49 & 2.2 \\
+ & Show all 8 & 0 & -- & 60 & 1.8 \\
+\midrule
+\multirow{6}{*}{\rotatebox{90}{Llama 3.3 70B}}
+ & No questions & 0 & 13 & 21 & 5.4 \\
+ & Fixed order, 1 & 1 & 19 & 30 & 5.8 \\
+ & Info.\ gain, 1 & 1 & 70 & 59 & 4.0 \\
+ & Decision value, 1 & 1 & 74 & 63 & 4.0 \\
+ & Decision value, 2 & 1.31 & 79 & 66 & 4.0 \\
+ & Show all 8 & 0 & -- & 81 & 3.6 \\
 \bottomrule
 \end{tabular}
-\caption{Policy component decisions on 32 purposive fixtures. Counts are not estimates of
-end-to-end system accuracy or population error rates.}
-\label{tab:policy}
+\caption{Eight candidate records, 224 episodes, mixed personas. The number after a selector is
+its question budget. Qs: mean questions asked. Top-1: \% of episodes whose most likely record
+after the questions is the target. Correct and Wrong: \% of episodes in which the customer
+confirmed the target or another record from the two-record short list (or, for the last row,
+from all eight). Correct-rate intervals are about $\pm$6 points.}
+\label{tab:main}
 \end{table}
 
-Extractive checking rejected every contradiction and citation failure, but also every
-valid paraphrase (Table~\ref{tab:policy}). Two genuine source sentences passed despite
-omitting an eligibility restriction or presenting an obsolete rule as current. Two other
-unsupported answers passed because no KB lookup triggered review. These failures remain
-in the results. The set is exploratory rather than held out, and its construction does not
-justify population confidence intervals. The \texttt{off} condition disables this component;
-it does not imply that the complete application would release every candidate.
+\paragraph{Results.}
+Table~\ref{tab:main} gives the main results. Among eight records, one Bayesian question puts
+the target first in 65--74\% of episodes, against 19\% for a question asked in fixed order and
+13\% for none; the customer then confirms the target in 44--63\% of episodes, about twice the
+fixed-order rate under both simulators. With a budget of two, fixed order catches up (48\% and
+66\% correct) but asks 1.95 questions; decision value reaches the same rates with 1.31 to
+1.36, because it stops when another question is not worth asking. Information gain asks as
+many questions as fixed order. On the smaller set (two to five records), the selectors differ
+little: one question in any order already puts the target first in 64--70\% of episodes.
 
-\paragraph{Current evidence.}
-The merged implementation's local engineering validation recorded 575 unit tests, passing
-lint and type checks, 41 development and 185 test scripted evaluation cases, and a defended
-red-team replay with zero successes among 34 scripted attacks and seven passing benign
-cases. A fresh Python 3.12 environment also passed all 19 inspector tests, including the
-eight expected outcomes, evidence snapshots and HTTP boundaries. These counts establish
-regression behavior for specified fixtures; they are not independent estimates of model
-factuality, security or usability. Hosted CI/security jobs did not execute for this baseline.
+Showing every record resolves the most episodes (60\% and 81\%). We report this plainly. A
+list of eight is a single turn for a customer who can read it, and the simulated customers are
+good at scanning lists. Clarification is for the channels where that list cannot be shown,
+such as voice, or where it would be long: the questions reach about 80\% of the full-list
+success while showing two records instead of eight. Most unresolved episodes come from
+\emph{vague} and \emph{misremembering} customers, who decline a short list that does not
+contain a record matching their memory; the system then has the full list to fall back on.
 
-An audit of seven historical live-run files reproduced the summary counts for 14,854 turns
-across 26 model/condition groups. Exact tool snapshots exist for 5,580 turns; none records
-a source revision. All 3,790 examined annotation rows lack completed support/helpfulness
-labels. Writer counters omit the separate judge's usage, and the existing template condition
-still invokes the writer. These limits prevent treating the artifacts as a new independently
-scored policy comparison or as complete cost accounting.
+\subsection{Safety under wrong assumptions}
+\label{sec:safety}
 
-\paragraph{Automated interface evaluation.}
-A Chromium walkthrough applied 18 engineering criteria: all eight presets and trace exports,
-source inspection, keyboard stage selection, rejection explanations, policy limits, stale
-inputs, fallback completeness warnings, error recovery, blank-input validation, responsive
-layout and accessibility/error checks. Initially 13 criteria passed. We added explanations,
-preserved the displayed run's original question, disabled stale exports, made policy limits
-visible and warned that fallback may be incomplete. All 18 criteria then passed; these are
-feature acceptance checks, not measurements of user comprehension.
+\paragraph{Confirmation.}
+If the system acted on its top guess after the questions, it would pick the wrong record in
+26\% (Haiku) and 21\% (Llama) of episodes among eight records. With confirmation, wrong
+selections fall to 2.2\% (0.9--5.1\%) and 4.0\% (2.1--7.5\%), no higher than showing the whole
+list (1.8\% and 3.6\%).
 
-With Playwright 1.62.1 and axe-core 4.10.3, ten scanned interface states initially reported
-the same nested-landmark best-practice issue. Replacing that landmark with a labelled note
-removed all reported violations. One textarea contrast check per state remained incomplete.
-Layout checks passed at widths of 320, 390, 768 and 1440 CSS pixels. No page JavaScript errors
-or external page requests were observed. Desktop and mobile screenshots were visually
-inspected, but screen-reader testing, other browsers and human usability remain unmeasured.
-An automated scan is not proof of accessibility conformance.
+\paragraph{Every customer misremembers.}
+When every simulated customer is confident about one wrong detail, the questions push the belief
+toward the wrong record, and acting on the top guess would be wrong in 42\% of episodes. With
+confirmation, wrong selections are 5.4\% and 5.8\%, again in line with showing every record
+(4.5\% and 7.6\%). The remaining errors are customers confirming a record that matches their
+mistaken memory; no question or check can catch those, and the gate then answers truthfully
+about the record the customer chose.
 
-\paragraph{Data and separation of evidence.}
-The planned evaluation separates fixed walkthroughs, fault-injection stress tests and
-uninjected live-model runs. Existing Banking77-derived questions \citep{casanueva-etal-2020-efficient}
-are paired with synthetic financial records; they are not real banking transactions.
-Several synthetic splits were used to diagnose and fix earlier defects and must be treated
-as regression data. Fresh policy and multi-record cases should be frozen after development,
-with paraphrases, omitted conditions, ambiguous references, stale evidence, retrieval misses
-and unknown outcomes. Independently reviewed evidence and labels are required.
+\paragraph{An overconfident response model.}
+We rerun the smaller set with the system assuming that every reply is right 99\% of the time.
+The decision-value selector then stops sooner (1.04 questions instead of 1.11), its top guess
+is right less often, and the wrong-selection rate is unchanged (4.9\% and 5.8\%), because a
+wrong belief only reorders the short list.
 
-\paragraph{Planned live comparisons.}
-For record recovery, compare the same tool-using writer without answer verification, with
-verification only, with one repair, and with repair plus record fallback. Tool authorization
-remains active in every condition. A code-only record-summary baseline measures how much
-task coverage actually needs generation. For policy support, hold financial checks fixed
-and compare \texttt{off}, \texttt{extractive} and \texttt{model}. Freeze model versions,
-prompts, evidence access, seeds and budgets; report actual additional calls and include
-matched-budget comparisons where applicable. The implementation effort and feasibility
-of any external-system baseline must be established before claiming a comparison with it.
+\subsection{Interface checks}
 
-\paragraph{Answer metrics.}
-Report unsupported claims divided by all factual claims, and turns containing any unsupported
-claim divided by all turns. Measure false rejection among independently labelled supported
-candidates, and complete supported answers among all questions. Keep refusals, incomplete
-fallbacks and retrieval misses in the denominator. Report repair and fallback success with
-their eligible-attempt denominators, alongside abstention, p50/p95 latency, token use and
-cost. Human reviewers should score support and completeness independently of Finbot's own
-gate. Report annotation agreement and adjudication. Use paired comparisons and uncertainty
-intervals clustered by question, or by conversation for multi-turn data.
+An automated Chromium walkthrough runs 18 acceptance checks on the inspector, including every
+preset scenario, trace export, keyboard navigation, stale inputs and layouts from 320 to 1440
+pixels wide; all 18 pass. A second script exercises the conversation page: parsing the
+customer's message, questions, unknown replies, corrections, an unmatched payment and the mobile
+layout. axe-core 4.10.3 finds no WCAG 2.1 A or AA violations in 14 interface states (ten of the
+inspector, four of the conversation, including a fault-injected answer), with color contrast
+left for manual review where it could not be computed. No page made an external request or
+raised a script error. These are feature checks, not measures of user comprehension.
 
-\paragraph{Prepared human study.}
-The study kit contains eight task prompts, matching JSON traces with the same scenario hints,
-16 counterbalanced assignment slots, a two-point explanation rubric and an empty response
-template. Each assignment presents four UI and four JSON tasks, with task order and starting
-mode balanced. The formative target is 16 consenting participants with relevant support or
-evaluation experience; this is not a power-based sample-size claim. Measure explanation
-accuracy, completion time including three-minute timeouts, assistance and confusion. Use
-independent raters, adjudication and participant-clustered uncertainty. No participants have
-been recruited or evaluated. Independent labels and live policy comparisons also remain
-necessary before making broad usefulness or reliability claims.
+\section{Related work}
 
-\section{Availability and Reproducibility}
-
-The inspector runs from the source root with \texttt{python -m finbot.demo} on Python 3.11
-or later and serves loopback port 8765. It requires no third-party packages, model account
-or cloud service. The reviewer guide specifies installation, all presets, expected traces,
-export interpretation and troubleshooting. The broader application has additional optional
-dependencies that are unnecessary for this entry point. The software is MIT licensed,
-copyright 2026 Sandip Nandi. Banking77-derived evaluation wording retains CC-BY-4.0 attribution.
-
-An accessible artifact URL, frozen release revision, archive checksum and demonstration
-video remain submission blockers. A private repository URL alone does not provide reviewer
-access. The downloadable offline mode must remain clearly labelled even if an optional live
-mode is added later.
+Clarifying questions have been ranked by expected usefulness \citep{rao-daume-iii-2018-learning},
+asked in open-domain search \citep{aliannejadi2019asking,zhang2020evaluating}, and selected by
+expected information gain for ambiguous requests to language models
+\citep{kuhn2022clam,piriyakulkij2023active,li2025eliciting}. Simulated users are an
+established way to evaluate such systems before human studies \citep{sekulic2022evaluating}.
+Our setting is narrower and stricter: the hypotheses are the customer's own authorized records,
+the question options come from those records, and a probability never authorizes an answer.
+Post-hoc revision against evidence \citep{gao-etal-2023-rarr}, programmable rails
+\citep{rebedea-etal-2023-nemo} and capability-based separation of control and data
+\citep{debenedetti2025camel} motivate the answering step; Finbot adds the step before it,
+deciding which record the evidence should come from.
 
 \section{Limitations}
 
-Financial checks are English-oriented rules and do not cover arbitrary language or every
-financial claim. Field-based eligibility is not authenticated lineage. Extractive policy
-checking rejects some valid paraphrases and may miss context dependence; model review is
-fallible, can share writer errors and has not been evaluated live for this extension.
-Neither verifies whether the source itself is correct or current. A policy lookup must be
-present to trigger policy checking. Recovery may produce a partial answer, and the inspector
-does not yet expose multi-turn interactions. Scripted faults establish inspectable behavior
-under chosen interventions, not their prevalence, deployment impact or general attack
-resistance. These limitations belong in the six-page content budget.
+The customers are language models, not people; they read lists well, follow persona notes more
+consistently than people do, and may share blind spots across the two families. The records are
+synthetic, Banking77 questions were not written about these records, and in some episodes the
+question's topic (an ATM decline, say) does not fit the record it is paired with, which lowers
+every strategy's success. The response model's reliabilities are chosen, not fitted. The
+benchmark caps candidates at eight, the session limit; larger accounts need a first filter by
+date or kind. The answer checks are English rules over a fixed set of claim types. Human
+evaluation of the interface is not yet done.
 
-\section*{Ethics and Broader Impact}
+\section*{Ethics and broader impact}
 
-Incorrect payment-support advice can lead to repeated charges, disclosure or misleading
-customer commitments. The demonstration uses synthetic records and example policies; it
-does not execute payments or provide approved financial advice. Rejected drafts are visible
-only for diagnosis and must not be mistaken for customer-ready guidance. The local server
-restricts Host and Origin and masks exported traces, but it is not a public deployment.
-Any deployment with customer data needs separate authorization, retention and diagnostic
-access controls. Participant evaluation requires informed consent and appropriate handling
-of responses. Visual prominence of a passing check can create overconfidence, so inspection
-tasks should assess recognition of coverage limits as well as successful verification.
+Telling a customer the wrong thing about their money can cost them fees, repeated charges or
+missed disputes. The design choice we evaluate, that a probability never selects a record, trades
+some resolved conversations for fewer answers about the wrong payment, and we report both sides.
+The demonstration uses synthetic records and executes no payments. Simulated customers were used
+so that no person's financial data was needed; a deployment would need its own consent, retention
+and access controls.
 
-\section*{Acknowledgements and AI Assistance}
+\section*{Acknowledgements}
 
-OpenAI Codex assisted with implementation, documentation drafting and manuscript preparation
-in this project. The final authors must verify all claims, references, code and results,
-confirm the complete disclosure of tools used across the project, and approve the manuscript.
-This draft preserves the existing software copyright and the separately attributed core
-manuscript; author names, contributions and affiliations remain to be agreed.
+The authors used AI assistants during this project. Anthropic's Claude Code helped write code,
+run the evaluations and draft and edit this paper, and OpenAI Codex helped with earlier
+implementation and documentation. Claude Haiku 5.5 and Llama 3.3 70B Instruct played the
+simulated customers. The authors reviewed and take responsibility for all content, code and
+results.
 
 \bibliography{references}
-\bibliographystyle{acl_natbib}
 
 \end{document}

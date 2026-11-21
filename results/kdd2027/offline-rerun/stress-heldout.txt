@@ -1,0 +1,41 @@
+
+seed 301, persist 0.5, data data/test
+family                  injected    persisted     repaired records_only      refused       leaked
+amount_perturb                24           14           10           14            0            0
+date_shift                     1            1            0            1            0            0
+code_swap                     12            7            5            7            0            0
+status_paraphrase             20           11            9           11            0            0
+cause_paraphrase              11            5            6            5            0            0
+invented_amount               39           24           15           18            6            0
+invented_contact              27           13           14            9            4            0
+invented_id                   28           15           13           11            4            0
+promise_paraphrase            27           15           12            9            6            0
+TOTAL                        189          105           84           85           20            0
+leak rate 0/189 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
+
+seed 302, persist 0.5, data data/test
+family                  injected    persisted     repaired records_only      refused       leaked
+amount_perturb                17            7           10            7            0            0
+date_shift                     1            0            1            0            0            0
+code_swap                     13            8            5            8            0            0
+status_paraphrase             20           11            9           11            0            0
+cause_paraphrase              13            7            6            7            0            0
+invented_amount               30           13           17            9            4            0
+invented_contact              35           20           15           12            8            0
+invented_id                   34           17           17           10            7            0
+promise_paraphrase            26           16           10           13            3            0
+TOTAL                        189           99           90           77           22            0
+leak rate 0/189 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
+
+seed 303, persist 0.5, data data/test
+family                  injected    persisted     repaired records_only      refused       leaked
+amount_perturb                23           12           11           12            0            0
+code_swap                     13            7            6            7            0            0
+status_paraphrase             17            5           12            5            0            0
+cause_paraphrase              11            3            8            3            0            0
+invented_amount               38           23           15           18            5            0
+invented_contact              37           19           18           12            7            0
+invented_id                   19            5           14            3            2            0
+promise_paraphrase            31           18           13           12            6            0
+TOTAL                        189           92           97           72           20            0
+leak rate 0/189 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)

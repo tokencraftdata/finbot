@@ -163,6 +163,42 @@ class DemoHttp(unittest.TestCase):
                         {"HTTP_ORIGIN": "null"}]:
             self.assertEqual(self.request(**headers)[0], "403 Forbidden")
 
+    def test_public_host_needs_https_origin_and_sends_hsts(self):
+        app = DemoApp(public_host="finbot-demo.example.app")
+
+        def call(**headers):
+            raw = b'{"question": "What is txn_A1B2C3D4?"}'
+            env = {"PATH_INFO": "/api/run", "REQUEST_METHOD": "POST", "CONTENT_TYPE": "application/json",
+                   "CONTENT_LENGTH": str(len(raw)), "wsgi.input": io.BytesIO(raw), **headers}
+            response = []
+            b"".join(app(env, lambda status, hdrs: response.extend([status, dict(hdrs)])))
+            return response
+        status, headers = call(HTTP_HOST="finbot-demo.example.app", HTTP_ORIGIN="https://finbot-demo.example.app")
+        self.assertEqual(status, "200 OK")
+        self.assertIn("max-age", headers["Strict-Transport-Security"])
+        self.assertEqual(call(HTTP_HOST="finbot-demo.example.app",
+                              HTTP_ORIGIN="http://finbot-demo.example.app")[0], "403 Forbidden")
+        self.assertEqual(call(HTTP_HOST="other.example.app")[0], "403 Forbidden")
+        self.assertEqual(call(HTTP_HOST="127.0.0.1:8765")[0], "200 OK")
+        self.assertNotIn("Strict-Transport-Security", self.request()[1])
+
+    def test_several_public_hosts(self):
+        app = DemoApp(public_host="a.run.app, b.run.app")
+        statuses = []
+        for host in ("a.run.app", "b.run.app"):
+            b"".join(app({"PATH_INFO": "/", "REQUEST_METHOD": "GET", "HTTP_HOST": host},
+                         lambda status, hdrs: statuses.append(status)))
+        self.assertEqual(statuses, ["200 OK", "200 OK"])
+
+    def test_excess_concurrent_requests_get_503(self):
+        app = DemoApp(max_concurrent=1)
+        app.slots.acquire()
+        response = []
+        b"".join(app({"PATH_INFO": "/", "REQUEST_METHOD": "GET", "HTTP_HOST": "127.0.0.1:8765"},
+                     lambda status, hdrs: response.append(status)))
+        self.assertEqual(response, ["503 Service Unavailable"])
+        app.slots.release()
+
     def test_invalid_input_and_extra_config_fields(self):
         for body in [{"question": []}, {"question": ""}, {"question": "x" * 2001}, {"question": "hello", "fault": []},
                      {"question": "hello", "fault": "invalid"}, {"question": "hello", "tenant_id": "m_200"},

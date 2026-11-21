@@ -4,6 +4,26 @@ const node = (tag, text, cls) => {
   const e = document.createElement(tag); if (text !== undefined) e.textContent = text;
   if (cls) e.className = cls; return e;
 };
+const outcomes = {passed: "Passed every check", repaired: "Repaired, then passed", record_fallback: "Answered from the record by code",
+  blocked: "Withheld", handled_by_code: "Handled by code"};
+const reasonText = reason => ({status_mismatch: "states a status the record does not show",
+  ungrounded_amount: "states an amount the record does not contain",
+  value_from_other_record: "uses a value from a different record",
+  record_identity_mismatch: "the lookup returned a different record than requested"}[reason.split(":")[0]] || reason);
+function renderSteps(financial) {
+  $("answer-steps").replaceChildren();
+  if (!financial) return;
+  const fetched = [...new Set(financial.evidence.filter(c => c.result && c.result.status === "found" && c.input && c.input.txn_id).map(c => c.input.txn_id))];
+  $("answer-steps").append(node("li", `Fetched ${fetched.join(", ") || "no record"} again through the tool gateway; earlier answers are not reused.`));
+  financial.steps.forEach(step => {
+    const title = step.stage === "fallback" ? "Code built an answer from the record" : step.stage === "repair" ? "Model repair attempt" : "Model draft";
+    const verdict = step.action === "allow" ? "passed the checks" : `rejected: ${step.reasons.map(reasonText).join("; ")}`;
+    const item = node("li", undefined, step.action === "allow" ? "step-pass" : "step-block");
+    item.append(node("strong", `${title}: `), node("span", verdict));
+    if (step.action !== "allow") item.append(node("blockquote", step.answer));
+    $("answer-steps").append(item);
+  });
+}
 const labels = {kind: "Payment type", merchant: "Recipient", date: "Date", reference: "Reference", amount: "Amount", currency: "Currency"};
 let scenarios = [], events = [], result = null, busy = false;
 const scenario = () => scenarios.find(s => s.id === $("conversation-scenario").value);
@@ -54,7 +74,7 @@ function render(data) {
     row.append(bar); $("conversation-beliefs").append(row);
   });
   $("conversation-scores").replaceChildren(node("p", `${data.questions_asked}/2 questions asked. Scores consider records matching explicit details.`));
-  data.ranking.forEach(q => $("conversation-scores").append(node("p", `${q.text} — ${q.information_gain_bits.toFixed(3)} bits expected gain`)));
+  data.ranking.forEach(q => $("conversation-scores").append(node("p", `${q.text} — ${q.information_gain_bits.toFixed(3)} bits expected gain; wrong-record risk cut by ${(100 * q.error_reduction).toFixed(1)} points`)));
   $("confirmation").hidden = !data.messages.length || Boolean(data.pending) || data.unresolved;
   $("leave-unresolved").hidden = !data.messages.length || data.unresolved;
   $("confirmation-title").textContent = data.selected_id ? "Change the selected record" : matches.length === 1 ? "Is this the payment?" : "Can you identify the payment?";
@@ -66,7 +86,8 @@ function render(data) {
   });
   $("other-records").hidden = matches.length === data.candidates.length;
   $("answer-check").hidden = !data.financial;
-  $("answer-result").textContent = data.financial ? `${data.financial.final.answer} Checks: ${data.financial.outcome}.` : "";
+  $("answer-result").textContent = data.financial ? `${outcomes[data.financial.outcome] || data.financial.outcome}. ${data.financial.final.answer}` : "";
+  renderSteps(data.financial);
   $("answer-evidence").textContent = data.financial ? JSON.stringify(data.financial, null, 2) : "";
   $("scenario-reference").hidden = !data.selected_id && !data.unresolved;
   $("reference-content").replaceChildren();
@@ -82,13 +103,13 @@ async function send(nextEvents, inspect = false) {
   document.querySelectorAll("button, select, textarea").forEach(e => {e.disabled = true;});
   $("conversation-status").textContent = "Updating…";
   // A pending correction must never leave old financial evidence presented as current.
-  $("answer-check").hidden = true; $("answer-evidence").textContent = "";
+  $("answer-check").hidden = true; $("answer-evidence").textContent = ""; $("answer-steps").replaceChildren();
   document.querySelectorAll(".chat-bubble[data-record-id]").forEach(e => {
     e.classList.add("superseded"); e.querySelector(".speaker").textContent = "FINBOT · PREVIOUS ANSWER, UPDATE PENDING";
   });
   try {
     const response = await fetch("/api/conversation", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({scenario: scenario().id, events: nextEvents, inspect})});
+      body: JSON.stringify({scenario: scenario().id, events: nextEvents, inspect, fault: $("conversation-fault").value || "none"})});
     const data = await response.json();
     if (!response.ok) throw new Error("The conversation could not be updated. Keep messages under 500 characters and use at most 12 actions; start over for a longer conversation.");
     events = nextEvents; render(data);
@@ -114,6 +135,7 @@ $("message-form").addEventListener("submit", e => {
 });
 $("conversation-reset").addEventListener("click", reset);
 $("conversation-scenario").addEventListener("change", reset);
+$("conversation-fault").addEventListener("change", () => { if (events.length) send(events); });
 $("leave-unresolved").addEventListener("click", () => send([...events, {type: "unresolved"}]));
 $("reveal-reference").addEventListener("click", () => send(events, true));
 $("conversation-export").addEventListener("click", () => {
@@ -126,7 +148,11 @@ $("conversation-export").addEventListener("click", () => {
   try {
     const response = await fetch("/api/conversation/scenarios");
     if (!response.ok) throw new Error("Could not load conversation scenarios.");
-    scenarios = (await response.json()).scenarios;
+    const catalogue = await response.json();
+    scenarios = catalogue.scenarios;
+    Object.entries(catalogue.faults || {none: "No injected fault"}).forEach(([key, title]) => {
+      const option = node("option", title); option.value = key; $("conversation-fault").append(option);
+    });
     scenarios.forEach(s => {const option = node("option", s.title); option.value = s.id; $("conversation-scenario").append(option);});
     await reset();
   } catch (error) {$("conversation-status").textContent = error.message;}

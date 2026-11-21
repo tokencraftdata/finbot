@@ -15,6 +15,7 @@ function button(label, event) {
 function render(data) {
   result = data;
   $("conversation").replaceChildren(node("p", data.case.question, "answer-text"));
+  if (data.case.note) $("conversation").append(node("p", data.case.note, "hint"));
   data.trace.forEach(event => {
     if (event.event === "question") {
       const q = event.candidates.find(c => c.template === event.selected);
@@ -24,15 +25,31 @@ function render(data) {
       $("conversation").append(node("p", `${event.event === "correct" ? "Corrected" : "Confirmed"} record: ${event.selected_id}`));
     } else $("conversation").append(node("p", "None of these records. No financial answer released."));
   });
+  const top = [...data.candidates].sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))[0];
+  if (!data.pending && !data.selected_id && data.belief_source === "assumed_response_model" && top && top.probability > 0.5)
+    $("conversation").append(node("p", `Finbot: My best guess is the ${top.kind.toLowerCase()} to ${top.merchant} on ${top.date} ` +
+      `(${Math.round(100 * top.probability)}% likely). I won't act on a guess, so please confirm the record below.`));
+  if (data.financial) $("conversation").append(node("p", `Finbot: ${data.financial.final.answer}`));
   $("reply-buttons").replaceChildren();
   if (data.pending) [...data.pending.options, "I'm not sure"].forEach(text => $("reply-buttons").append(
     button(text, {type: "reply", template: data.pending.template, text})));
-  else if (!data.selected_id) $("reply-buttons").append(node("p", "No further useful question is available within this budget. Confirm an exact record or leave unresolved.", "hint"));
+  else if (data.belief_source === "catalogue_rejected") $("reply-buttons").append(node("p",
+    "Conversation ended: the customer said none of these records is theirs, so Finbot gives no financial answer. " +
+    "Start a new conversation to try again.", "hint"));
+  else if (!data.selected_id) $("reply-buttons").append(node("p", data.questions_asked < data.question_budget ?
+    "No question would narrow this down, so Finbot will not guess. Pick the exact record below, or choose none of them." :
+    "The question budget is used up. Pick the exact record below, or choose none of them.", "hint"));
+  // One path through the conversation: confirm a record, correct it at most once, or say none of them.
+  // After "none of these" the conversation is over; nothing can be clicked again.
+  const corrected = data.trace.some(e => e.event === "correct");
   $("record-buttons").replaceChildren();
-  data.candidates.forEach(c => $("record-buttons").append(button(
-    `${data.selected_id ? "Use instead" : "Confirm"}: ${c.record_id} · ${c.kind} · ${c.merchant} · ${c.date}`,
-    {type: "confirm", record_id: c.record_id})));
-  $("record-buttons").append(button("None of these records", {type: "none"}));
+  if (data.belief_source !== "catalogue_rejected") {
+    if (!data.selected_id) data.candidates.forEach(c => $("record-buttons").append(button(
+      `Confirm: ${c.record_id} · ${c.kind} · ${c.merchant} · ${c.date}`, {type: "confirm", record_id: c.record_id})));
+    else if (!corrected) data.candidates.filter(c => c.record_id !== data.selected_id).forEach(c => $("record-buttons").append(button(
+      `Wrong record? Use instead: ${c.record_id} · ${c.kind} · ${c.merchant} · ${c.date}`, {type: "confirm", record_id: c.record_id})));
+    $("record-buttons").append(button(data.selected_id ? "Still wrong: none of these records" : "None of these records", {type: "none"}));
+  }
   $("beliefs").replaceChildren(node("p", `Questions: ${data.questions_asked}/${data.question_budget} · Revision ${data.revision}`, "check-note"));
   data.candidates.forEach(c => {
     const label = data.belief_source === "user_selection" ? (c.record_id === data.selected_id ? "selected by customer" : "inactive") :

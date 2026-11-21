@@ -1,37 +1,31 @@
 # NAACL 2027 demo submission workspace
 
-Working title: **Finbot: Inspectable Verification and Recovery for Financial Support Conversations**.
-Status: working paper with exploratory component results and automated interface evaluation;
-human evaluation and live policy comparisons remain pending. Baseline: merged PR #12,
-`26d6cb6492611156ca80612de5a84c89f1bdefdd`. Documentation branch: `abose/naccl-2027-demo-doc`.
+Title: **Clarify, then Verify: A Payment-Support Assistant That Asks Which Record You Mean
+Before It Answers**. Authors: Sandip Nandi, Apurba Bose, Aishwarya Bose, Soovadeep Bakshi
+(independent researchers). Status: full draft with measured results; the video and a final
+artifact link are still to come.
 
-## The first three documentation steps
+## What is here
 
-1. [Contribution and evaluation plan](demo-plan.md): system contribution, users,
-   research questions, baselines, measurement protocol and implementation status.
-2. [ACL manuscript source](paper/main.tex): separate demo paper with architecture,
-   walkthrough, related work, evaluation protocol, limitations, ethics and AI disclosure.
-3. [Reviewer guide](reviewer-guide.md): no-key installation, eight reproducible scenarios,
-   expected outcomes, trace interpretation and troubleshooting.
+- [ACL manuscript](paper/main.tex): six pages in the official ACL style. It describes the combined
+  conversation (`/study`): Bayesian clarification of which record the customer means, explicit
+  confirmation and corrections, then the record-grounded answer and the evidence inspector.
+- [Reviewer guide](reviewer-guide.md): no-key installation and the inspector scenarios.
+- [Demo plan](demo-plan.md) and the earlier [evaluation record](evaluation/README.md) for the
+  inspector (policy component, interface before and after fixes).
 
-## Evaluation work completed locally
+## Evaluation behind the paper
 
-The [evaluation record](evaluation/README.md) contains the 32-case policy-component experiment,
-audit of seven historical live-run artifacts, browser results before and after interface fixes,
-and reproduction commands. The updated manuscript reports these measured results with their
-limits. The [participant-study protocol](evaluation/participant-study.md) and prepared kit
-support the next human evaluation; no participants or independent annotation results are claimed.
+| Result | Command | Output |
+|---|---|---|
+| Ambiguity benchmark (224 episodes; 2 to 5 and 8 candidates) | `python scripts/naacl2027/build_ambiguity_set.py` and `--size 8` | `data/naacl2027/ambiguity*.jsonl` |
+| Simulated customers, two model families, safety conditions | `python scripts/naacl2027/simulate_customers.py --simulator haiku` (and `llama`, `--bench ambiguity-8`, `--conditions overconfident`), then `--report` | `results/naacl2027/clarification-sim/` |
+| Inspector acceptance checks and axe scans | `node scripts/naacl2027/interface.cjs` | `results/naacl2027/interface-after.json` |
+| Conversation page axe scan | `node scripts/naacl2027/conversation_axe.cjs` | `results/naacl2027/conversation-axe.json` |
 
-The final interface passed 18/18 engineering checks and had no reported axe violations across
-ten scanned states (one incomplete contrast check per state still needs manual review). The
-policy experiment retained its failures: eight valid paraphrases rejected and four unsupported
-candidates allowed, of which two lacked a KB trigger. Read the report before interpreting
-these component counts as evidence about the whole system.
-
-The core research manuscript [../kdd-2027/paper.md](../kdd-2027/paper.md), attributed to Sandip Nandi, remains
-unchanged. The software's MIT copyright notice also remains unchanged. Git commit identity
-does not determine paper authorship. Authors, order, affiliations and corresponding author
-must be agreed before replacing the explicit working-draft author placeholder.
+See [the simulation README](../../../results/naacl2027/clarification-sim/README.md) for what each
+file holds. The KDD paper's results (gate stress test, ablations, live runs, annotation) are not
+reported here; see [../README.md](../README.md).
 
 ## Official requirements
 
@@ -87,23 +81,18 @@ establish layout or page-limit compliance.
 
 ## Submission blockers
 
-- [ ] Agree authorship, affiliations, contact details and relationship to the core manuscript.
-- [x] Prepare a versioned exploratory policy set, reproducible local runner and study protocol.
-- [x] Audit existing live artifacts and document provenance/measurement gaps.
-- [x] Complete automated interface evaluation, address findings and save evidence.
-- [ ] Freeze independent evaluation cases, provider configuration and participant materials for collection.
-- [ ] Complete independent scoring and policy-mode comparisons; report failures and uncertainty.
-- [ ] Complete the planned interaction evaluation, or justify an alternative rigorous evaluation.
-- [ ] Resolve provenance and dataset-exposure gaps before reusing core results for new claims.
-- [x] Add measured local results and reproducibility details to the paper; retain remaining study plans.
-- [ ] Provide a reviewer-accessible package/demo and replace the manuscript's access placeholder.
-- [ ] Test that artifact from an account without private repository access; record checksum/revision.
-- [ ] Record the video, add its link and confirm the duration.
-- [ ] Confirm AI disclosure with all authors; remove all working-draft notes.
-- [ ] Compile and visually inspect the final PDF; check content/appendix limits and all links.
-- [ ] Confirm OpenReview profiles and submit only after author approval.
+- [x] Authors, order and affiliations agreed (Nandi, A. Bose, Ai. Bose, Bakshi; independent researchers).
+- [x] Combined clarify-then-verify demo, ambiguity benchmark, simulated-customer study and safety tests.
+- [x] Interface acceptance checks and axe scans rerun on the combined flow.
+- [x] Manuscript rewritten around these results; six pages in the official ACL style, fonts embedded.
+- [x] Deploy the hosted demo (see [deploy/demo/README.md](../../../deploy/demo/README.md)): live at https://finbot-demo-20852907589.us-central1.run.app/study since 2026-11-20, and linked in the paper.
+- [ ] Make the repository (or a release package) public and test it from an account with no access.
+- [ ] Record the video, add its link and confirm it is at most 2.5 minutes.
+- [ ] All authors confirm the AI-assistance disclosure and approve the PDF.
+- [ ] OpenReview profiles for all four authors, then submit.
+- [ ] Check that the public repository link does not reveal the KDD submission during its review.
 
 The repository is currently private. Its GitHub URL is not sufficient reviewer access.
-No public release, hosted deployment, video, participant study or conference submission is
+No public release, video, participant study or conference submission is
 created by this documentation change. A live-model inspector is an optional enhancement;
 the call permits an installable package, and the offline interface must remain labelled.

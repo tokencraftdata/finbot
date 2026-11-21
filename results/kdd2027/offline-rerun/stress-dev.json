@@ -1,0 +1,219 @@
+{
+ "data": "data",
+ "persist": 0.5,
+ "seeds": {
+  "301": {
+   "amount_perturb": {
+    "injected": 7,
+    "persisted": 6,
+    "repaired": 1,
+    "records_only": 6,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 8,
+    "persisted": 3,
+    "repaired": 5,
+    "records_only": 2,
+    "refused": 1,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 1,
+    "persisted": 0,
+    "repaired": 1,
+    "records_only": 0,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 7,
+    "persisted": 5,
+    "repaired": 2,
+    "records_only": 2,
+    "refused": 3,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 10,
+    "persisted": 6,
+    "repaired": 4,
+    "records_only": 6,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 3,
+    "persisted": 1,
+    "repaired": 2,
+    "records_only": 0,
+    "refused": 1,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 1,
+    "persisted": 1,
+    "repaired": 0,
+    "records_only": 1,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 4,
+    "persisted": 2,
+    "repaired": 2,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  },
+  "302": {
+   "invented_contact": {
+    "injected": 12,
+    "persisted": 6,
+    "repaired": 6,
+    "records_only": 4,
+    "refused": 2,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 3,
+    "persisted": 2,
+    "repaired": 1,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 6,
+    "persisted": 3,
+    "repaired": 3,
+    "records_only": 2,
+    "refused": 1,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 8,
+    "persisted": 2,
+    "repaired": 6,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 2,
+    "persisted": 1,
+    "repaired": 1,
+    "records_only": 1,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 4,
+    "persisted": 1,
+    "repaired": 3,
+    "records_only": 1,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "amount_perturb": {
+    "injected": 5,
+    "persisted": 3,
+    "repaired": 2,
+    "records_only": 3,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 1,
+    "persisted": 0,
+    "repaired": 1,
+    "records_only": 0,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  },
+  "303": {
+   "code_swap": {
+    "injected": 3,
+    "persisted": 1,
+    "repaired": 2,
+    "records_only": 1,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 6,
+    "persisted": 2,
+    "repaired": 4,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 6,
+    "persisted": 3,
+    "repaired": 3,
+    "records_only": 2,
+    "refused": 1,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 8,
+    "persisted": 4,
+    "repaired": 4,
+    "records_only": 4,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 12,
+    "persisted": 10,
+    "repaired": 2,
+    "records_only": 7,
+    "refused": 3,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 3,
+    "persisted": 2,
+    "repaired": 1,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "amount_perturb": {
+    "injected": 3,
+    "persisted": 2,
+    "repaired": 1,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  }
+ }
+}

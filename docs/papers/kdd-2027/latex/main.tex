@@ -1,0 +1,68 @@
+% KDD 2027 Research track submission. Build with: python build.py (regenerates body.tex from ../paper.md).
+% Review copy: anonymous, line numbers on. For camera-ready, drop "review,anonymous" and fill \acm* data.
+\documentclass[sigconf,review,anonymous]{acmart}
+\usepackage{array}
+\usepackage{calc}
+\usepackage{booktabs}
+\usepackage{newunicodechar}
+\newunicodechar{τ}{\ensuremath{\tau}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{·}{\textperiodcentered}
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\providecommand{\real}[1]{#1}
+
+\setcopyright{none}
+\acmConference[KDD '27]{Proceedings of the 33rd ACM SIGKDD Conference on Knowledge Discovery and Data Mining}{2027}{}
+\acmYear{2027}
+\acmDOI{}
+\acmISBN{}
+\settopmatter{printacmref=false}
+\citestyle{acmauthoryear}
+
+\begin{document}
+
+\title{\input{title.tex}}
+
+\author{Sandip Nandi}
+\affiliation{\institution{Independent Researcher}\country{USA}}
+\author{Apurba Bose}
+\affiliation{\institution{Independent Researcher}\country{USA}}
+\author{Aishwarya Bose}
+\affiliation{\institution{Independent Researcher}\country{USA}}
+\author{Soovadeep Bakshi}
+\affiliation{\institution{Independent Researcher}\country{USA}}
+\renewcommand{\shortauthors}{Nandi et al.}
+
+\begin{abstract}
+\input{abstract.tex}
+\end{abstract}
+
+\begin{CCSXML}
+<ccs2012>
+<concept><concept_id>10010147.10010178.10010179</concept_id>
+<concept_desc>Computing methodologies~Natural language processing</concept_desc>
+<concept_significance>500</concept_significance></concept>
+<concept><concept_id>10002978.10003022</concept_id>
+<concept_desc>Security and privacy~Software and application security</concept_desc>
+<concept_significance>300</concept_significance></concept>
+<concept><concept_id>10010405.10003550</concept_id>
+<concept_desc>Applied computing~Electronic commerce</concept_desc>
+<concept_significance>300</concept_significance></concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Computing methodologies~Natural language processing}
+\ccsdesc[300]{Security and privacy~Software and application security}
+\ccsdesc[300]{Applied computing~Electronic commerce}
+
+\keywords{hallucination, verification, retrieval-augmented generation, financial chatbots, prompt injection, provenance}
+
+\maketitle
+
+\noindent Code and data for review: an anonymized repository will be linked here.
+
+\input{body.tex}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

@@ -26,12 +26,15 @@ const path = require('node:path');
     assert.match(await page.locator('#clarify-answer').textContent(), /pending/);
     assert.match(await page.locator('#beliefs').textContent(), /selected by customer/);
     assert.doesNotMatch(await page.locator('#beliefs').textContent(), /100\.0%/);
-    await page.getByRole('button', {name: /^Use instead: txn_CARD0001/}).click(); await settled();
+    await page.getByRole('button', {name: /^Wrong record\? Use instead: txn_CARD0001/}).click(); await settled();
     assert.match(await page.locator('#clarify-answer').textContent(), /declined/);
     assert.doesNotMatch(await page.locator('#financial-trace').textContent(), /txn_BANK0002/);
     assert.match(await page.locator('#dialogue-trace').textContent(), /invalidated_record/);
-    await page.getByRole('button', {name: 'None of these records', exact: true}).click(); await settled();
+    assert.equal(await page.locator('#record-buttons button').count(), 1);  // one correction only
+    await page.getByRole('button', {name: 'Still wrong: none of these records', exact: true}).click(); await settled();
     assert.equal(await page.locator('#financial-trace').textContent(), 'No financial evidence fetched.');
+    assert.equal(await page.locator('#record-buttons button').count(), 0);  // the conversation is over
+    assert.match(await page.locator('#reply-buttons').textContent(), /Conversation ended/);
     assert.match(await page.locator('#beliefs').textContent(), /catalogue rejected/);
     await page.locator('#start').click(); await settled();
     for (let n = 0; n < 2; n++) { await page.getByRole('button', {name: "I'm not sure", exact: true}).click(); await settled(); }

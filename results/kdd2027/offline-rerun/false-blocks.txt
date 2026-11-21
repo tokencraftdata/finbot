@@ -1,0 +1,80 @@
+data: 0 of 806 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 454
+  subscriptions     0 of 16
+  transfers         0 of 112
+data/test: 0 of 632 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 280
+  subscriptions     0 of 16
+  transfers         0 of 112
+/tmp/tmp.RPO82xa9yP/fresh_4242: 0 of 642 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 290
+  subscriptions     0 of 16
+  transfers         0 of 112
+/tmp/tmp.RPO82xa9yP/fresh_9001: 0 of 628 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 276
+  subscriptions     0 of 16
+  transfers         0 of 112
+/tmp/tmp.RPO82xa9yP/fresh_777: 0 of 650 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 298
+  subscriptions     0 of 16
+  transfers         0 of 112
+/tmp/tmp.RPO82xa9yP/fresh_31337: 0 of 658 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 306
+  subscriptions     0 of 16
+  transfers         0 of 112
+
+correct answers stopped by the gate: 0 of 4016

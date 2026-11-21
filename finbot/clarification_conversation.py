@@ -47,8 +47,14 @@ SCENARIOS: list[dict] = [
 
 
 def scenario_catalogue() -> dict:
+    from .demo import FAULTS
     return {"protocol": PROTOCOL, "scenarios": [{k: v for k, v in s.items() if k not in {"target", "expected"}}
-                                               for s in SCENARIOS]}
+                                               for s in SCENARIOS],
+            "faults": {k: FAULTS[k] for k in RECORD_FAULTS}}
+
+
+# Faults that act on a single confirmed record; policy and two-record faults stay in the inspector.
+RECORD_FAULTS = ("none", "status_once", "amount_once", "amount_always")
 
 
 def extract_details(text: str, pending: Question | None) -> tuple[dict, set[str], list[str]]:
@@ -132,7 +138,11 @@ def extract_details(text: str, pending: Question | None) -> tuple[dict, set[str]
 class Conversation:
     """No scenario ID, task brief or evaluator target enters this engine."""
 
-    def __init__(self, candidates: tuple[Candidate, ...] = CANDIDATES):
+    def __init__(self, candidates: tuple[Candidate, ...] = CANDIDATES, fault: str = "none"):
+        from .demo import FAULTS
+        if fault not in FAULTS:
+            raise ValueError("Choose a listed fault mode.")
+        self.fault = fault
         if not candidates or any(c.tenant_id != TENANT for c in candidates):
             raise ValueError("Use the authorized synthetic catalogue.")
         self.candidates = candidates
@@ -250,7 +260,8 @@ class Conversation:
                  "payment_type": c.attributes["kind"],
                  **({"decline_code": "05", "processor_response": "Do not honor"}
                     if c.attributes["kind"] == "Card payment" else {})} for c in self.candidates]
-        self.financial = run_demo(f"What are the recorded status and details of {record_id}?", records=rows)
+        self.financial = run_demo(f"What are the recorded status and details of {record_id}?", self.fault,
+                                  records=rows)
         self.messages.append({"role": "user", "text": f"Yes, use {record_id}."})
         self.messages.append({"role": "assistant", "text": self.financial["final"]["answer"], "record_id": record_id})
         self.trace.append({"event": "confirm", "record_id": record_id})
@@ -279,13 +290,16 @@ class Conversation:
 
 
 def run_conversation(request: dict) -> dict:
-    if not isinstance(request, dict) or set(request) - {"scenario", "events", "inspect"}:
+    if not isinstance(request, dict) or set(request) - {"scenario", "events", "inspect", "fault"}:
         raise ValueError("Invalid conversation fields.")
     scenario = next((s for s in SCENARIOS if s["id"] == request.get("scenario", "vague")), None)
     events, inspect = request.get("events", []), request.get("inspect", False)
+    fault = request.get("fault", "none")
+    if not isinstance(fault, str):
+        raise ValueError("Choose a listed fault mode.")
     if scenario is None or not isinstance(events, list) or len(events) > 12 or type(inspect) is not bool:
         raise ValueError("Choose a scenario and at most twelve events.")
-    engine = Conversation()
+    engine = Conversation(fault=fault)
     for event in events:
         if not isinstance(event, dict):
             raise ValueError("Invalid event.")
@@ -298,7 +312,7 @@ def run_conversation(request: dict) -> dict:
         else:
             raise ValueError("Invalid conversation event.")
     result = {"protocol": PROTOCOL, "mode": "offline_conversation_demo", "human_study_data": False,
-              "scenario": scenario["id"], "response_model_source": "assumed_not_measured",
+              "scenario": scenario["id"], "fault": fault, "response_model_source": "assumed_not_measured",
               "response_models": {k: asdict(v) for k, v in ASSUMED.items()},
               "tentative_accuracy": .65, **engine.view()}
     if inspect:

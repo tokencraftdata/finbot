@@ -39,3 +39,8 @@ main { max-width: 1340px; }
 #conversation-export { margin-top: 18px; }
 @media (max-width: 850px) { .conversation-layout { grid-template-columns: 1fr; } .scenario-bar { flex-wrap: wrap; } .scenario-bar > span { margin-left: 0; } .scenario-bar > div { min-width: 0; flex: 1; } }
 @media (max-width: 450px) { .scenario-bar { padding: 15px; } .scenario-bar > div { flex-basis: 100%; } .chat-panel, .reasoning-panel { padding: 18px; } .composer-footer { flex-direction: column; align-items: stretch; } .chat-bubble { max-width: 100%; } header { gap: 12px; } header > a:last-child { font-size: 12px; } }
+
+.answer-steps{padding-left:1.25rem;margin:.5rem 0}
+.answer-steps li{margin:.35rem 0}
+.answer-steps .step-block{color:var(--block,#9b2c2c)}
+.answer-steps blockquote{margin:.25rem 0 .25rem .5rem;padding-left:.5rem;border-left:3px solid currentColor;color:inherit;opacity:.85;font-size:.9em}

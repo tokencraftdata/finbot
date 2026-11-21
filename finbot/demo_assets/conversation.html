@@ -8,7 +8,7 @@
 </head>
 <body>
   <header><a class="brand" href="/study">finbot<span> / conversation demo</span></a>
-    <a href="/clarification">Evidence inspector</a></header>
+    <a href="/clarification">Researcher view: compare question strategies</a></header>
   <main>
     <section class="intro"><div><p class="eyebrow">CLARIFY WHAT IS MISSING</p>
       <h1>Find the payment you mean.</h1>
@@ -16,6 +16,8 @@
       <aside class="mode"><strong>Offline · fictional account</strong><p>Rule-based message interpretation.<br>Scripted writer; real Finbot verification.</p></aside></section>
     <div class="scenario-bar"><div><label for="conversation-scenario">Starting situation</label>
       <select id="conversation-scenario" disabled></select></div>
+      <div><label for="conversation-fault">Scripted model behaviour</label>
+      <select id="conversation-fault" disabled></select></div>
       <button id="conversation-reset" class="secondary" disabled>Start over</button>
       <span>Try the sample message or write your own.</span></div>
     <details id="private-notes"><summary>Optional role-play notes · for you, not sent to Finbot</summary>
@@ -46,7 +48,8 @@
           <div id="conversation-beliefs"></div><div id="conversation-scores"></div>
           <p class="hint">Tentative recollections use an assumed 65% definite-reply accuracy. Repeated details are counted once. November dates without a year use the fictional account year, 2026.</p></details>
         <section id="answer-check" hidden><h3>Current financial answer</h3><p id="answer-result"></p>
-          <details><summary>Retrieved evidence and verification</summary><pre id="answer-evidence"></pre></details></section>
+          <h4>How the answer was checked</h4><ol id="answer-steps" class="answer-steps"></ol>
+          <details><summary>Full retrieved evidence and verification trace</summary><pre id="answer-evidence"></pre></details></section>
         <section id="scenario-reference" hidden><button id="reveal-reference" class="secondary">Show scenario reference</button><div id="reference-content"></div></section>
         <button id="conversation-export" class="secondary" disabled>Download demo trace ↓</button>
       </aside>

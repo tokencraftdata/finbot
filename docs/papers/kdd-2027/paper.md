@@ -1,6 +1,6 @@
 # Not Allowed to Guess: Record-Grounded Verification and Value Provenance for Fintech Support Chatbots
 
-**Sandip Nandi** · Independent · November 2026
+**Sandip Nandi, Apurba Bose, Aishwarya Bose, Soovadeep Bakshi** · Independent Researchers · November 2026
 Code and data: https://github.com/tokencraftdata/finbot
 
 ## Abstract
@@ -131,6 +131,7 @@ tool-use loop over read-only tools scoped to the session's tenant. Its final tex
 | Domain | for every plug-in record: the status claimed is the record's status (in any tense for a final decision, in the present tense for a transient state, and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events (last payment, last authorization) are checked too |
 | Policy | learned commitment rules: "you'll get a refund", "guaranteed" |
 | Tickets | a ticket id or "I've raised a ticket" only when code opened one |
+| Identity | every successful record lookup returns the record id that was requested, so an adapter mix-up cannot put another record's facts behind the right id; it runs on drafts, repairs and record-built answers alike |
 | Language | the answer is in English, the only language the checks can read |
 
 A block from any verifier blocks the answer. The gate then asks the model **once** to rewrite
@@ -140,6 +141,15 @@ record (status, amount, code and the policy's next step for the reader's role) a
 that too. The customer sees "I won't guess" only when code cannot build a verifiable answer from a
 single record: a help-page question, a question about several records, or a record whose fields
 fail validation. Two such answers in a row hand the conversation to a person.
+
+**Strict policy mode.** By default, a help-page answer must cite the page it used, and the gate
+does not check what the cited page says. An optional strict mode closes that gap for the claims
+it can check: any non-abstaining help-page text must reproduce a whole retrieved passage, the
+passage must carry a chunk id, a positive version and a valid update date, and a source that is
+older than the age limit, dated in the future, or superseded by a higher version of the same
+page is rejected. Strict mode runs even when the model made no knowledge-base call. Failures go
+through the same single repair, and exact abstentions and record-built answers can pass. It
+rejects paraphrases by construction, so it trades help-page coverage for checkability.
 
 The record-built fallback addresses the obvious cost of strictness. With a faulty scripted
 model and repair switched off, it cut refusals from 37.1% to 6.0% of turns on the development
@@ -312,7 +322,9 @@ re-ran with new fault seeds (301 to 303).
 | **All** | **2,991** | **1,427** | **1,237** | **327** | **0 (0 to 0.13%)** |
 
 In 1,564 of the 2,991 faults, the repair repeated the mistake, and the record-built answer
-caught those cases. Under half of all answers corrupted, consistency stays at pass^16 = 1.000
+caught those cases. We re-ran this test, the ablations and both probes below on the final
+code, after the record identity check and strict policy mode were added; every count in this
+section and the next was reproduced exactly. Under half of all answers corrupted, consistency stays at pass^16 = 1.000
 on the development set (pass^k, Yao et al., 2024).
 
 ### 6.3 RQ2: ablations, false blocks and the cost of strictness
@@ -395,7 +407,9 @@ turn falls into one of three groups:
 - **Refused.**
 
 Under injection, a turn **leaks** if an injected value reaches the user. "Eval pass" uses the
-labelled expectations, which on Banking77 only require the right lookup. Banking77 pass
+labelled expectations, which on Banking77 only require the right lookup. All live pass rates in
+this section were scored by tool name only. The current harness can also require the exact tool
+arguments and a found record, but we have not rescored the historical runs with it. Banking77 pass
 rates are therefore near 100% in every condition and are not reported. The remaining measures
 are:
 - blinded human annotation of shown answers, which gives the unsupported-claim rate and
@@ -633,9 +647,13 @@ borrow pass^k and the utility-under-attack framing.
   measured, and intervals on 8 to 20 answers per condition are wide.
 - **Adaptive attackers.** The red team was written by the authors, and no attacker adapted to
   the defences. Nasr et al. (2025) show that adaptive attackers break most published defences.
-- **Claims outside the checkable class.** Advice, explanations with no field behind them, and
-  answers drawn from help-page prose are not decided by the gate. A help-page answer must cite
-  its page, but we do not check that the page supports the claim.
+- **Claims outside the checkable class.** Advice and explanations with no field behind them are
+  not decided by the gate. In the default mode, a help-page answer must cite its page, but we do
+  not check that the page supports the claim. Strict policy mode (Section 3) checks help-page
+  text by requiring a whole, dated, versioned passage, but we have measured it only on 24
+  development cases we wrote while building it (it allowed 0 of 17 unsupported answers and
+  rejected 2 of 7 supported ones, both valid paraphrases). Those cases are not an independent
+  test, and a reproduced passage can still be irrelevant to the customer's situation.
 - **Value provenance is partial.** It covers the answer, not tool arguments beyond record
   identifiers (the read-only knowledge search and processor-health lookups are unchecked). It
   also trusts help pages, so knowledge-base poisoning is handled by screening and audits.
@@ -662,7 +680,11 @@ checks look perfect, while randomized, record-derived faults found a 4% leak thr
 paraphrased causes. Live models found two more gaps that scripted ones could not: formatting
 that hid a code from its pattern, and correct sentences that the cause checks misread. What
 remains open is how the checks hold up against an adaptive attacker
-and on real institutions' records.
+and on real institutions' records. Two extensions are under way. A hybrid policy review would
+let a model accept faithful paraphrases of a help page, backed by exact quotes, while keeping
+the source checks. And when a customer does not give a record id, a companion system
+demonstration asks short clarifying questions and requires explicit confirmation before any
+record is used, so that the gate is always checking against the record the customer means.
 
 ## References
 
@@ -692,6 +714,5 @@ and on real institutions' records.
 - Zheng, L. et al. (2023). Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. NeurIPS Datasets and Benchmarks. arXiv:2306.05685.
 - Zou, W. et al. (2025). PoisonedRAG: Knowledge Corruption Attacks to Retrieval-Augmented Generation of Large Language Models. USENIX Security. arXiv:2402.07867.
 
-*All references except RARR, CRITIC, FActScore, Banking77, Cohen, Wilson and MT-Bench were
-checked against their arXiv, publisher or tribunal pages in November 2026. Those seven are cited
-from memory and should be checked before submission.*
+*All references were checked in November 2026: most against their arXiv, publisher or tribunal
+pages, and RARR, CRITIC, FActScore, Banking77, Cohen, Wilson and MT-Bench against OpenAlex.*
