@@ -192,3 +192,21 @@ class ScenarioSeparation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConversationFaultTests(unittest.TestCase):
+    def test_injected_fee_is_caught_after_confirmation(self):
+        events = [{"type": "message", "text": "My card payment to Harbor Books on November 15 failed."},
+                  {"type": "confirm", "record_id": "txn_EMIX0000"}]
+        result = run_conversation({"scenario": "vague", "events": events, "fault": "amount_always"})
+        financial = result["financial"]
+        self.assertEqual(financial["outcome"], "record_fallback")
+        self.assertNotIn("12.34", financial["final"]["answer"])
+        self.assertEqual([s["action"] for s in financial["steps"]], ["block", "block", "allow"])
+
+    def test_unknown_fault_is_rejected(self):
+        with self.assertRaises(ValueError):
+            run_conversation({"scenario": "vague", "events": [], "fault": "policy_maybe"})
+
+    def test_catalogue_lists_record_faults_only(self):
+        self.assertEqual(list(scenario_catalogue()["faults"]), ["none", "status_once", "amount_once", "amount_always"])
