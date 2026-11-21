@@ -85,7 +85,7 @@ establish layout or page-limit compliance.
 - [x] Combined clarify-then-verify demo, ambiguity benchmark, simulated-customer study and safety tests.
 - [x] Interface acceptance checks and axe scans rerun on the combined flow.
 - [x] Manuscript rewritten around these results; six pages in the official ACL style, fonts embedded.
-- [ ] Deploy the hosted demo (see [deploy/demo/README.md](../../../deploy/demo/README.md)) and put its URL in the paper.
+- [x] Deploy the hosted demo (see [deploy/demo/README.md](../../../deploy/demo/README.md)): live at https://finbot-demo-20852907589.us-central1.run.app/study since 2026-11-20, and linked in the paper.
 - [ ] Make the repository (or a release package) public and test it from an account with no access.
 - [ ] Record the video, add its link and confirm it is at most 2.5 minutes.
 - [ ] All authors confirm the AI-assistance disclosure and approve the PDF.
@@ -93,6 +93,6 @@ establish layout or page-limit compliance.
 - [ ] Check that the public repository link does not reveal the KDD submission during its review.
 
 The repository is currently private. Its GitHub URL is not sufficient reviewer access.
-No public release, hosted deployment, video, participant study or conference submission is
+No public release, video, participant study or conference submission is
 created by this documentation change. A live-model inspector is an optional enhancement;
 the call permits an installable package, and the offline interface must remain labelled.
