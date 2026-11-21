@@ -13,10 +13,10 @@ python -m finbot.demo --port 8766
 
 | Page | Purpose | Status |
 |---|---|---|
-| <http://127.0.0.1:8766/study> | Message-driven conversation; consumes supplied details, handles tentative recollections and corrections | Current v2 demonstration; rules and assumed probabilities, no live LLM |
+| <http://127.0.0.1:8766/study> (also `/`) | Message-driven conversation; consumes supplied details, handles tentative recollections and corrections | Current v2 demonstration; rules and assumed probabilities, no live LLM |
 | <http://127.0.0.1:8766/clarification> | Compare fixed, information-gain, decision-value and no-question selectors; inspect scores | Original mathematical inspector with scripted scenarios |
 | <http://127.0.0.1:8766/study/probes> | Structured response collection, exports and calibration workflow | v1 engineering pilot; complete task cards make it unsuitable as evidence of realistic clarification benefit |
-| <http://127.0.0.1:8766/> | Inspect retrieval, verification, repair and fallback | Existing offline Finbot evidence inspector |
+| <http://127.0.0.1:8766/inspector> | Inspect retrieval, verification, repair and fallback | Existing offline Finbot evidence inspector |
 
 The current conversation replaces the quiz-like experience. The customer sends a
 message; private role-play notes are optional and collapsed. The evaluator's preset

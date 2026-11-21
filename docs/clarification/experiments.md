@@ -17,7 +17,7 @@ python -m finbot.demo --port 8766
 
 Open <http://127.0.0.1:8766/study> for the current [message-driven demo](conversation.md).
 Open <http://127.0.0.1:8766/clarification> for the original mathematical inspector
-described below. The financial evidence inspector remains available at `/`.
+described below. The financial evidence inspector remains available at `/inspector`.
 The server binds to loopback, enforces the existing host/origin
 checks, accepts no credentials and makes no paid or live-model calls.
 

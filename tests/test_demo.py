@@ -182,6 +182,13 @@ class DemoHttp(unittest.TestCase):
         self.assertEqual(call(HTTP_HOST="127.0.0.1:8765")[0], "200 OK")
         self.assertNotIn("Strict-Transport-Security", self.request()[1])
 
+    def test_root_serves_conversation_and_inspector_moves(self):
+        for path, marker in (("/", b"Find the payment you mean"), ("/study", b"Find the payment you mean"),
+                             ("/inspector", b"evidence inspector")):
+            status, headers, data = self.request(path, method="GET")
+            self.assertEqual(status, "200 OK", path)
+            self.assertIn(marker, data, path)
+
     def test_several_public_hosts(self):
         app = DemoApp(public_host="a.run.app, b.run.app")
         statuses = []

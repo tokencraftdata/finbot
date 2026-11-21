@@ -2,8 +2,8 @@
 
 The demo is a standard-library Python server with no model, keys, database or outbound calls.
 Every request replays at most twelve events, so it keeps no state between requests and any
-number of copies can run side by side. It serves the conversation at `/study` and the evidence
-inspector at `/`.
+number of copies can run side by side. It serves the conversation at `/` (also `/study`) and the
+evidence inspector at `/inspector`.
 
 ## Google Cloud Run (recommended)
 
