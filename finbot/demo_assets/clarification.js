@@ -15,6 +15,7 @@ function button(label, event) {
 function render(data) {
   result = data;
   $("conversation").replaceChildren(node("p", data.case.question, "answer-text"));
+  if (data.case.note) $("conversation").append(node("p", data.case.note, "hint"));
   data.trace.forEach(event => {
     if (event.event === "question") {
       const q = event.candidates.find(c => c.template === event.selected);
@@ -27,7 +28,9 @@ function render(data) {
   $("reply-buttons").replaceChildren();
   if (data.pending) [...data.pending.options, "I'm not sure"].forEach(text => $("reply-buttons").append(
     button(text, {type: "reply", template: data.pending.template, text})));
-  else if (!data.selected_id) $("reply-buttons").append(node("p", "No further useful question is available within this budget. Confirm an exact record or leave unresolved.", "hint"));
+  else if (!data.selected_id) $("reply-buttons").append(node("p", data.questions_asked < data.question_budget ?
+    "No question would narrow this down, so Finbot will not guess. Pick the exact record below, or choose none of them." :
+    "The question budget is used up. Pick the exact record below, or choose none of them.", "hint"));
   $("record-buttons").replaceChildren();
   data.candidates.forEach(c => $("record-buttons").append(button(
     `${data.selected_id ? "Use instead" : "Confirm"}: ${c.record_id} · ${c.kind} · ${c.merchant} · ${c.date}`,

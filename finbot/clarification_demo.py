@@ -15,6 +15,7 @@ from .pii import mask_value
 TENANT = "m_100"
 CARD = "txn_CARD0001"
 BANK = "txn_BANK0002"
+SECOND_CARD = "txn_CARD0002"
 ROWS = [
     {"txn_id": CARD, "tenant_id": TENANT, "status": "declined", "amount": "200.00", "currency": "USD",
      "decline_code": "05", "processor_response": "Do not honor", "created_at": "2026-11-12T10:00:00Z",
@@ -30,9 +31,11 @@ CASES = [
     {"id": "premise", "title": "Mistaken failure assumption",
      "question": f"Why was {BANK} declined?", "explicit_id": BANK},
     {"id": "indistinguishable", "title": "Insufficient identifying details",
-     "question": "What happened to my $200 payment?"},
+     "question": "What happened to my $200 payment?",
+     "note": "Both card payments match on type, merchant and date, so no question can separate them."},
     {"id": "uninformative", "title": "Assumed replies carry no information",
-     "question": "What happened to my $200 payment?"},
+     "question": "What happened to my $200 payment?",
+     "note": "Replies are assumed to be no better than a coin flip, so asking cannot help."},
 ]
 
 
@@ -47,6 +50,8 @@ def make_case(case_id: str, strategy: str = "information_gain") -> tuple[dict, l
         raise ValueError("Unknown clarification case.")
     rows = copy.deepcopy(ROWS)
     if case_id in {"date", "indistinguishable"}:
+        # The second record becomes another card payment, so its ID must not say BANK.
+        rows[1]["txn_id"] = SECOND_CARD
         rows[1]["payment_type"], rows[1]["merchant"] = rows[0]["payment_type"], rows[0]["merchant"]
     if case_id == "date":
         rows[1]["created_at"] = "2026-11-13T11:00:00Z"
