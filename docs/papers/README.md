@@ -24,6 +24,8 @@ number appears in both.
 | Stress test, ablations, false-block probe, live runs (`results/live_*`), annotation (`results/annotation_round2/`) | Reported | Not reported |
 | Clarification (`docs/clarification/`, `results/clarification/`, `results/naacl2027/clarification-sim/`) | One sentence of future work | Core contribution |
 | Interface and accessibility evaluation (`results/naacl2027/`) | Not reported | Reported |
+| Injected-error test of the answer checks (`results/naacl2027/check-injection.json`) | Not reported | Reported (NAACL only; a separate template test, no numbers shared with KDD's stress test) |
+| Sensitivity, language-model question chooser and free-text studies (`results/naacl2027/review-studies/`) | Not reported | Reported |
 
 `results/naacl2027/live-artifact-audit.json` audits the KDD live runs. It stays in the
 repository as provenance, but its findings belong to the KDD paper, not the NAACL one.
