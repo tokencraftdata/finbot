@@ -178,9 +178,9 @@ card was reported lost''), with negation and hedges handled. Each extracted valu
 the tool results for the confirmed record and the session's tenant, and a cause in words must
 map to the recorded reason code; otherwise the draft is rejected with a reason such as
 \texttt{ungrounded\_amount:12.34}. A policy statement must reproduce a sentence of the help page
-it cites. A companion paper evaluates these checks at scale and is not needed here: this paper
-contributes the clarification step, the confirmation that joins it to the checks, and the
-inspector that shows both.
+it cites. The checks are therefore exact for canonical structured values (amounts, fees,
+currencies, record IDs) but only as complete as their rules for free wording and unusual formats
+(status paraphrases, numeric dates, bare web addresses); Section~\ref{sec:inject} measures both.
 
 \subsection{What the inspector shows}
 
@@ -319,9 +319,7 @@ the simulated customers are good at scanning lists. The two combine well: when t
 rejects the short list, the system shows the full list. Decision value followed by this fallback confirms the target in
 66\% (Haiku) and 81\% (Llama) of episodes, matching or beating the full list, while only 49\%
 and 30\% of customers ever see eight records; wrong selections rise slightly, to 3.1\% and
-4.9\%, because a customer gets two chances to choose. Where a long list
-cannot be shown at all, as in voice, the questions alone reach about 80\% of the full-list
-success. The simulators differ mainly on vague customers, whom Haiku often leaves unresolved,
+4.9\%, because a customer gets two chances to choose. The simulators differ mainly on vague customers, whom Haiku often leaves unresolved,
 as its prompt asks (Appendix~\ref{app:bench}).
 
 \paragraph{Without unique amounts.}
@@ -340,10 +338,10 @@ no question or list can separate, and wrong picks match the full list's (Appendi
 Three further studies reuse the cached replies (eight records, budget two;
 Appendix~\ref{app:studies}). Within this benchmark, one reliability for every attribute, from 0.6
 to 0.99, changes no question: the amount question then always scores highest, and after its
-answer no single question can change the most likely record, so decision value stops. Twenty
-random draws of the four reliabilities move correct confirmations by at most nine points. Claude
+answer no single question can change the most likely record, so decision value stops. Claude
 Sonnet 5.5 choosing the questions reaches 43\% and 63\% correct, against 49\% and 66\%. With
-free-text replies, the rules read 63\% of definite answers with one wrong read in 670 replies, and
+free-text replies, the rules, chosen to be deterministic and auditable with no model, read 63\% of
+definite answers with one wrong read in 670 replies and leave the rest to the option buttons;
 correct confirmations fall to 42\% and 51\%.
 
 \subsection{Safety under wrong assumptions}
@@ -354,7 +352,7 @@ Acting on the top guess after the questions would pick the wrong record in 26\% 
 (2.1--7.5\%), no higher than showing the whole list (1.8\% and 3.6\%). When every customer is
 confident about one wrong detail, acting on the top guess would be wrong in 42\% of episodes, while
 confirmation keeps wrong selections at 5.4\% and 5.8\%, in line with the full list (4.5\% and
-7.6\%); the rest confirm the record their mistaken memory matches. If the system assumes every
+7.6\%). If the system assumes every
 reply is right 99\% of the time, it stops sooner on the smaller set and wrong selections are
 unchanged (4.9\% and 5.8\%): a wrong belief only reorders the short list.
 
@@ -366,17 +364,20 @@ unchanged (4.9\% and 5.8\%): a wrong belief only reorders the short list.
 with the stored record as the only evidence. A first run caught 96\% of 3,270 errors but 81\% of
 wrong statuses; after we added the missing paraphrases (``went through'', a bare ``failed''), the
 same drafts give 98.9\%. Because that number is tuned, a held-out set with new frames and wordings
-was run once, unchanged: the checks reject 82\% of 3,240 errors (all amounts, fees, currencies and
-IDs and 92\% of statuses, but few numeric dates, letter-prefixed codes and bare \texttt{www}
-links) and 10\% of 1,120 correct drafts, all ``has not settled yet'' about a pending transfer,
-which the gate then answers from the record (Appendix~\ref{app:inject}).
+was run once, unchanged. On canonical structured values the checks stay exact: every wrong
+amount, fee, currency and record ID is rejected. On free wording and unusual formats they are not:
+92\% of wrong statuses, 55\% of dates, 43\% of letter-prefixed codes and 17\% of bare \texttt{www}
+links are rejected, 82\% of 3,240 errors overall, and 10\% of 1,120 correct drafts are rejected,
+all ``has not settled yet'' about a pending transfer, which the gate then answers from the record
+(Appendix~\ref{app:inject}).
 
-\paragraph{A live writer.} With Llama 3.3 70B answering about each of the 128 card-payment
-targets, 125 first drafts pass; the other three are false rejections (``American Express'' for
-\texttt{amex}, a channel value read as an ID), recovered by repair or the record-built answer. One
-repair removes a fee injected into the first draft in 127 of 128 answers; injected into the repair
-too, all 128 end in the record-built answer. Passing drafts were not checked by hand. Interface and
-accessibility checks are in Appendix~\ref{app:iface}.
+\paragraph{A live writer.} Llama 3.3 70B answered about each of the 128 targets that are card
+payments, the records the demonstration's answering step serves. 125 first drafts pass; the other
+three are false rejections (``American Express'' for \texttt{amex}, a channel value read as an ID),
+recovered by repair or the record-built answer. We compared every passing answer with its record: none states a wrong amount, status, code,
+cause or advice, nine give the expected settlement date as the date it settled, and one omits a
+refund. One repair removes a fee injected into the first draft in 127 of 128 answers; injected into
+the repair too, all 128 end in the record-built answer.
 
 \section{Related work}
 
@@ -399,7 +400,7 @@ Banking77 questions were not written about them (32 are not naturally fitting), 
 are chosen, not fitted, and the main set's unique amounts favour the amount question. Candidates
 are capped at eight; larger accounts need a first filter. The answer checks are English rules over
 a fixed set of claim types, and claims outside their vocabulary pass, as 18\% of held-out injected
-errors did; the live-writer run covers one model, and no passing draft was checked by hand. The
+errors did; the live-writer run covers one model and card payments only. The
 free-text rules miss common ways of naming payees and dates, and corrections are tested only by
 scripted checks. No human or voice evaluation has been done. Finbot is a research demonstration,
 not a system validated for production financial support.
@@ -423,96 +424,37 @@ results.
 
 \bibliography{references}
 
+\clearpage
 \appendix
 \raggedbottom
 
 \section{Reproducibility}
 \label{app:repro}
 
-\paragraph{Models.} Simulated customers: \texttt{claude-haiku-5-5} through the Anthropic API
-(default sampling, at most 200 output tokens, no extended thinking) and
-\texttt{meta-llama/llama-3.3-70b-instruct} through OpenRouter (temperature 0, at most 80 output
-tokens). Question chooser (Section~\ref{sec:more}): \texttt{claude-sonnet-5-5} (default sampling,
-no extended thinking). Live writer (Section~\ref{sec:inject} and the hosted switch): the same Llama
-model through OpenRouter (default sampling, at most 400 output tokens). The clarification step
-itself and the answer checks use no model.
+Simulated customers: \texttt{claude-haiku-5-5} (Anthropic API, default sampling, no extended
+thinking) and \texttt{meta-llama/llama-3.3-70b-instruct} (OpenRouter, temperature 0); chooser:
+\texttt{claude-sonnet-5-5}; live writer: the Llama model (at most 400 output tokens). The benchmark
+uses seed 2027 and personas are seeded by episode ID, so every selector meets the same customer.
+Every simulator reply is cached with its prompt, so all tables recompute without model calls
+(\texttt{scripts/naacl2027/}). Prompts, the full settings, the 192-episode comparison, the interface
+checks and the live-writer audit are in \url{docs/papers/naacl-2027/evaluation/paper-details.md}
+in the repository.
 
-\paragraph{Seeds and caches.} The benchmark is built with seed 2027
-(\url{scripts/naacl2027/build_ambiguity_set.py}); each episode's persona and misremembered
-detail are drawn from seeds derived from the episode ID, so every selector and simulator meets the
-same customer. The injected-error test and the 20 reliability draws also use seed 2027. Every
-simulator reply is cached on disk with the prompt that produced it
-(\url{results/naacl2027/clarification-sim/cache-*.jsonl} and
-\url{results/naacl2027/review-studies/}), so the tables can be recomputed without model calls.
-
-\paragraph{Scripts.} \texttt{simulate\_customers.py} (main study), \texttt{review\_studies.py}
-(Section~\ref{sec:more}), \texttt{build\_same\_amount\_set.py} (Section~\ref{sec:same}),
-\texttt{check\_injection.py} and \texttt{live\_writer\_run.py} (Section~\ref{sec:inject}), all in
-\texttt{scripts/naacl2027/}. Intervals are 95\% Wilson score intervals ($z = 1.96$). The
-follow-up studies made about 3,500 further model calls and cost under US\$5.
-
-\section{Simulator prompts}
-\label{app:prompts}
-
-\paragraph{System prompt.} \emph{You are role-playing a bank customer in a support chat, for a
-software test. Stay in character. Use only what your memory note says. If the note does not tell
-you the answer, say you are not sure. Never invent certainty you do not have. Reply with JSON only,
-no other text.}
-
-\paragraph{Memory notes.} Receipt and misremembers (with one detail taken from another
-candidate): \emph{You have the details in front of you: a $\langle$kind$\rangle$ to
-$\langle$payee$\rangle$ on $\langle$date$\rangle$ for $\langle$amount$\rangle$.} Vague:
-\emph{You remember it was a $\langle$kind$\rangle$ to $\langle$payee$\rangle$, some time in
-$\langle$month$\rangle$, for roughly $\langle$rounded amount$\rangle$. You do not remember the
-exact day or the exact amount.}
-
-\paragraph{Turns.} Each prompt repeats the opening message and the memory note, then gives the
-question and its options (reply \texttt{\{"choice": \ldots\}}), the short list or full list
-(reply \texttt{\{"number": \ldots\}}, 0 for none), or, in the free-text study, the question alone
-(\emph{Answer in your own words, in one short sentence, as a customer would type it in a chat}).
-The chooser sees the opening message, every candidate's kind, payee, date and amount, the
-questions so far with their answers, and the remaining questions with their options, and replies
-\texttt{\{"ask": \ldots\}} or \texttt{\{"ask": "stop"\}}.
-
-\section{Benchmark fit and personas}
+\section{Benchmark and personas}
 \label{app:bench}
 
 \paragraph{Naturally fitting.} A question is naturally fitting when nothing it says contradicts its
-record: 32 questions fail this, those whose Banking77 intent concerns an ATM withdrawal or cash
-(paired with a card payment) or a pending payment (paired with a record that is not pending). All
-other intents (card declines, refunds, transfers, charges and so on) fit any record of the matching
-kind. Table~\ref{tab:fit} compares the two sets.
+record. The 32 that fail ask about an ATM withdrawal (paired with a card payment) or a pending
+payment (paired with a record that is not pending). On the 192 that fit, every strategy's results
+are within three points of those on all 224 (decision value with two questions: 51.6\% and 67.7\%
+correct, against 48.7\% and 66.1\%).
 
-\paragraph{Personas.} The two simulators differ mainly on \emph{vague} customers. Haiku leaves 54\% of them
-unresolved even when shown all eight records, against 1\% for Llama: it declines to pick when
-its note does not settle the choice, as its prompt asks. With complete receipts, both resolve
-most episodes (80\% and 96\% correct with decision value), and both fail on customers who
-misremember (8\% and 13\%), who reject short lists that do not match their memory. Vague Haiku
-customers resolve more with the fallback than with the full list at once (57\% against 46\%): after
-the questions the short list holds fewer records that fit their note, and Haiku declines to choose
-among several that do.
-
-\begin{table}[H]
-\centering\small
-\setlength{\tabcolsep}{3pt}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}lcccc@{}}
-\toprule
- & \multicolumn{2}{c}{Haiku 5.5} & \multicolumn{2}{c}{Llama 3.3 70B} \\
-\cmidrule(lr){2-3}\cmidrule(l){4-5}
-Strategy, measure & All 224 & Fitting 192 & All 224 & Fitting 192 \\
-\midrule
-No questions, top-1 & 13.4 & 14.1 & 13.4 & 14.1 \\
-Fixed order 1, top-1 & 18.8 & 18.2 & 19.2 & 18.8 \\
-Decision value 1, top-1 & 69.2 & 68.8 & 74.1 & 74.0 \\
-Decision value 2, correct & 48.7 & 51.6 & 66.1 & 67.7 \\
-Show all 8, correct & 60.3 & 63.0 & 81.2 & 83.3 \\
-\bottomrule
-\end{tabular}}
-\caption{Each row is one strategy and measure; columns give all 224 episodes and the 192
-naturally fitting ones, per simulator (\%).}
-\label{tab:fit}
-\end{table}
+\paragraph{Personas.} Haiku leaves 54\% of vague customers unresolved even with all eight records
+shown (Llama 1\%): it declines to pick when its note does not settle the choice, as its prompt asks.
+For the same reason vague Haiku customers resolve more with the fallback than with the full list
+(57\% against 46\%): after the questions the short list holds fewer records that fit their note.
+Both simulators fail on customers who misremember, who reject short lists that do not match their
+memory.
 
 \begin{table}[H]
 \centering\small
@@ -539,28 +481,6 @@ naturally fitting ones, per simulator (\%).}
 
 \section{Sensitivity, chooser and free text}
 \label{app:studies}
-
-\paragraph{Reliabilities and question cost.} Within this benchmark, one common reliability for
-all attributes, from 0.6 to 0.99, changes no question or outcome. With equal reliabilities the
-amount question, whose options split every candidate, scores highest whenever it is offered, and
-once it is answered no single further question can change the most likely record, so the one-step
-decision value is zero and the selector stops. In 20 draws with each attribute's reliability between 0.6
-and 0.99, correct confirmations stay within 40--50\% (Haiku) and 63--67\% (Llama), against 49\% and
-66\% by default, and wrong selections within 2.2--2.7\% and 4.0--4.9\%. A question cost from 0 to
-0.1 cuts mean questions from about 1.5 to 1.1 and moves correct rates by at most one point.
-
-\paragraph{A language model chooses the question.} Given the message, the candidates and the
-same questions, Claude Sonnet 5.5 asks a question or stops; the belief update and short list are
-unchanged. It reaches 43\% (Haiku) and 63\% (Llama) correct, against 49\% and 66\% for decision
-value, with equal wrong rates. It mostly asks for the amount, which identifies a record exactly
-but is what vague customers remember least.
-
-\paragraph{Free-text replies.} When the simulated customer answers in its own words, the
-demonstration's rules read 300 of the 475 replies whose option answer was definite (63\% coverage)
-and none wrongly; they abstain on the other 175, mostly payees given as account digits, day-first
-dates and approximate amounts. Of 195 replies whose option answer was ``not sure'', they read a
-value from one (1 wrong read in 670).
-Correct confirmations fall to 42\% and 51\%; wrong selections stay at 2.2\% and 4.9\%.
 
 \begin{table}[H]
 \centering\small
@@ -593,45 +513,36 @@ the same row. Random draws set each $a_k$ independently between 0.6 and 0.99.}
 \label{tab:studies}
 \end{table}
 
-\section{Interface checks}
-\label{app:iface}
-
-An automated Chromium walkthrough runs 18 acceptance checks on the inspector, including every
-preset scenario, trace export, keyboard navigation, stale inputs and layouts from 320 to 1440
-pixels wide; all 18 pass. A second script exercises the conversation page: parsing the
-customer's message, questions, unknown replies, corrections, an unmatched payment and the mobile
-layout. axe-core 4.10.3 finds no WCAG 2.1 A or AA violations in 14 interface states (ten of the
-inspector, four of the conversation, including a fault-injected answer), with color contrast
-left for manual review where it could not be computed. No page made an external request or
-raised a script error. These are feature checks, not measures of user comprehension.
-
 \section{Same-amount slice}
 \label{app:same}
 
+With two questions, fixed order puts the target first slightly more often than decision value
+(49\% against 47\%) because it always asks both questions (1.38 on average), while decision value
+stops when a second question cannot change the most likely record (1.16); confirmations are equal.
+
 \begin{table}[H]
 \centering\small
-\setlength{\tabcolsep}{3pt}
+\setlength{\tabcolsep}{2.5pt}
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}lcccccc@{}}
+\begin{tabular}{@{}lccccccc@{}}
 \toprule
- & \multicolumn{2}{c}{Top-1} & \multicolumn{2}{c}{Haiku C/W} & \multicolumn{2}{c}{Llama C/W} \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
-Strategy & All & Ident. & All & Ident. & All & Ident. \\
+ & & \multicolumn{2}{c}{Top-1} & \multicolumn{2}{c}{Haiku C/W} & \multicolumn{2}{c}{Llama C/W} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){7-8}
+Strategy & Qs & All & Ident. & All & Ident. & All & Ident. \\
 \midrule
-No questions & 13.4 & 16.2 & 12/15 & 20/2 & 17/29 & 24/2 \\
-Fixed order, 1 & 16.1 & 18.2 & 14/8 & 24/3 & 22/31 & 28/2 \\
-Info.\ gain, 1 & 39.3 & 70.7 & 28/8 & 56/2 & 39/31 & 68/2 \\
-Decision value, 1 & 45.5 & 84.8 & 30/8 & 61/2 & 43/31 & 77/2 \\
-Fixed order, 2 & 49.1 & 92.9 & 31/8 & 63/3 & 47/31 & 85/2 \\
-Decision value, 2 & 47.3 & 88.9 & 33/8 & 68/3 & 47/31 & 85/2 \\
-Show all 8 & n/a & n/a & 35/7 & 73/0 & 50/32 & 88/2 \\
+No questions & 0 & 13.4 & 16.2 & 12/15 & 20/2 & 17/29 & 24/2 \\
+Fixed order, 1 & 0.95/1 & 16.1 & 18.2 & 14/8 & 24/3 & 22/31 & 28/2 \\
+Info.\ gain, 1 & 0.95/1 & 39.3 & 70.7 & 28/8 & 56/2 & 39/31 & 68/2 \\
+Decision value, 1 & 0.95/1 & 45.5 & 84.8 & 30/8 & 61/2 & 43/31 & 77/2 \\
+Fixed order, 2 & 1.38/1.97 & 49.1 & 92.9 & 31/8 & 63/3 & 47/31 & 85/2 \\
+Decision value, 2 & 1.16/1.46 & 47.3 & 88.9 & 33/8 & 68/3 & 47/31 & 85/2 \\
+Show all 8 & 0 & n/a & n/a & 35/7 & 73/0 & 50/32 & 88/2 \\
 \bottomrule
 \end{tabular}}
-\caption{Eight records that all share the target's amount and currency (\%). All: 224 episodes.
-Ident.: the 99 whose target differs from every other candidate in kind, payee or date. Top-1 is
-from Haiku's replies (Llama's differ by at most one point). C/W: correct and wrong confirmations.
-Decision value asks the date first in 147 episodes and the payee in 66; fixed order asks the date
-in 117 and the kind in 96.}
+\caption{Eight records that all share the target's amount and currency (\%). All: 224 episodes;
+Ident.: the 99 whose target differs from every other candidate in kind, payee or date. Qs: mean
+questions (all/ident.). Top-1 from Haiku's replies (Llama's differ by at most one point). C/W:
+correct and wrong confirmations.}
 \label{tab:same}
 \end{table}
 
