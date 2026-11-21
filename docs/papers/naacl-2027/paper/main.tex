@@ -73,10 +73,11 @@ Our contributions are:
 \item An evaluation with two simulator families, two safety stress tests, and automated interface
   and accessibility checks. It needs no human participants or paid annotation.
 \end{itemize}
-A hosted copy runs at \url{https://finbot-demo-20852907589.us-central1.run.app/study}. The
+The demonstration is meant for people who build assistants over customers' account data, and
+for researchers studying clarification and grounded generation. A hosted copy runs at \url{https://finbot-demo-20852907589.us-central1.run.app/study}. The
 system also runs locally with no model account: \texttt{python -m finbot.demo}, then open
 \texttt{/study}. The code, data, results and a 2.5-minute video are at
-\url{https://github.com/tokencraftdata/finbot} (MIT license).
+\url{https://github.com/soovadeep/finbot-demo} (MIT license).
 
 \begin{figure*}[t]
 \centering
@@ -152,7 +153,19 @@ adapters for hosted models.
 
 \section{Demonstration walkthrough}
 
-The demonstration account holds four \$200 payments: a card payment and a bank transfer to each
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{conversation.png}
+\caption{The walkthrough in the hosted demo, with the fault menu set to ``wrong amount every
+time''. Left: two questions narrow four \$200 payments to one, which the customer confirms.
+Right: what Finbot has recognized, then the check of the answer: the record is fetched again,
+the draft and its repair are rejected for stating a fee the record does not contain, and code
+builds the answer from the record.}
+\label{fig:screenshot}
+\end{figure*}
+
+
+Figure~\ref{fig:screenshot} shows this conversation. The demonstration account holds four \$200 payments: a card payment and a bank transfer to each
 of two payees, on November 15 and 16. The customer writes ``My \$200 payment hasn't arrived.''
 The amount rules nothing out, so the inspector scores three questions: payment type (0.48 bits),
 date (0.33) and payee (0.22). The customer answers that it was a bank transfer; asked for the

@@ -1,4 +1,9 @@
-# Finbot evidence inspector: reviewer guide
+# Finbot demo: reviewer guide
+
+The hosted demo needs no install: the clarify-then-verify conversation is at
+<https://finbot-demo-20852907589.us-central1.run.app/> and the evidence inspector this guide
+walks through is at <https://finbot-demo-20852907589.us-central1.run.app/inspector>.
+The rest of this guide runs the same server locally.
 
 This guide covers the **offline scripted demo**, using synthetic payment records and policies.
 It requires no API key, subscription, AWS account, database, Node.js or Docker. It makes no
@@ -16,17 +21,17 @@ Prerequisites: Python **3.11 or later** and a modern browser. This guide was smo
 macOS with Python 3.12 in a fresh virtual environment without third-party packages. Windows
 and Linux instructions have not yet been separately validated.
 
-For repository collaborators, clone the documentation branch:
+For repository collaborators, clone the main branch:
 
 ```sh
-git clone --branch abose/naccl-2027-demo-doc https://github.com/tokencraftdata/finbot.git
+git clone https://github.com/tokencraftdata/finbot.git
 cd finbot
 git rev-parse HEAD
 ```
 
 If using the eventual downloadable source archive, extract it and enter its root directory
-(the one containing `finbot/`, `tests/`, `README.md` and `LICENSE`) instead. The branch name is
-spelled `naccl` as requested; the venue is NAACL. Record the revision or archive checksum.
+(the one containing `finbot/`, `tests/`, `README.md` and `LICENSE`) instead. Record the
+revision or archive checksum.
 
 On macOS/Linux:
 
@@ -48,8 +53,9 @@ py -3 -m venv .venv-demo
 No `pip install` is needed for this offline entry point. The repository's broader
 `requirements.txt` supports other application paths and is not required here.
 
-Open **<http://127.0.0.1:8765>**. The terminal should print the same address and identify the
-mode as offline/synthetic. Leave the terminal running. Stop the server with **Ctrl-C**.
+Open **<http://127.0.0.1:8765/inspector>** for the evidence inspector this guide covers; the
+conversation demo is at <http://127.0.0.1:8765/>. The terminal prints both addresses and
+identifies the mode as offline/synthetic. Leave the terminal running. Stop the server with **Ctrl-C**.
 For an occupied port, use `python -m finbot.demo --port 8766` and open the printed address.
 
 ## 2. Five-minute walkthrough

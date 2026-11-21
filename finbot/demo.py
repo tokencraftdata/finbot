@@ -208,10 +208,11 @@ class DemoApp:
             if scheme is None or environ.get("HTTP_ORIGIN", f"{scheme}://{host}") != f"{scheme}://{host}":
                 status, payload = "403 Forbidden", {"error": "Use the demo's own origin."}
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] in {
-                    "/", "/app.js", "/style.css", "/clarification", "/clarification.js",
+                    "/", "/inspector", "/app.js", "/style.css", "/clarification", "/clarification.js",
                     "/study", "/study/probes", "/study.js", "/study.css",
                     "/conversation.js", "/conversation.css"}:
-                filename, mime = {"/": ("index.html", "text/html; charset=utf-8"),
+                filename, mime = {"/": ("conversation.html", "text/html; charset=utf-8"),
+                                  "/inspector": ("index.html", "text/html; charset=utf-8"),
                                   "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                                   "/style.css": ("style.css", "text/css; charset=utf-8"),
                                   "/clarification": ("clarification.html", "text/html; charset=utf-8"),
@@ -320,7 +321,8 @@ def main() -> None:
     with make_server(args.host, args.port, app,
                      server_class=DemoServer, handler_class=DemoRequestHandler) as server:
         where = f"https://{args.public_host.split(',')[0].strip()}" if args.public_host else f"http://127.0.0.1:{args.port}"
-        print(f"Evidence inspector: {where} and {where}/study (offline; synthetic data only)", flush=True)
+        print(f"Conversation demo: {where}/  Evidence inspector: {where}/inspector "
+              "(offline; synthetic data only)", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
