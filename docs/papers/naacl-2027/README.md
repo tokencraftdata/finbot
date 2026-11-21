@@ -85,6 +85,7 @@ establish layout or page-limit compliance.
 - [x] Combined clarify-then-verify demo, ambiguity benchmark, simulated-customer study and safety tests.
 - [x] Interface acceptance checks and axe scans rerun on the combined flow.
 - [x] Manuscript rewritten around these results; six pages in the official ACL style, fonts embedded.
+- [ ] Deploy the hosted demo (see [deploy/demo/README.md](../../../deploy/demo/README.md)) and put its URL in the paper.
 - [ ] Make the repository (or a release package) public and test it from an account with no access.
 - [ ] Record the video, add its link and confirm it is at most 2.5 minutes.
 - [ ] All authors confirm the AI-assistance disclosure and approve the PDF.

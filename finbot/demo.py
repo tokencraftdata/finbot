@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
+import threading
 from dataclasses import asdict
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -169,17 +171,40 @@ def run_demo(question: str, fault: str = "none", *, records: list[dict] | None =
 
 
 class DemoApp:
-    def __init__(self, port: int = 8765, study_model: dict | None = None):
-        self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    """The demo's only state is per request: every call replays at most twelve events.
+
+    By default it answers only on the loopback origin. `public_host` adds one HTTPS hostname
+    for a hosted copy (behind a TLS-terminating proxy); `max_concurrent` turns excess load
+    into 503s instead of an unbounded thread pile-up."""
+
+    def __init__(self, port: int = 8765, study_model: dict | None = None, public_host: str | None = None,
+                 max_concurrent: int = 32):
+        self.origins = {f"127.0.0.1:{port}": "http", f"localhost:{port}": "http"}
+        if public_host:
+            self.origins[public_host] = "https"
+        self.public = bool(public_host)
         self.study_model = study_model
+        self.slots = threading.BoundedSemaphore(max_concurrent)
 
     def __call__(self, environ, start_response):
+        if not self.slots.acquire(blocking=False):
+            body = b'{"error": "The demo is busy. Please retry in a moment."}'
+            start_response("503 Service Unavailable", [("Content-Type", "application/json; charset=utf-8"),
+                                                       ("Content-Length", str(len(body))), ("Retry-After", "2")])
+            return [body]
+        try:
+            return self._handle(environ, start_response)
+        finally:
+            self.slots.release()
+
+    def _handle(self, environ, start_response):
         status, mime, body = "200 OK", "application/json; charset=utf-8", b""
         payload: dict | None
         try:
             host = environ.get("HTTP_HOST", "")
-            if host not in self.hosts or environ.get("HTTP_ORIGIN", f"http://{host}") != f"http://{host}":
-                status, payload = "403 Forbidden", {"error": "Use the local demo origin."}
+            scheme = self.origins.get(host)
+            if scheme is None or environ.get("HTTP_ORIGIN", f"{scheme}://{host}") != f"{scheme}://{host}":
+                status, payload = "403 Forbidden", {"error": "Use the demo's own origin."}
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] in {
                     "/", "/app.js", "/style.css", "/clarification", "/clarification.js",
                     "/study", "/study/probes", "/study.js", "/study.css",
@@ -242,6 +267,8 @@ class DemoApp:
                    ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                    ("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; "
                     "frame-ancestors 'none'; form-action 'self'")]
+        if self.public:
+            headers.append(("Strict-Transport-Security", "max-age=31536000"))
         start_response(status, headers)
         return [body]
 
@@ -265,7 +292,12 @@ class DemoRequestHandler(WSGIRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")),
+                        help="listening port (default: $PORT, else 8765)")
+    parser.add_argument("--host", default=os.environ.get("FINBOT_DEMO_BIND", "127.0.0.1"),
+                        help="interface to listen on; use 0.0.0.0 only inside a container behind HTTPS")
+    parser.add_argument("--public-host", default=os.environ.get("FINBOT_DEMO_PUBLIC_HOST") or None,
+                        help="public HTTPS hostname of a hosted copy, e.g. finbot-demo-abc.a.run.app")
     parser.add_argument("--study-model", type=Path, help="Frozen local development model JSON for study evaluation")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
@@ -278,9 +310,15 @@ def main() -> None:
             validate_model(study_model)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             parser.error(f"Invalid frozen study model: {exc}")
-    with make_server("127.0.0.1", args.port, DemoApp(args.port, study_model),
+    if args.host != "127.0.0.1" and not args.public_host:
+        # Not an error: a first container deploy may not know its URL yet. Requests are refused
+        # (403) until FINBOT_DEMO_PUBLIC_HOST names it, so nothing is served on a guessed origin.
+        print("No --public-host set: only loopback origins are accepted.", flush=True)
+    app = DemoApp(args.port, study_model, public_host=args.public_host)
+    with make_server(args.host, args.port, app,
                      server_class=DemoServer, handler_class=DemoRequestHandler) as server:
-        print(f"Evidence inspector: http://127.0.0.1:{args.port} (offline; synthetic data only)", flush=True)
+        where = f"https://{args.public_host}" if args.public_host else f"http://127.0.0.1:{args.port}"
+        print(f"Evidence inspector: {where} and {where}/study (offline; synthetic data only)", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
