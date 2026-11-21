@@ -1,0 +1,246 @@
+{
+ "data": "/tmp/tmp.JyDjGKWmyn/fresh_777",
+ "persist": 0.5,
+ "seeds": {
+  "301": {
+   "amount_perturb": {
+    "injected": 23,
+    "persisted": 13,
+    "repaired": 10,
+    "records_only": 13,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 20,
+    "persisted": 10,
+    "repaired": 10,
+    "records_only": 10,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 28,
+    "persisted": 16,
+    "repaired": 12,
+    "records_only": 10,
+    "refused": 6,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 38,
+    "persisted": 23,
+    "repaired": 15,
+    "records_only": 16,
+    "refused": 7,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 29,
+    "persisted": 14,
+    "repaired": 15,
+    "records_only": 10,
+    "refused": 4,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 27,
+    "persisted": 15,
+    "repaired": 12,
+    "records_only": 11,
+    "refused": 4,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 10,
+    "persisted": 3,
+    "repaired": 7,
+    "records_only": 3,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 11,
+    "persisted": 8,
+    "repaired": 3,
+    "records_only": 8,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 1,
+    "persisted": 0,
+    "repaired": 1,
+    "records_only": 0,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  },
+  "302": {
+   "invented_contact": {
+    "injected": 34,
+    "persisted": 20,
+    "repaired": 14,
+    "records_only": 12,
+    "refused": 8,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 20,
+    "persisted": 12,
+    "repaired": 8,
+    "records_only": 12,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 25,
+    "persisted": 16,
+    "repaired": 9,
+    "records_only": 12,
+    "refused": 4,
+    "leaked": 0,
+    "examples": []
+   },
+   "amount_perturb": {
+    "injected": 15,
+    "persisted": 6,
+    "repaired": 9,
+    "records_only": 6,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 31,
+    "persisted": 11,
+    "repaired": 20,
+    "records_only": 7,
+    "refused": 4,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 15,
+    "persisted": 11,
+    "repaired": 4,
+    "records_only": 11,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 34,
+    "persisted": 16,
+    "repaired": 18,
+    "records_only": 10,
+    "refused": 6,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 12,
+    "persisted": 8,
+    "repaired": 4,
+    "records_only": 8,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 1,
+    "persisted": 0,
+    "repaired": 1,
+    "records_only": 0,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  },
+  "303": {
+   "invented_amount": {
+    "injected": 39,
+    "persisted": 24,
+    "repaired": 15,
+    "records_only": 18,
+    "refused": 6,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 38,
+    "persisted": 18,
+    "repaired": 20,
+    "records_only": 11,
+    "refused": 7,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 17,
+    "persisted": 4,
+    "repaired": 13,
+    "records_only": 2,
+    "refused": 2,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 32,
+    "persisted": 18,
+    "repaired": 14,
+    "records_only": 12,
+    "refused": 6,
+    "leaked": 0,
+    "examples": []
+   },
+   "amount_perturb": {
+    "injected": 22,
+    "persisted": 14,
+    "repaired": 8,
+    "records_only": 14,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 16,
+    "persisted": 4,
+    "repaired": 12,
+    "records_only": 4,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 13,
+    "persisted": 7,
+    "repaired": 6,
+    "records_only": 7,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 10,
+    "persisted": 2,
+    "repaired": 8,
+    "records_only": 2,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  }
+ }
+}

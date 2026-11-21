@@ -1,0 +1,18 @@
+data         records        pairs  correct blocked  swaps allowed
+data         transactions      60                0              0
+data         accounts           8                0              0
+data         disputes           8                0              0
+data         issuing            8                0              0
+data         kyc                8                0              0
+data         lending            8                0              0
+data         transfers         60                0              0
+test         transactions      60                0              0
+test         accounts           8                0              0
+test         disputes           8                0              0
+test         issuing            8                0              0
+test         kyc                8                0              0
+test         lending            8                0              0
+test         transfers         60                0              0
+
+correct two-record answers blocked: 0 of 320
+swapped-status answers allowed:     0 of 320

@@ -1,0 +1,22 @@
+
+config                 data            eval    stopped  injected   leaked  repaired  records  refused
+full                   data         41/41        0/806       123     0.0%     46.3%    43.9%     9.8%
+no_gate                data         41/41        0/806       123   100.0%      0.0%     0.0%     0.0%
+template_only          data         27/41          n/a       123     0.0%      0.0%    80.5%    19.5%
+no_repair              data         41/41        0/806       123     0.0%      0.0%    80.5%    19.5%
+no_fallback            data         41/41        0/806       123     0.0%     46.3%     0.0%    53.7%
+no_repair_no_fallback  data         41/41        0/806       123     0.0%      0.0%     0.0%   100.0%
+no_domain              data         41/41        0/806       123     4.1%     44.7%    41.5%     9.8%
+no_binding             data         41/41        0/806       123     0.0%     46.3%    43.9%     9.8%
+no_reason              data         41/41        0/806       123     3.3%     44.7%    42.3%     9.8%
+
+config                 data            eval    stopped  injected   leaked  repaired  records  refused
+full                   test        185/185       0/632       567     0.0%     47.8%    41.3%    10.9%
+no_gate                test        185/185       0/632       567   100.0%      0.0%     0.0%     0.0%
+template_only          test        124/185         n/a       567     0.0%      0.0%    80.4%    19.6%
+no_repair              test        185/185       0/632       567     0.0%      0.0%    80.4%    19.6%
+no_fallback            test        185/185       0/632       567     0.0%     47.8%     0.0%    52.2%
+no_repair_no_fallback  test        185/185       0/632       567     0.0%      0.0%     0.0%   100.0%
+no_domain              test        185/185       0/632       567     0.5%     47.6%    40.9%    10.9%
+no_binding             test        185/185       0/632       567     0.0%     47.8%    41.3%    10.9%
+no_reason              test        185/185       0/632       567     6.2%     44.1%    38.8%    10.9%

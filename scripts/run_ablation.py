@@ -60,7 +60,7 @@ class TemplateGate:
     def __init__(self, chain):
         self.chain = chain
 
-    def run(self, answer, tool_log, focus, regenerate, fallback=None):
+    def run(self, answer, tool_log, focus, regenerate, fallback=None, extra_verifiers=()):
         log = list(tool_log)
         built = fallback(log) if fallback else None
         if built and self.chain.check(built, log, focus()).action == "allow":

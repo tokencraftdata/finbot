@@ -26,3 +26,12 @@ Keep version 1 unchanged when improving the verifier. Any revised labels need a 
 version and a rationale. Obtain independent support/completeness labels and new cases before
 making generalization claims. The current finite case counts do not justify a population
 confidence interval. Model-review comparisons remain pending live-provider evaluation.
+
+# Ambiguity benchmark
+
+`ambiguity.jsonl` (2 to 5 candidates per episode) and `ambiguity-8.jsonl` (8 candidates) are
+built by `python scripts/naacl2027/build_ambiguity_set.py` (add `--size 8`), seed 2027. Each of
+the 224 episodes takes a record-backed Banking77 question from `data/test`, deletes the
+transaction or transfer reference, and pairs the original record (the hidden `target_id`) with
+similar records from the same customer: same kind first, then nearest dates. The wording is real
+Banking77 text (CC-BY-4.0); the records are synthetic.

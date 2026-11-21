@@ -1,16 +1,16 @@
 {
-  "created_utc": "2026-11-19T18:59:24.384Z",
+  "created_utc": "2026-11-21T00:31:15.716Z",
   "phase": "after",
   "mode": "automated_browser_engineering_evaluation",
-  "source_revision": "afef182187c0541b84c0d271aff4dc14be25c544",
+  "source_revision": "844770257866083d0156b311832502f5d2835367",
   "source_sha256": {
-    "finbot/demo.py": "755691df5a4a4986338240e9d7396c5d37f2c230f2830f0141c7a934fb569e49",
-    "finbot/demo_assets/index.html": "db217c85887dcc3bf5a46049f6f97b962facd348033a9e490190485a24fbaa7f",
+    "finbot/demo.py": "bfba4c419ba1214840db21db49ab8711d71f4fa1663a53c791439c08450f7527",
+    "finbot/demo_assets/index.html": "f468cec5174aa531c180701f41c086a4e683bb55bcd599665f3f758789fddb6a",
     "finbot/demo_assets/app.js": "2b42a8d6aa4c0dd713e7772c7aeda4284cb651d6eb56d8114c135fc973dad661",
-    "finbot/demo_assets/style.css": "5d0b6ddce3b8b39410a9d4790e415860138ec6bdd7eedf9f38c671916452d027",
+    "finbot/demo_assets/style.css": "c5f437e38c63e68b0134adac60f2b679dee6c415fa3b730a5bc8582006a0270d",
     "scripts/naacl2027/interface.cjs": "dea0cea828a0d7f03b0f9b2c43d61a3aeedf8ca4deceaac62102fd685df51a23"
   },
-  "browser": "157.0.8103.79",
+  "browser": "153.0.8010.12",
   "playwright": "1.62.1",
   "axe": "4.10.3",
   "human_participants": 0,

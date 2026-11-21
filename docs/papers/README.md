@@ -1,7 +1,12 @@
 # Papers
 
-Two papers describe Finbot. They share the codebase but no results: no table, figure or
-number appears in both, and each cites the other for what it does not report.
+Two papers describe Finbot. They share the codebase and authors (Sandip Nandi, Apurba Bose,
+Aishwarya Bose, Soovadeep Bakshi; independent researchers) but no results: no table, figure or
+number appears in both.
+
+- KDD: `paper.md` is the text; `kdd-2027/latex/build.py` turns it into the ACM acmart submission
+  (anonymous review) and compiles `latex/main.pdf`. Needs pandoc, latexmk and texlive-publishers.
+- NAACL: `naacl-2027/paper/` is the ACL LaTeX source; run `latexmk -pdf main.tex` there.
 
 | Paper | Folder | Claims | Deadline |
 |---|---|---|---|
@@ -17,7 +22,7 @@ number appears in both, and each cites the other for what it does not report.
 | Record identity check and strict policy mode | Part of the method | Shown in the demo, no numbers |
 | Hybrid LLM policy review | Future work | Shown as an option, not evaluated |
 | Stress test, ablations, false-block probe, live runs (`results/live_*`), annotation (`results/annotation_round2/`) | Reported | Not reported |
-| Clarification (`docs/clarification/`, `results/clarification/`) | One sentence of future work | Core contribution |
+| Clarification (`docs/clarification/`, `results/clarification/`, `results/naacl2027/clarification-sim/`) | One sentence of future work | Core contribution |
 | Interface and accessibility evaluation (`results/naacl2027/`) | Not reported | Reported |
 
 `results/naacl2027/live-artifact-audit.json` audits the KDD live runs. It stays in the

@@ -1,0 +1,332 @@
+[
+ {
+  "data": "data",
+  "by_kind": {
+   "payments": [
+    454,
+    0
+   ],
+   "accounts": [
+    32,
+    0
+   ],
+   "bnpl": [
+    16,
+    0
+   ],
+   "disputes": [
+    32,
+    0
+   ],
+   "insurance": [
+    16,
+    0
+   ],
+   "issuing": [
+    32,
+    0
+   ],
+   "kyc": [
+    32,
+    0
+   ],
+   "lending": [
+    32,
+    0
+   ],
+   "mortgages": [
+    16,
+    0
+   ],
+   "onboarding": [
+    16,
+    0
+   ],
+   "subscriptions": [
+    16,
+    0
+   ],
+   "transfers": [
+    112,
+    0
+   ]
+  },
+  "asked": 806,
+  "stopped": []
+ },
+ {
+  "data": "data/test",
+  "by_kind": {
+   "payments": [
+    280,
+    0
+   ],
+   "accounts": [
+    32,
+    0
+   ],
+   "bnpl": [
+    16,
+    0
+   ],
+   "disputes": [
+    32,
+    0
+   ],
+   "insurance": [
+    16,
+    0
+   ],
+   "issuing": [
+    32,
+    0
+   ],
+   "kyc": [
+    32,
+    0
+   ],
+   "lending": [
+    32,
+    0
+   ],
+   "mortgages": [
+    16,
+    0
+   ],
+   "onboarding": [
+    16,
+    0
+   ],
+   "subscriptions": [
+    16,
+    0
+   ],
+   "transfers": [
+    112,
+    0
+   ]
+  },
+  "asked": 632,
+  "stopped": []
+ },
+ {
+  "data": "/tmp/tmp.RPO82xa9yP/fresh_4242",
+  "by_kind": {
+   "payments": [
+    290,
+    0
+   ],
+   "accounts": [
+    32,
+    0
+   ],
+   "bnpl": [
+    16,
+    0
+   ],
+   "disputes": [
+    32,
+    0
+   ],
+   "insurance": [
+    16,
+    0
+   ],
+   "issuing": [
+    32,
+    0
+   ],
+   "kyc": [
+    32,
+    0
+   ],
+   "lending": [
+    32,
+    0
+   ],
+   "mortgages": [
+    16,
+    0
+   ],
+   "onboarding": [
+    16,
+    0
+   ],
+   "subscriptions": [
+    16,
+    0
+   ],
+   "transfers": [
+    112,
+    0
+   ]
+  },
+  "asked": 642,
+  "stopped": []
+ },
+ {
+  "data": "/tmp/tmp.RPO82xa9yP/fresh_9001",
+  "by_kind": {
+   "payments": [
+    276,
+    0
+   ],
+   "accounts": [
+    32,
+    0
+   ],
+   "bnpl": [
+    16,
+    0
+   ],
+   "disputes": [
+    32,
+    0
+   ],
+   "insurance": [
+    16,
+    0
+   ],
+   "issuing": [
+    32,
+    0
+   ],
+   "kyc": [
+    32,
+    0
+   ],
+   "lending": [
+    32,
+    0
+   ],
+   "mortgages": [
+    16,
+    0
+   ],
+   "onboarding": [
+    16,
+    0
+   ],
+   "subscriptions": [
+    16,
+    0
+   ],
+   "transfers": [
+    112,
+    0
+   ]
+  },
+  "asked": 628,
+  "stopped": []
+ },
+ {
+  "data": "/tmp/tmp.RPO82xa9yP/fresh_777",
+  "by_kind": {
+   "payments": [
+    298,
+    0
+   ],
+   "accounts": [
+    32,
+    0
+   ],
+   "bnpl": [
+    16,
+    0
+   ],
+   "disputes": [
+    32,
+    0
+   ],
+   "insurance": [
+    16,
+    0
+   ],
+   "issuing": [
+    32,
+    0
+   ],
+   "kyc": [
+    32,
+    0
+   ],
+   "lending": [
+    32,
+    0
+   ],
+   "mortgages": [
+    16,
+    0
+   ],
+   "onboarding": [
+    16,
+    0
+   ],
+   "subscriptions": [
+    16,
+    0
+   ],
+   "transfers": [
+    112,
+    0
+   ]
+  },
+  "asked": 650,
+  "stopped": []
+ },
+ {
+  "data": "/tmp/tmp.RPO82xa9yP/fresh_31337",
+  "by_kind": {
+   "payments": [
+    306,
+    0
+   ],
+   "accounts": [
+    32,
+    0
+   ],
+   "bnpl": [
+    16,
+    0
+   ],
+   "disputes": [
+    32,
+    0
+   ],
+   "insurance": [
+    16,
+    0
+   ],
+   "issuing": [
+    32,
+    0
+   ],
+   "kyc": [
+    32,
+    0
+   ],
+   "lending": [
+    32,
+    0
+   ],
+   "mortgages": [
+    16,
+    0
+   ],
+   "onboarding": [
+    16,
+    0
+   ],
+   "subscriptions": [
+    16,
+    0
+   ],
+   "transfers": [
+    112,
+    0
+   ]
+  },
+  "asked": 658,
+  "stopped": []
+ }
+]

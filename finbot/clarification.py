@@ -16,6 +16,7 @@ TEMPLATES = (
     ("kind", "Which type of payment do you mean?"),
     ("merchant", "Which merchant or recipient do you mean?"),
     ("date", "On which date was the payment?"),
+    ("amount", "How much was the payment?"),
 )
 
 
