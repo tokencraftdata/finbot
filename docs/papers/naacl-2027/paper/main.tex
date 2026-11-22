@@ -27,26 +27,20 @@
 \maketitle
 
 \begin{abstract}
-Customers rarely quote a transaction ID. ``Why was my card declined yesterday?'' can match
-several of their payments, and an assistant that guesses which one is meant can give a
-correct-sounding answer about the wrong money. We present Finbot, an open-source
-payment-support demonstration that joins two steps in one conversation. First, it keeps a
-probability for each of the customer's authorized records and asks the one or two short
-questions with the highest expected value, then shows a short list for the customer to
-confirm; a probability never selects a record on its own. Second, it answers about the
-confirmed record only through a conservative evidence-consistency gate that checks every
-amount, status and cause against that record, with one repair, then an answer built from the record, then refusal. An inspector shows
-beliefs, question scores, evidence and every rejected draft. On 224 real Banking77 questions
-with the reference removed, paired with synthetic records and answered by simulated customers played by two model families,
-one question chosen by expected decision value lifts the share of episodes whose most likely
-record is the right one from 13\% to 69--74\% among eight records (fixed order: 19\%). Requiring
-confirmation keeps wrong-record selections at 2--4\%, against 21--26\% if the system acted on
-its top guess. Falling back to the full list only when a customer rejects the short list
-resolves as many episodes as showing all eight at once, while 51--70\% of customers never scan
-eight records. When every candidate has the same amount, one question still puts the right record
-first in 46\% of episodes, against 16\% in fixed order. On held-out template drafts the answer
-checks reject 82\% of injected errors; with a live Llama 3.3 70B writer, one repair removes an
-injected fee in 127 of 128 answers.
+Customers rarely quote a transaction ID, so a payment-support assistant that guesses which
+payment is meant can answer correctly about the wrong money. Finbot, an open-source
+demonstration, joins two steps in one conversation. It keeps a probability over the customer's
+authorized records, asks the one or two questions with the highest expected decision value, and
+has the customer confirm a record from a short list; a probability never selects a record. It then
+answers about that record only through a conservative evidence-consistency gate that checks every
+amount, status and cause against it, with repair, a record-built answer and refusal as fallbacks.
+An inspector shows beliefs, question scores, evidence and rejected drafts. On 224 real Banking77
+questions with references removed, paired with synthetic records and answered by simulated
+customers from two model families, one question lifts the share of episodes whose most likely of
+eight records is the right one from 13\% to 69--74\% (fixed order: 19\%). Confirmation keeps
+wrong-record selections at 2--4\%, against 21--26\% when acting on the top guess. With equal
+amounts, one question still ranks the right record first in 46\% of episodes (fixed order: 16\%).
+On held-out drafts the gate rejects 82\% of injected errors.
 \end{abstract}
 
 \section{Introduction}
