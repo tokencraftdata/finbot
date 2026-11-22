@@ -261,3 +261,34 @@ class ConfirmedRecordOnly(unittest.TestCase):
             import os
             os.environ.pop("FINBOT_DEMO_WRITER", None)
             self.assertEqual(writer()["mode"], "offline_scripted")
+
+
+class IndistinguishableRecords(unittest.TestCase):
+    def setUp(self):
+        from finbot.clarification import Candidate
+        from finbot.clarification_demo import TENANT
+        attrs = {"kind": "Card payment", "merchant": "Harbor Books", "date": "2026-11-15",
+                 "amount": "200.00", "currency": "USD"}
+        self.engine = Conversation(candidates=(Candidate("txn_TWIN0001", TENANT, dict(attrs)),
+                                               Candidate("txn_TWIN0002", TENANT, dict(attrs))))
+
+    def test_identical_records_get_no_question_no_ranking_and_ask_for_the_reference(self):
+        self.engine.message("My card payment to Harbor Books failed.")
+        view = self.engine.view()
+        self.assertTrue(view["indistinguishable"])
+        self.assertIsNone(view["pending"])
+        self.assertEqual(self.engine.asked, [])
+        self.assertEqual(len({c["probability"] for c in view["candidates"]}), 1)  # neither ranked first
+        self.assertIsNone(view["selected_id"])
+        self.assertIn("reference number", view["messages"][-1]["text"])
+
+    def test_reference_resolves_and_unresolved_releases_nothing(self):
+        self.engine.message("My card payment to Harbor Books failed.")
+        self.engine.message("The reference is txn_TWIN0002.")
+        self.assertEqual([c.record_id for c in self.engine.matches], ["txn_TWIN0002"])
+        self.assertFalse(self.engine.view()["indistinguishable"])
+        self.setUp()
+        self.engine.message("My card payment to Harbor Books failed.")
+        self.engine.leave_unresolved()
+        self.assertIsNone(self.engine.financial)
+        self.assertTrue(self.engine.unresolved)
