@@ -64,6 +64,7 @@ function render(data) {
     data.unresolved ? "No record selected. No financial answer released." :
     !matches.length ? "No records match all the explicit details. Check your message or leave unresolved." :
     data.pending ? `${matches.length} records match the explicit details. Asking about ${labels[data.pending.template].toLowerCase()} to reduce the remaining ambiguity.` :
+    data.indistinguishable ? `${matches.length} records match every detail Finbot can ask about. No question separates them and none is ranked first; send the reference number if you have it, or leave unresolved.` :
     matches.length === 1 ? "One record matches the details you supplied. Confirm it to check its status." :
     "The remaining information does not identify one record. Choose only if you recognize it, or leave unresolved.";
   $("conversation-beliefs").replaceChildren();

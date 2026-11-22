@@ -34,13 +34,12 @@ payment-support demonstration that joins two steps in one conversation. First, i
 probability for each of the customer's authorized records and asks the one or two short
 questions with the highest expected value, then shows a short list for the customer to
 confirm; a probability never selects a record on its own. Second, it answers about the
-confirmed record only through a gate that checks every amount, status and cause against that
-record, with one repair, then an answer built from the record, then refusal. An inspector shows
+confirmed record only through a conservative evidence-consistency gate that checks every
+amount, status and cause against that record, with one repair, then an answer built from the record, then refusal. An inspector shows
 beliefs, question scores, evidence and every rejected draft. On 224 real Banking77 questions
-with the reference removed, answered by simulated customers played by two model families,
+with the reference removed, paired with synthetic records and answered by simulated customers played by two model families,
 one question chosen by expected decision value lifts the share of episodes whose most likely
-record is the right one from 13\% to 69--74\% among eight records, while a fixed-order question
-reaches 19\%. Requiring
+record is the right one from 13\% to 69--74\% among eight records (fixed order: 19\%). Requiring
 confirmation keeps wrong-record selections at 2--4\%, against 21--26\% if the system acted on
 its top guess. Falling back to the full list only when a customer rejects the short list
 resolves as many episodes as showing all eight at once, while 51--70\% of customers never scan
@@ -70,7 +69,7 @@ work applies expected information gain to eliciting what a user wants from a lan
 Finbot puts the two halves in one conversation (Figure~\ref{fig:architecture}). A clarification
 step narrows the customer's authorized records with at most two multiple-choice questions and
 ends only when the customer confirms a record. A verification step then answers about that
-record, and code decides what may be said. The demonstration makes each decision inspectable.
+record, and code decides what may be said through a conservative evidence-consistency gate. The demonstration makes each decision inspectable.
 Each part rests on established techniques; what is new is how they are joined. In this
 architecture for conversations about ambiguous structured records, a probability ranks records but
 never authorizes an answer, and the customer's confirmation is the only path from the
@@ -138,10 +137,8 @@ maximizes its expected drop minus a cost $c = 0.02$ per question:
 \[
 \mathrm{DV}(q) = e(b) - \textstyle\sum_r P(r)\, e(b_r) - c,
 \]
-and stops when no question has $\mathrm{DV}(q) > 0$. Information gain rewards any reduction of
-uncertainty, including among records that are already unlikely; decision value counts only the
-drop in the chance of picking the wrong record, the error confirmation guards against, and its
-cost lets it stop when another question would barely change that chance. All selectors stop after the budget (two by
+and stops when no question has $\mathrm{DV}(q) > 0$. Unlike information gain, decision value counts only the drop in the chance of picking the wrong
+record, the error confirmation guards against, and its cost lets it stop early. All selectors stop after the budget (two by
 default) or once one record holds 95\% of the belief. The live demonstration asks by decision
 value, the selector that does best in Section~\ref{sec:eval}, and its inspector shows both
 scores.
@@ -168,8 +165,7 @@ the tool schemas have no tenant field, so the model cannot widen its scope. The 
 held by code, not by the model, and the confirmed record is the only one the answering step can
 read: a lookup of any other ID, including the customer's other candidates, returns ``not found'',
 so no other record can become evidence. A lookup that returns a record other than the one requested
-is rejected, as is an ID in the draft that was not looked up. Third-party text and log messages are
-never evidence.
+is rejected, as is an ID in the draft that was not looked up.
 
 The checks are deterministic extractors, not a model. Regular expressions and small phrase
 tables pull out of the draft every money amount and currency, date, card's last four digits,
@@ -181,15 +177,15 @@ map to the recorded reason code; otherwise the draft is rejected with a reason s
 it cites. The checks are therefore exact for canonical structured values (amounts, fees,
 currencies, record IDs) but only as complete as their rules for free wording and unusual formats
 (status paraphrases, numeric dates, bare web addresses); Section~\ref{sec:inject} measures both.
+The gate checks evidence consistency, not meaning: not the role a supported value plays, nor
+whether a fact is left out.
 
 \subsection{What the inspector shows}
 
 The demonstration page holds the conversation on the left and an inspector on the right. During
 clarification the inspector shows the belief over candidates as bars and, for every question
 it considered, the expected information gain and how much the question would cut the chance of
-picking the wrong record, so a reviewer can see why a question was chosen. Details the
-customer volunteers in free text, including hedged ones (``I think it was a transfer''), are
-parsed with small visible rules and enter the belief as weaker evidence. After confirmation it shows the retrieved record and a numbered account
+picking the wrong record, so a reviewer can see why a question was chosen. After confirmation it shows the retrieved record and a numbered account
 of how the answer was checked: which records were fetched, each rejected draft with its reasons
 in plain words and the rejected text, and whether the final answer is the model's own, a repair
 or built by code. An ``injected model fault'' menu adds a wrong status, a wrong amount once,
@@ -201,9 +197,7 @@ reproducible; clarification itself uses no language model. A switch on the hoste
 model (Llama 3.3 70B through OpenRouter) write the answer about the confirmed record instead, inside
 the same conversation and behind the same checks, repair and fallback; the fault menu applies to
 either writer. Live answers are capped per visitor and per day, and the scripted writer answers
-when the cap is reached or the provider fails. The command-line assistant
-(\texttt{python -m finbot.app}) runs the same checks around any configured model, including local
-Ollama models, but expects a reference.
+when the cap is reached or the provider fails.
 
 \section{Demonstration walkthrough}
 
@@ -222,9 +216,7 @@ builds the answer from the record.}
 
 Figure~\ref{fig:screenshot} shows this conversation. The account holds four \$200 payments: a
 card payment and a bank transfer to each of two payees, on November 15 and 16. The customer writes
-``My \$200 payment hasn't arrived.'' The amount rules nothing out, and each remaining question
-splits the records in half, so payment type (0.48 bits), date (0.33) and payee (0.22) differ only
-through their reliabilities. The customer says it was a bank transfer and, asked for the date,
+``My \$200 payment hasn't arrived.'' The amount rules nothing out, and every question splits the records in half. The customer says it was a bank transfer and, asked for the date,
 replies ``Willow Repairs'', which the parser takes as the payee. One record now holds 72\% of the
 belief and is offered for confirmation, with the others still listed. With the fault menu at
 ``wrong amount every time'', the draft and its repair both add a 12.34 fee and are rejected
@@ -282,7 +274,7 @@ its payee with 4.0 and its date with 2.2. A second set draws two to five (mean 3
 is \emph{naturally fitting}: what it asks about is consistent with its record (criteria in
 Appendix~\ref{app:bench}). Results on these 192 differ from those on all 224 by at most three
 points. Because amounts are unique, an answer about the amount identifies a record outright;
-Section~\ref{sec:same} removes this shortcut.
+Section~\ref{sec:same} deliberately removes this shortcut with a second copy of the set.
 
 \subsection{Simulated customers}
 
@@ -329,8 +321,10 @@ of the set gives every candidate the target's amount and currency; only 99 targe
 from all others in kind, payee or date. One decision-value question puts the target first in 46\%
 of episodes (fixed order 16\%, none 13\%) and in 85\% of the 99 (fixed order 18\%). On those 99,
 decision value with two questions confirms the target in 68\% (Haiku) and 85\% (Llama) with
-2--3\% wrong, against 73\% and 88\% for the full list. In the other 125 the target has a twin that
-no question or list can separate, and wrong picks match the full list's (Appendix~\ref{app:same}).
+2--3\% wrong, against 73\% and 88\% for the full list (95\% CIs in Appendix~\ref{app:same}). In the
+other 125 the target has a twin that no question or list can separate. When the remaining records
+agree on every attribute, Finbot says so, ranks none first and asks for the reference or
+lets the customer leave it unresolved.
 
 \subsection{Sensitivity, baseline and free text}
 \label{sec:more}
@@ -340,7 +334,7 @@ Appendix~\ref{app:studies}). Within this benchmark, one reliability for every at
 to 0.99, changes no question: the amount question then always scores highest, and after its
 answer no single question can change the most likely record, so decision value stops. Claude
 Sonnet 5.5 choosing the questions reaches 43\% and 63\% correct, against 49\% and 66\%. With
-free-text replies, the rules, chosen to be deterministic and auditable with no model, read 63\% of
+free-text replies, the deterministic rules read 63\% of
 definite answers with one wrong read in 670 replies and leave the rest to the option buttons;
 correct confirmations fall to 42\% and 51\%.
 
@@ -361,10 +355,9 @@ unchanged (4.9\% and 5.8\%): a wrong belief only reorders the short list.
 
 \paragraph{Template tests.} In controlled claim-level tests (no model), we write for each of the
 224 target records five correct drafts and 14 or 15 drafts with one injected error, and check each
-with the stored record as the only evidence. A first run caught 96\% of 3,270 errors but 81\% of
-wrong statuses; after we added the missing paraphrases (``went through'', a bare ``failed''), the
-same drafts give 98.9\%. Because that number is tuned, a held-out set with new frames and wordings
-was run once, unchanged. On canonical structured values the checks stay exact: every wrong
+with the stored record as the only evidence. After a first run (96\% of 3,270 errors caught, 81\% of wrong
+statuses) we added missing status paraphrases, so the 98.9\% now caught is tuned; a held-out set
+with new frames and wordings was run once, unchanged. On canonical structured values the checks stay exact: every wrong
 amount, fee, currency and record ID is rejected. On free wording and unusual formats they are not:
 92\% of wrong statuses, 55\% of dates, 43\% of letter-prefixed codes and 17\% of bare \texttt{www}
 links are rejected, 82\% of 3,240 errors overall, and 10\% of 1,120 correct drafts are rejected,
@@ -372,12 +365,11 @@ all ``has not settled yet'' about a pending transfer, which the gate then answer
 (Appendix~\ref{app:inject}).
 
 \paragraph{A live writer.} Llama 3.3 70B answered about each of the 128 targets that are card
-payments (the run covers this record type only). 125 first drafts pass; the other
-three are false rejections (``American Express'' for \texttt{amex}, a channel value read as an ID),
+payments. 125 first drafts pass; the other three are false rejections (``American Express'' for \texttt{amex}, a channel value read as an ID),
 recovered by repair or the record-built answer. We compared every passing answer with its record: none states a wrong amount, status, code,
 cause or advice, nine give the expected settlement date as the date it settled, and one omits a
-refund. One repair removes a fee injected into the first draft in 127 of 128 answers; injected into
-the repair too, all 128 end in the record-built answer.
+refund. In separate fault-injection runs on the same 128 targets, one repair removes a fee injected
+into the first draft in 127; injected into the repair too, all 128 end in the record-built answer.
 
 \section{Related work}
 
@@ -395,12 +387,14 @@ one. Post-hoc revision against evidence \citep{gao-etal-2023-rarr}, programmable
 
 The customers are language models, not people: they read lists well, follow persona notes more
 consistently than people do, and may share blind spots across the two families, so the results
-describe the simulated setting, and the personas' shares are chosen. The records are synthetic, the
-Banking77 questions were not written about them (32 are not naturally fitting), the reliabilities
+describe the simulated setting. The records are synthetic, the
+Banking77 questions were not written about them, the reliabilities
 are chosen, not fitted, and the main set's unique amounts favour the amount question. Candidates
 are capped at eight; larger accounts need a first filter. The answer checks are English rules over
 a fixed set of claim types, and claims outside their vocabulary pass, as 18\% of held-out injected
-errors did; the live-writer run covers one model and card payments only. The
+errors did; the live-writer run covers one model and card payments only. Its audit found nine passing answers giving an
+expected settlement date as the actual one and one omitting a refund: value matching shows neither
+a value's role nor an answer's completeness. The
 free-text rules miss common ways of naming payees and dates, and corrections are tested only by
 scripted checks. No human or voice evaluation has been done. Finbot is a research demonstration,
 not a system validated for production financial support.
@@ -521,6 +515,10 @@ the same row. Random draws set each $a_k$ independently between 0.6 and 0.99.}
 With two questions, fixed order puts the target first slightly more often than decision value
 (49\% against 47\%) because it always asks both questions (1.38 on average), while decision value
 stops when a second question cannot change the most likely record (1.16); confirmations are equal.
+With 95\% Wilson intervals, one question puts the target first in 46\% (39--52) of all episodes
+with decision value and 16\% (12--21) with fixed order, and in 85\% (76--91) against 18\% (12--27)
+of the 99 identifiable ones. On those 99, two decision-value questions confirm the target in 68\%
+(58--76, Haiku) and 85\% (76--91, Llama); the full list gives 73\% (63--81) and 88\% (80--93).
 
 \begin{table}[H]
 \centering\small

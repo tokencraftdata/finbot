@@ -170,6 +170,10 @@ class Conversation:
         self.matches = list(candidates)
         self.ranking: list[dict] = []
 
+    def indistinguishable(self) -> bool:
+        """Two or more remaining records that agree on every attribute a question could ask about."""
+        return len(self.matches) > 1 and len({tuple(sorted(c.attributes.items())) for c in self.matches}) == 1
+
     def say(self, text: str) -> None:
         self.messages.append({"role": "assistant", "text": text})
 
@@ -198,6 +202,14 @@ class Conversation:
             return
         if len(self.matches) == 1:
             self.say("One record matches the details you supplied. Please confirm it below before I check its status.")
+            return
+        if self.indistinguishable():
+            # No question can separate these records, so none is asked and none is ranked above
+            # another; only a reference number the customer knows, or leaving it unresolved, can end it.
+            self.trace.append({"event": "indistinguishable", "pool": [c.record_id for c in self.matches]})
+            self.say(f"{len(self.matches)} payments match every detail I can ask about (type, recipient, date and "
+                     "amount), so no question can tell them apart and I won't pick one. If you have the reference "
+                     "number, send it; otherwise leave this unresolved.")
             return
         available = {q.template: q for q in questions(tuple(self.matches))}
         if previous and previous.template in available and previous.template not in self.details \
@@ -300,6 +312,7 @@ class Conversation:
                                for c, p in zip(self.candidates, self.belief, strict=True)],
                 "pending": asdict(self.pending) if self.pending else None, "ranking": self.ranking,
                 "questions_asked": len(self.asked), "selected_id": self.selected_id,
+                "indistinguishable": self.indistinguishable() and not self.selected_id,
                 "unresolved": self.unresolved, "financial": self.financial, "trace": self.trace}
 
 
