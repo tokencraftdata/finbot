@@ -85,8 +85,9 @@ class StrictPolicy(unittest.TestCase):
                   "Refunds take 90 days.")]
         for passage, excerpt in cases:
             source = {**SOURCE, "text": passage}
+            # Extractive mode now also requires the complete cited passage (not just strict mode).
             self.assertEqual(PolicyDocumentVerifier("extractive").check(cited(excerpt), lookup(source), None).action,
-                             "allow")
+                             "block")
             self.blocked(cited(excerpt), lookup(source), "policy_complete_passage_required")
 
     def test_new_conclusion_paraphrase_or_claim_in_link_label_is_not_a_quote(self):

@@ -326,7 +326,9 @@ class StatedDetails(unittest.TestCase):
                      "You could sue the bank; this fee is also tax deductible."]:
             b = bot(record_fallback=False, repair_attempts=0)
             b.llm = says(text)
-            t = b.ask(b.new_session("m_100", ["support"]), f"why did {DECLINED} fail?")
+            # "What happened" asks for no particular field, so the requested-information check
+            # stays out of the way and the output guardrail is the one that blocks the advice.
+            t = b.ask(b.new_session("m_100", ["support"]), f"what happened to {DECLINED}?")
             self.assertEqual(t.blocked_by, "output_guardrail", text)
 
 

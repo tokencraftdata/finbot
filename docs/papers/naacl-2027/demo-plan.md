@@ -8,7 +8,7 @@ The implementation baseline is now merged into `main` through PR #12 (commit
 `26d6cb6492611156ca80612de5a84c89f1bdefdd`). Documentation is developed on
 `abose/naccl-2027-demo-doc`. Start with the [submission workspace](README.md),
 [ACL manuscript](paper/main.tex) and [reviewer guide](reviewer-guide.md).
-The [evaluation record](evaluation/README.md) now reports exploratory policy
+The [evaluation record](evaluation/record-2026-11-19.md) now reports exploratory policy
 component results, the historical live-artifact audit and automated interface evaluation.
 
 ## Run the first demo

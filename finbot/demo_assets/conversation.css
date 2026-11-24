@@ -23,6 +23,8 @@ main { max-width: 1340px; }
 .composer-footer span { color: var(--muted); font-size: 11px; max-width: 320px; }
 .composer-footer button { flex-shrink: 0; }
 #confirmation { margin-top: 25px; border-top: 1px solid var(--line); padding-top: 18px; }
+#selection-conflict { border: 2px solid var(--green); border-radius: 9px; padding: 16px; margin-top: 18px; overflow-wrap: anywhere; }
+#conflict-details { padding-left: 20px; }
 #confirmation h3, .reasoning-panel h3 { font-size: 15px; margin: 10px 0; }
 #matching-records, #other-record-buttons { flex-direction: column; }
 .detail-row { border-bottom: 1px solid var(--line); padding: 10px 0; }
@@ -46,3 +48,4 @@ main { max-width: 1340px; }
 .answer-steps blockquote{margin:.25rem 0 .25rem .5rem;padding-left:.5rem;border-left:3px solid currentColor;color:inherit;opacity:.85;font-size:.9em}
 .live-toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 10px; max-width: 260px; }
 .live-toggle[hidden] { display: none; }
+.writer-tag { display: block; margin-top: 6px; font-size: 12px; opacity: .75; }

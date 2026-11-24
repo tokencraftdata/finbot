@@ -10,6 +10,12 @@ guarantee is called out under "Upgrade notes".
 Release candidate. Verified offline only (scripted model, synthetic data); not deployed.
 
 ### Added
+- NAACL demo (synced from the public soovadeep/finbot-demo release 1.0.0, including Apurba's
+  merged evaluation and paper revisions): the conversation carries the customer's question
+  through confirmation; `finbot/requested_fields.py` requires single-record answers to cover each
+  requested field or state its absence; hedges stay with their clause; every demo answer is
+  labelled with its writer; optional `FINBOT_SEMANTIC_VERIFICATION=llm` evidence review; fresh
+  30-answer LLM study in `results/naacl2027/fresh-llm-v1/`.
 - Twelve domain plug-ins (accounts, transfers, KYC, lending, cards, onboarding, disputes,
   mortgages, BNPL, insurance, subscriptions, card payments), selected with `FINBOT_DOMAINS`.
 - Value provenance: facts in an answer must come from fields our own systems set.
