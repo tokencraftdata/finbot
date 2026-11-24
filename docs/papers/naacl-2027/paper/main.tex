@@ -18,7 +18,7 @@
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
 
-\title{Clarify, then Verify: A Payment-Support Assistant That Asks\\Which Record You Mean Before It Answers}
+\title{Finbot: From Payment Ambiguity\\to Evidence Grounded Answers}
 
 \author{Sandip Nandi \and Apurba Bose \and Aishwarya Bose \and Soovadeep Bakshi \\
   Independent Researchers}
@@ -27,196 +27,184 @@
 \maketitle
 
 \begin{abstract}
-Customers rarely quote a transaction ID, so a payment-support assistant that guesses which
-payment is meant can answer correctly about the wrong money. Finbot, an open-source
-demonstration, joins two steps in one conversation. It keeps a probability over the customer's
-authorized records, asks the one or two questions with the highest expected decision value, and
-has the customer confirm a record from a short list; a probability never selects a record. It then
-answers about that record only through a conservative evidence-consistency gate that checks every
-amount, status and cause against it, with repair, a record-built answer and refusal as fallbacks.
-An inspector shows beliefs, question scores, evidence and rejected drafts. On 224 real Banking77
-questions with references removed, paired with synthetic records and answered by simulated
-customers from two model families, one question lifts the share of episodes whose most likely of
-eight records is the right one from 13\% to 69--74\% (fixed order: 19\%). Confirmation keeps
-wrong-record selections at 2--4\%, against 21--26\% when acting on the top guess. With equal
-amounts, one question still ranks the right record first in 46\% of episodes (fixed order: 16\%).
-On held-out drafts the gate rejects 82\% of injected errors.
+Payment-support conversations combine incomplete descriptions with questions about payment
+outcomes, decline reasons and policies. We present Finbot, an open-source, read-only assistant
+combining clarification, scoped retrieval, checked explanations and recovery from unsupported
+drafts. Its conversation view handles uncertain details, conflicting selections and corrections; a
+complementary inspector covers declines, unknown outcomes, record comparisons and cited policies.
+Reviewers inspect claim-to-field traces and inject faults to observe repair, fallback or refusal.
+Financial-role checks distinguish expected/actual settlement dates and payment/refund amounts,
+even when values occur on the correct record. A scripted writer supports reproducibility; live
+answers are optional. Simulations, replays, ablations and 30 fresh live answers reveal strong
+simple baselines, false rejections and residual semantic errors. We release code, traces and cached responses
+without claiming human usability gains or complete financial correctness.
 \end{abstract}
 
 \section{Introduction}
 
-A payment-support assistant that answers from retrieved records can still be wrong about the
-customer's money in two ways. It can state a fact the record does not support, or it can state
-a supported fact about the wrong record. The first failure has drawn most of the attention in
-grounding and verification work \citep{gao-etal-2023-rarr}. The second begins earlier, when
-the customer does not say which payment they mean. ``I was charged twice at the restaurant''
-gives no reference; the customer's account may hold five card payments that week.
+Payment support spans declines, transfers, comparisons and policy questions. It requires
+resolving incomplete descriptions, preserving record identity through corrections, and grounding
+explanations in record or policy evidence.
 
-The usual responses to this are to ask for the reference, which customers often do not have
-at hand, or to show the whole list. The first stalls the conversation; the second works when
-the customer can read a list, but is long on a phone screen and does not fit a voice channel. Clarifying questions are a well-studied alternative
-\citep{rao-daume-iii-2018-learning,aliannejadi2019asking,kuhn2022clam}, and Bayesian
-experimental design gives a principled way to choose them \citep{lindley1956measure}. Recent
-work applies expected information gain to eliciting what a user wants from a language model
-\citep{piriyakulkij2023active,li2025eliciting}.
+Bayesian question selection \citep{lindley1956measure} and evidence-based revision
+\citep{gao-etal-2023-rarr} address parts of this problem; financial agents already use
+confirmation and guardrails \citep{chua-etal-2025-banking}.
 
-Finbot puts the two halves in one conversation (Figure~\ref{fig:architecture}). A clarification
-step narrows the customer's authorized records with at most two multiple-choice questions and
-ends only when the customer confirms a record. A verification step then answers about that
-record, and code decides what may be said through a conservative evidence-consistency gate. The demonstration makes each decision inspectable.
-Each part rests on established techniques; what is new is how they are joined. In this
-architecture for conversations about ambiguous structured records, a probability ranks records but
-never authorizes an answer, and the customer's confirmation is the only path from the
-clarification step to the answering step. Our contributions are:
+Finbot's central systems contribution is an inspectable software architecture integrating
+Bayesian belief updating and decision-value question selection with explicit conversation state,
+confirmation, scoped retrieval and evidence verification (Figure~\ref{fig:architecture}).
+Beliefs guide questions; state transitions govern record access, correction handling and answer
+release. This connects probabilistic reasoning to auditable software controls throughout the
+support workflow. We contribute:
 \begin{itemize}\itemsep0pt
-\item An interactive system that joins Bayesian record clarification, explicit confirmation and
-  corrections with record-grounded answer verification and an evidence inspector.
-\item An ambiguity benchmark of 224 real customer questions with their references removed, each
-  paired with two to eight similar records, and a simulated-customer protocol with three personas.
-\item An evaluation with two simulator families, safety stress tests, a same-amount slice,
-  sensitivity, a language-model question chooser, free-text replies, held-out tests of the answer
-  checks and a live-writer run. It needs no human participants.
+\item A controller linking belief updates and question scores to clarification; explicit
+  confirmation and conflict resolution govern retrieval for explanation.
+\item Inspectable verification and bounded recovery, exposing drafts, source fields and rejection
+  reasons for record explanations, comparisons and cited policies.
+\item Reproducible simulations, controller replays and value-preserving ablations that distinguish
+  record ownership from financial meaning, including payment/refund amounts and expected/actual
+  settlement dates. These diagnostics do not establish customer accuracy.
 \end{itemize}
-The demonstration is meant for people who build assistants over customers' account data, and
-for researchers studying clarification and grounded generation. A hosted copy runs at \url{https://finbot-demo-20852907589.us-central1.run.app}. The
-system also runs locally with no model account: \texttt{python -m finbot.demo} serves the same pages. The code, data, results and a 2.5-minute video are at
+The demo uses synthetic records and policies and executes no payments, refunds or disputes.
+The hosted demo is at \url{https://finbot-demo-20852907589.us-central1.run.app}.
+Run \texttt{python -m finbot.demo} locally without a model account. Code, data, results and a 2.5-minute video are at
 \url{https://github.com/soovadeep/finbot-demo} (MIT license).
 
 \begin{figure*}[t]
 \centering
 \input{architecture}
-\caption{One conversation in Finbot, in three steps. (1)~Clarification keeps a belief over the
-customer's authorized records and asks at most two questions. (2)~The customer confirms one record
-from a short list (or none). (3)~Only the confirmed record ID passes to the answering step, where
-code controls tool access, the checks and the recovery path, and the model chooses tools and
-writes drafts. The inspector observes all three steps (dashed links).}
+\caption{Clarification filters supplied details and scores questions over matching records.
+Conflicting selections require explicit resolution; customers may leave unresolved. Code restricts
+answering to the confirmed ID and governs verification and recovery. Dashed links show inspector
+observations. The separate inspector also supports direct comparisons and policy questions.}
 \label{fig:architecture}
 \end{figure*}
 
 \section{System}
 \label{sec:system}
 
+\paragraph{Interaction surfaces.} The conversation interprets messages and asks template-based
+questions without an LLM, then summarizes one confirmed record among four synthetic payments.
+Ten \texttt{/inspector} presets cover declines, unknown outcomes, comparisons, policies, financial roles and recovery.
+Both share answering and verification; the conversation does not route arbitrary policy or
+multi-record requests to these presets.
+
 \subsection{Clarifying which record}
 
 \paragraph{Candidates and beliefs.}
-The session starts from the records the customer is authorized to see; clarification never
-retrieves or grants access to anything new. Each candidate has four displayable attributes:
-kind (card payment or bank transfer), merchant or payee, date and amount. The belief starts
-uniform over up to eight candidates.
+Let $b(h)$ be the belief that authorized record $h\in\mathcal{H}$ is intended, initially
+$b_0(h)=1/|\mathcal{H}|$. Question attributes are kind (card or transfer), payee, date and amount.
+The demo has four synthetic records; the component study uses up to eight. Clarification cannot
+expand this authorized pool.
 
 \paragraph{Questions and replies.}
-Each question $q$ asks for one attribute $k$ and offers the values $O_q$ that distinguish the
-remaining candidates, plus ``I'm not sure'' ($?$). Let $h_k$ be candidate $h$'s value. A reply $r$
-has likelihood
-\[
-P(r \mid h, q) = \begin{cases}
-u_k & r = {?}\\
-(1-u_k)\,a_k & r = h_k\\
-(1-u_k)\,\frac{1-a_k}{|O_q|-1} & \text{otherwise,}
-\end{cases}
-\]
-and the belief updates by Bayes' rule, $b'(h) \propto b(h)\,P(r \mid h, q)$, so ``not sure''
-carries no information. The settings $(a_k, u_k)$ are $(0.9, 0.1)$ for the kind of payment,
-$(0.85, 0.15)$ for the date and $(0.8, 0.2)$ for the payee and the amount. A detail volunteered
-in free text enters the same way, with $a = 0.65$ if it is hedged (``I think it was a
-transfer''). These are design settings, not measured human accuracy;
-Sections~\ref{sec:more} and~\ref{sec:safety} test what happens when they are wrong.
+A question $q$ offers distinct attribute values plus ``I'm not sure''. For reply $r$ and assumed
+likelihood $\ell_q(r\mid h)$ (Appendix~\ref{app:repro}), Bayes' rule gives
+\begin{equation}
+b_{q,r}(h)=\frac{b(h)\,\ell_q(r\mid h)}{\sum_g b(g)\,\ell_q(r\mid g)}.
+\label{eq:bayes}
+\end{equation}
+An unsure reply has the same likelihood for every record, leaving beliefs unchanged; a
+zero-probability reply also retains the prior. Hedged details use lower assumed reliability.
+These are response-model assumptions, not measured human accuracy.
 
 \paragraph{Choosing the next question.}
-Three selectors are implemented. \emph{Fixed} asks attributes in a set order.
-\emph{Information gain} maximizes $\mathrm{IG}(q) = H(b) - \sum_r P(r)\,H(b_r)$, where $b_r$ is
-the belief after reply $r$ and $P(r) = \sum_h b(h)\,P(r \mid h, q)$. With
-$e(b) = 1 - \max_h b(h)$, the chance of picking the wrong record, \emph{decision value}
-maximizes its expected drop minus a cost $c = 0.02$ per question:
-\[
-\mathrm{DV}(q) = e(b) - \textstyle\sum_r P(r)\, e(b_r) - c,
-\]
-and stops when no question has $\mathrm{DV}(q) > 0$. Unlike information gain, decision value counts only the drop in the chance of picking the wrong
-record, the error confirmation guards against, and its cost lets it stop early. All selectors stop after the budget (two by
-default) or once one record holds 95\% of the belief. The live demonstration asks by decision
-value, the selector that does best in Section~\ref{sec:eval}, and its inspector shows both
-scores.
+Define $p_q(r)=\sum_h b(h)\ell_q(r\mid h)$ and entropy
+$H(b)=-\sum_h b(h)\log_2 b(h)$. Information gain (IG) is the expected entropy reduction:
+\begin{equation}
+\mathrm{IG}(q)=H(b)-\sum_r p_q(r)\,H(b_{q,r}).
+\label{eq:ig}
+\end{equation}
+With $e(b)=1-\max_h b(h)$, decision value (DV) is the expected reduction in maximum-belief
+selection error, minus cost $c=0.02$:
+\begin{equation}
+\mathrm{DV}(q)=e(b)-\sum_r p_q(r)\,e(b_{q,r})-c.
+\label{eq:dv}
+\end{equation}
+Sums include unsure replies. This hypothetical choice scores questions; it never selects a
+record for answering. The component compares IG and DV with fixed order, amount-first and
+most-distinct options (fixed-order ties). It stops at its question budget or 95\% belief;
+IG and DV additionally require a positive score. The demo uses DV after renormalizing beliefs
+over matching records, stopping at two questions, a single match, indistinguishable matches,
+or no useful question.
 
 \paragraph{Confirmation and corrections.}
-The customer then sees the most likely records, most likely first, and picks one or says none
-match. A high probability is used only to order this list; it never selects a record. The
-customer can change the selection later. A correction increases a revision counter and
-discards the earlier answer, so no answer about the old record survives.
+The demo filters unhedged details while retaining alternatives for hedged details. A selection
+conflicting with supplied type, payee, date, amount, currency or reference pauses retrieval for
+explicit correction, reselection or abstention. Stale acknowledgements are rejected; changed
+selections supersede prior answers. Conflict resolution is outside the two-question budget.
+Consistent but mistaken confirmations remain possible: the system cannot infer hidden intent.
 
-\subsection{Answering about the confirmed record}
+\subsection{Evidence retrieval, explanation and recovery}
 
-The confirmed record ID is the only thing that passes to the answering step, which fetches the
-record again through a gateway scoped to the customer's session. A model drafts the answer in a
-tool loop. Before anything is shown, deterministic checks compare every amount, currency, date,
-status, cause and reason code in the draft with the record and with the policy table; they also
-check that the returned record carries the requested ID. A failing draft gets one repair; if
-that fails too, code builds an answer from the record and checks it; refusal comes last. Fields
-written by third parties, such as merchant descriptors, are shown to the model but cannot vouch
-for a stated fact.
+The writer uses read-only tools to retrieve records and policy evidence. In the conversation,
+the confirmed record is fetched again to answer the customer's own question; inspector requests
+can name multiple records or ask about policy. Deterministic checks compare recognized amounts,
+currencies, dates, statuses, causes and codes with eligible evidence. A failing draft gets one
+repair, then a checked record-built answer, then refusal. Third-party fields such as merchant
+descriptors cannot support factual claims.
 
-\paragraph{Security boundaries.} The customer's tenant comes from the authenticated session, and
-the tool schemas have no tenant field, so the model cannot widen its scope. The confirmed ID is
-held by code, not by the model, and the confirmed record is the only one the answering step can
-read: a lookup of any other ID, including the customer's other candidates, returns ``not found'',
-so no other record can become evidence. A lookup that returns a record other than the one requested
-is rejected, as is an ID in the draft that was not looked up.
+\paragraph{Access boundaries.} The demo fixes a synthetic customer identity; it does not
+authenticate real banking customers. Code binds the tenant and confirmed ID outside the model's
+tool arguments. The conversation exposes only the confirmed record to the answering step;
+other lookups return ``not found''. Mismatched returned IDs are rejected.
 
-The checks are deterministic extractors, not a model. Regular expressions and small phrase
-tables pull out of the draft every money amount and currency, date, card's last four digits,
-reason code and URL, and every status or cause stated in words (``it was declined because the
-card was reported lost''), with negation and hedges handled. Each extracted value must occur in
-the tool results for the confirmed record and the session's tenant, and a cause in words must
-map to the recorded reason code; otherwise the draft is rejected with a reason such as
-\texttt{ungrounded\_amount:12.34}. A policy statement must reproduce a sentence of the help page
-it cites. The checks are therefore exact for canonical structured values (amounts, fees,
-currencies, record IDs) but only as complete as their rules for free wording and unusual formats
-(status paraphrases, numeric dates, bare web addresses); Section~\ref{sec:inject} measures both.
-The gate checks evidence consistency, not meaning: not the role a supported value plays, nor
-whether a fact is left out.
+Regular expressions and phrase tables recognize supported claim formats, with limited negation
+and hedge handling. Recognized values must occur in eligible evidence; recognized causes must
+map to recorded reason codes. Policy statements must retain complete cited passages. Explicit
+comparisons require each requested record and recognized requested fields, including in fallback.
+Single-record answers must state each requested field or its absence, so ``Your payment was \$200'' fails ``How much was refunded?''.
+Coverage is finite: unrecognized wording, date formats and bare web addresses can evade extraction
+(Section~\ref{sec:inject}); omissions remain possible. A passing gate does not establish correctness.
+
+\paragraph{Financial roles.} A recognized claim $c=(h,r,v)$ identifies a record, role and value.
+The role maps to a schema path $\pi(r)$; support requires $v=D_h[\pi(r)]$ after normalization,
+using the latest lookup $D_h$. Roles cover payment/refund amounts and expected/actual settlement
+dates; actual dates also require settled status. The inspector exposes the phrase, role, field
+and verdict. Fallback states when actual dates are unavailable. Finite English patterns limit coverage.
+
+Two optional semantic checks run in the same gate: Bedrock contextual grounding (unmeasured) and a
+direct LLM evidence review through OpenRouter (\S\ref{sec:inject}). Both are off by default;
+provider failures withhold answers but are not counted as error detections.
 
 \subsection{What the inspector shows}
 
-The demonstration page holds the conversation on the left and an inspector on the right. During
-clarification the inspector shows the belief over candidates as bars and, for every question
-it considered, the expected information gain and how much the question would cut the chance of
-picking the wrong record, so a reviewer can see why a question was chosen. After confirmation it shows the retrieved record and a numbered account
-of how the answer was checked: which records were fetched, each rejected draft with its reasons
-in plain words and the rejected text, and whether the final answer is the model's own, a repair
-or built by code. An ``injected model fault'' menu adds a wrong status, a wrong amount once,
-a wrong amount every time, or no fault, so a reviewer can watch each recovery path.
+Both interfaces expose evidence, drafts, rejection reasons and recovery; the conversation adds
+beliefs and question scores, and the inspector adds policy excerpts and trace export. Fault
+injection changes drafts while preserving evidence: a status or fee in the conversation; also
+record ownership, financial roles or policy rules in the inspector. These test recovery, not natural LLM error rates.
 
-\paragraph{Writers.} By default the hosted page and \texttt{python -m finbot.demo} draft answers
-with a scripted writer over synthetic records, so reviewers need no key and every run is
-reproducible; clarification itself uses no language model. A switch on the hosted page has a live
-model (Llama 3.3 70B through OpenRouter) write the answer about the confirmed record instead, inside
-the same conversation and behind the same checks, repair and fallback; the fault menu applies to
-either writer. Live answers are capped per visitor and per day, and the scripted writer answers
-when the cap is reached or the provider fails.
+\paragraph{Writers.} The default writer is scripted; optional Llama 3.3 70B through OpenRouter
+uses the same scope, checks and recovery. Visitor/daily caps and provider failure trigger scripted
+fallback; each answer is labelled scripted, newly generated, cached replay, or scripted after a cap or
+failure. Clarification uses no LLM.
 
 \section{Demonstration walkthrough}
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{conversation.png}
-\caption{The walkthrough in the hosted demo, with the fault menu set to ``wrong amount every
-time''. (a)~Two questions narrow four \$200 payments to one, which the customer confirms.
-(b)~The belief inspector at the first question: four records at 25\% each, and each question's
-decision value and information gain. (c)~The check of the answer: the record is fetched again,
-the draft and its repair are rejected for stating a fee the record does not contain, and code
-builds the answer from the record.}
+\caption{Conversation walkthrough with ``wrong amount every time''. (a)~Two questions narrow
+four \$200 payments before confirmation. (b)~Beliefs and question scores at the first question.
+(c)~Both drafts invent a fee; the gate rejects them and checks a record-built fallback.}
 \label{fig:screenshot}
 \end{figure*}
 
 
-Figure~\ref{fig:screenshot} shows this conversation. The account holds four \$200 payments: a
-card payment and a bank transfer to each of two payees, on November 15 and 16. The customer writes
-``My \$200 payment hasn't arrived.'' The amount rules nothing out, and every question splits the records in half. The customer says it was a bank transfer and, asked for the date,
-replies ``Willow Repairs'', which the parser takes as the payee. One record now holds 72\% of the
-belief and is offered for confirmation, with the others still listed. With the fault menu at
-``wrong amount every time'', the draft and its repair both add a 12.34 fee and are rejected
-(\texttt{ungrounded\_amount:12.34}), and the customer sees an answer built from the record: the
-200.00 USD transfer is pending. If the customer then writes ``Actually, it was a card payment on
-November 16'', that answer is discarded and the matching card record is offered.
+In Figure~\ref{fig:screenshot}, ``My \$200 payment hasn't arrived'', ``bank transfer'' and
+``Willow Repairs'' give one record 72\% belief for customer confirmation. Both drafts invent a
+12.34 fee; fallback reports the transfer as pending. Correcting to ``card payment on November 16''
+supersedes the answer and requires fresh confirmation. Contradictory selections pause for resolution.
+
+\paragraph{Additional scenarios.} Inspector presets explain declines and unknown timeouts,
+reject cross-record amounts and reversed cited policies, and distinguish a \$200 payment from
+its \$50 refund. ``Expected is not actual'' shows a date-role rejection and repair. Failed
+policy-only repairs produce refusal. All policies are fictional.
+
+
+
+\section{Evaluation}
+\label{sec:eval}
 
 \begin{table}[t]
 \centering\small
@@ -232,6 +220,8 @@ None & 0 & 13 & 17 & 3.1 & 13 & 21 & 5.4 \\
 Fixed, 1 & 1 & 19 & 24 & 2.2 & 19 & 30 & 5.8 \\
 IG, 1 & 1 & 65 & 44 & 2.2 & 70 & 59 & 4.0 \\
 DV, 1 & 1 & 69 & 47 & 2.2 & 74 & 63 & 4.0 \\
+Amount-first, 1 & 1 & 63 & 42 & 2.2 & 75 & 63 & 4.0 \\
+Most-distinct, 1 & 1 & 72 & 50 & 2.2 & 77 & 66 & 4.0 \\
 Fixed, 2 & 1.95 & 72 & 48 & 1.8 & 77 & 66 & 4.0 \\
 IG, 2 & 1.95 & 73 & 46 & 1.8 & 78 & 66 & 4.0 \\
 DV, 2 & 1.36 & 74 & 49 & 2.2 & 79 & 66 & 4.0 \\
@@ -239,180 +229,202 @@ DV, 2 & 1.36 & 74 & 49 & 2.2 & 79 & 66 & 4.0 \\
 Show all 8 & 0 & n/a & 60 & 1.8 & n/a & 81 & 3.6 \\
 \bottomrule
 \end{tabular}
-\caption{Eight candidate records, 224 episodes, mixed personas (\%). Fixed: fixed order; IG: information gain; DV: decision value; the number is the question
-budget; None shows the first two records. Qs: mean questions asked with Haiku customers (Llama: 1.31 for DV, 2). Top-1: episodes whose most likely record
-after the questions is the target. Corr.\ and Wr.: episodes in which the customer
-confirmed the target or another record from the two-record short list (or from all eight).
-``+ fallback'' shows all eight only to customers who reject the short list. Correct-rate
-intervals are about $\pm$6 points.}
+\caption{Eight-record component study, 224 episodes (\%). Fixed: fixed order; IG: information gain;
+DV: decision value. Suffix: question budget. Qs: Haiku mean (Llama DV2: 1.31). Top-1: target
+ranked first. Corr./Wr.: correct/wrong confirmations from the two-record shortlist or full list.
+None shows the first two records; fallback shows all eight after rejection. Heuristic rows are
+exploratory cached comparisons. Correct-rate intervals are approximately $\pm$6 points.}
 \label{tab:main}
 \end{table}
 
-\section{Evaluation}
-\label{sec:eval}
+Table~\ref{tab:capabilities} distinguishes component experiments from authored workflow checks.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}p{.31\columnwidth}X@{}}
+\toprule
+Capability / demo & Evidence and boundary \\
+\midrule
+Clarification / conversation & 224 scenarios, two simulators and stronger baselines; component policy differs. \\
+Confirmation, corrections / conversation & 60 controller replays; unit and browser checks include conflicts. Not customer accuracy. \\
+Explanations, recovery / both views & Paired mutations and live-writer audit (\S\ref{sec:inject}); semantic errors remain. \\
+Financial roles / inspector & 60 corruption pairs, 12 equal-value controls and cached-draft replay; finite claim formats. \\
+Requested fields, live answers / both & 30 fresh Llama answers, provisional labels; only 2 wrong drafts. \\
+Record comparison / inspector & 28 workflow runs; 38 mutation pairs reused to verify fixes. \\
+Policy, refusal / inspector & 12 workflow runs; 36 mutation pairs reused to verify fixes. \\
+Trace inspection / both views & Browser and accessibility checks (Appendix~\ref{app:ui}); no comprehension study. \\
+\bottomrule
+\end{tabularx}
+\caption{Capability-to-evidence map. Inspector runs and mutations are authored synthetic
+checks; performance on natural customer requests has not been measured.}
+\label{tab:capabilities}
+\end{table}
 
 \subsection{Ambiguity benchmark}
 
-We take every Banking77 test question \citep{casanueva-etal-2020-efficient} in our two
-evaluation sets that is backed by a card payment or a bank transfer, 224 in all, and delete the
-transaction or transfer reference from the text with rules (``Re txn\_\ldots:'' and bracketed IDs
-are removed; a bare ID becomes ``it''). The original record is the hidden target. It is joined
-by similar records from the same customer: the same kind of payment where possible, then the
-nearest dates, with ties broken at random (seed 2027). The questions are real customer wording;
-the records come from a seeded synthetic generator: each customer pays a few invented merchants
-and payees (a transfer's payee is an account such as ``account ending 6811''), dates fall in
-October and November 2026, and no two records in an episode share an amount. The main set fixes
-eight candidates per episode; a target shares its kind with 6.6 of the seven others on average,
-its payee with 4.0 and its date with 2.2. A second set draws two to five (mean 3.6). In 153 of the
-224 episodes a distractor has the same kind and date as the target. In 192 episodes the question
-is \emph{naturally fitting}: what it asks about is consistent with its record (criteria in
-Appendix~\ref{app:bench}). Results on these 192 differ from those on all 224 by at most three
-points. Because amounts are unique, an answer about the amount identifies a record outright;
-Section~\ref{sec:same} deliberately removes this shortcut with a second copy of the set.
+We pair 224 Banking77 test questions \citep{casanueva-etal-2020-efficient} with synthetic card
+payments or transfers and remove their added references. Same-customer distractors prefer the
+target's payment kind and nearby dates (seed 2027). The main set has eight candidates with
+unique amounts; a smaller set has two to five (mean 3.6). Restricting to the 192 questions
+consistent with their paired records changes the original rates by at most three points
+(Appendix~\ref{app:bench}). Section~\ref{sec:same} removes the unique-amount shortcut.
 
-\subsection{Simulated customers}
+\subsection{Clarification component study}
 
-A language model plays the customer. It sees its opening message and a memory note, never the
-candidate list until the confirmation step, and it answers in JSON. Each episode gets one of three
-personas, assigned by a fixed seed: \emph{receipt} (40\%) knows every detail; \emph{vague}
-(35\%) remembers the payee and month and a rounded amount; \emph{misremembers} (25\%) is
-confident about one wrong detail taken from another candidate. Unlike the demonstration, the
-simulated customer answers only through the question's options. The system prompt tells the
-model to say it is not sure whenever its note does not settle a question. We run two model
-families, Claude Haiku 5.5 and Llama 3.3 70B Instruct, so that results do not rest on one
-simulator. Replies are cached per question and per list, so every selector meets the same
-customer and differences between selectors come from the questions they ask. The study made
-9,501 model calls and cost under US\$5.
+This study uses \texttt{ClarificationSession}, which updates beliefs from option replies and
+offers a ranked two-record shortlist. The deployed \texttt{Conversation} controller also parses
+openings and free text, filters on unhedged details and exposes other records. Shared scoring
+functions do not make these policies equivalent; the rates below describe the component only.
+Separate controller replays use 15 authored event sequences and four fault settings, including
+conflicting selections. All 60 meet expected behavior with a scripted writer and no model calls
+(Appendix~\ref{app:ui}). These are regression checks, not customer accuracy.
 
-We compare five strategies: no questions (show the first two records), the three selectors,
-and the reference baseline of showing every candidate at once. An episode is \emph{correct}
+A simulated customer sees its opening and memory note, then candidates only at confirmation.
+Seeded personas are \emph{receipt} (40\%, all details), \emph{vague} (35\%, partial details) and
+\emph{misremembers} (25\%, one confident wrong detail). Claude Haiku 5.5 and Llama 3.3 70B
+Instruct answer options, including ``not sure''. Replies are cached per question and confirmation
+list, giving selectors identical responses to identical requests. The original study made 9,501
+model calls for under US\$5; added baseline replays make none.
+
+We compare the five selectors, no questions (show the first two records), and showing every
+candidate at once. An episode is \emph{correct}
 when the customer confirms the target, \emph{wrong} when they confirm another record, and
-\emph{unresolved} when they pick none. All intervals are 95\% Wilson intervals.
+\emph{unresolved} when they pick none. Rate intervals are 95\% Wilson intervals; the added
+paired baseline comparisons use target-record-cluster bootstrap intervals.
 
 
 
 \paragraph{Results.}
-Table~\ref{tab:main} gives the main results. Among eight records, one Bayesian question puts
-the target first in 65--74\% of episodes, against 19\% for a question asked in fixed order and
-13\% for none; the customer then confirms the target in 44--63\% of episodes, about twice the
-fixed-order rate under both simulators. With a budget of two, fixed order catches up (48\% and
-66\% correct) but asks 1.95 questions; decision value reaches the same rates with 1.31 to
-1.36, because it stops when another question is not worth asking. On the smaller set (two to five records), the selectors differ
-little: one question in any order already puts the target first in 64--70\% of episodes.
+Against fixed order, DV reaches similar two-question correctness with fewer questions
+(1.31--1.36 versus 1.95; Table~\ref{tab:main}).
 
-Showing every record at once resolves more episodes than the short list alone (60\% and 81\%):
-the simulated customers are good at scanning lists. The two combine well: when the customer
-rejects the short list, the system shows the full list. Decision value followed by this fallback confirms the target in
-66\% (Haiku) and 81\% (Llama) of episodes, matching or beating the full list, while only 49\%
-and 30\% of customers ever see eight records; wrong selections rise slightly, to 3.1\% and
-4.9\%, because a customer gets two chances to choose. The simulators differ mainly on vague customers, whom Haiku often leaves unresolved,
-as its prompt asks (Appendix~\ref{app:bench}).
+Stronger untuned heuristics qualify this comparison. One most-distinct question yields
+49.6\%/66.1\% correct confirmations (Haiku/Llama), versus 46.9\%/62.5\% for one DV question;
+amount-first yields 41.5\%/63.4\%. Most-distinct also matches or exceeds two-question DV and
+wins on the same-amount set (32.6\%/46.9\% versus 29.9\%/43.3\%, one question).
+These comparisons have 224 episodes. Released bootstrap intervals flag missing cache coverage:
+two-question amount-first has 223 episodes per simulator.
+
+Showing all records yields more correct confirmations than the shortlist (60\%/81\%). In a
+component variant, offering the full list after shortlist rejection raises DV correctness to
+66\%/81\%, with 49\%/30\% of customers seeing eight records, but wrong selections rise to
+3.1\%/4.9\%. These rates do not establish superiority or equivalence. The comparison measures
+simulated identification and question count; human effort and completion time remain unmeasured.
 
 \paragraph{Without unique amounts.}
 \label{sec:same}
-Decision value asks for the amount first in 128 of 224 episodes (fixed order: 11). A second copy
-of the set gives every candidate the target's amount and currency; only 99 targets then differ
-from all others in kind, payee or date. One decision-value question puts the target first in 46\%
-of episodes (fixed order 16\%, none 13\%) and in 85\% of the 99 (fixed order 18\%). On those 99,
-decision value with two questions confirms the target in 68\% (Haiku) and 85\% (Llama) with
-2--3\% wrong, against 73\% and 88\% for the full list (95\% CIs in Appendix~\ref{app:same}). In the
-other 125 the target has a twin that no question or list can separate. When the remaining records
-agree on every attribute, Finbot says so, ranks none first and asks for the reference or
-lets the customer leave it unresolved.
+Giving all candidates the target's amount and currency leaves only 99 distinguishable targets.
+On these, two-question DV confirms 68\%/85\% correctly, versus 73\%/88\% for the full list
+(Appendix~\ref{app:same}). The other 125 have indistinguishable twins. For these, the component
+ranks a shortlist; the demo requests a reference or abstention.
 
 \subsection{Sensitivity, baseline and free text}
 \label{sec:more}
 
-Three further studies reuse the cached replies (eight records, budget two;
-Appendix~\ref{app:studies}). Within this benchmark, one reliability for every attribute, from 0.6
-to 0.99, changes no question: the amount question then always scores highest, and after its
-answer no single question can change the most likely record, so decision value stops. Claude
-Sonnet 5.5 choosing the questions reaches 43\% and 63\% correct, against 49\% and 66\%. With
-free-text replies, the deterministic rules read 63\% of
-definite answers with one wrong read in 670 replies and leave the rest to the option buttons;
-correct confirmations fall to 42\% and 51\%.
+Appendix~\ref{app:studies} reports reliability sensitivity, a Sonnet question chooser and free-text
+replies. Sonnet reaches 43\%/63\% correct confirmations versus DV's 49\%/66\%.
+The parser reads 63\% of definite free-text replies, with one wrong read in 670;
+correct confirmations fall to 42\%/51\%.
 
 \subsection{Safety under wrong assumptions}
 \label{sec:safety}
 
 Acting on the top guess after the questions would pick the wrong record in 26\% (Haiku) and
 21\% (Llama) of episodes; with confirmation, wrong selections are 2.2\% (0.9--5.1\%) and 4.0\%
-(2.1--7.5\%), no higher than showing the whole list (1.8\% and 3.6\%). When every customer is
-confident about one wrong detail, acting on the top guess would be wrong in 42\% of episodes, while
-confirmation keeps wrong selections at 5.4\% and 5.8\%, in line with the full list (4.5\% and
-7.6\%). If the system assumes every
-reply is right 99\% of the time, it stops sooner on the smaller set and wrong selections are
-unchanged (4.9\% and 5.8\%): a wrong belief only reorders the short list.
+(2.1--7.5\%), numerically higher than showing the whole list (1.8\% and 3.6\%). Overlapping
+intervals do not establish equivalence or non-inferiority. With every customer confidently wrong
+about one detail, top-guess selection is wrong in 42\%; confirmation yields 5.4\%/5.8\% wrong,
+versus 4.5\%/7.6\% for the full list. Confirmation limits, but cannot eliminate, wrong-record risk.
 
 \subsection{Answer checks}
 \label{sec:inject}
 
-\paragraph{Template tests.} In controlled claim-level tests (no model), we write for each of the
-224 target records five correct drafts and 14 or 15 drafts with one injected error, and check each
-with the stored record as the only evidence. After a first run (96\% of 3,270 errors caught, 81\% of wrong
-statuses) we added missing status paraphrases, so the 98.9\% now caught is tuned; a held-out set
-with new frames and wordings was run once, unchanged. On canonical structured values the checks stay exact: every wrong
-amount, fee, currency and record ID is rejected. On free wording and unusual formats they are not:
-92\% of wrong statuses, 55\% of dates, 43\% of letter-prefixed codes and 17\% of bare \texttt{www}
-links are rejected, 82\% of 3,240 errors overall, and 10\% of 1,120 correct drafts are rejected,
-all ``has not settled yet'' about a pending transfer, which the gate then answers from the record
-(Appendix~\ref{app:inject}).
+\paragraph{Varied support cases.} Initially, scripted inspector runs pass 28/28 comparison and
+10/12 policy checks; component pairs reject 30/36 policy and 20/38 comparison mutations. Fixing
+currency binding, requested-record coverage, complete passages and plural normalization yields
+40/40 workflow passes and 74/74 rejections with clean controls accepted. Ten unchanged swaps are
+excluded; six supported paraphrases are rejected. These are authored development diagnostics;
+component pairs bypass retrieval. Historical reports remain available.
 
-\paragraph{A live writer.} Llama 3.3 70B answered about each of the 128 targets that are card
-payments. 125 first drafts pass; the other three are false rejections (``American Express'' for \texttt{amex}, a channel value read as an ID),
-recovered by repair or the record-built answer. We compared every passing answer with its record: none states a wrong amount, status, code,
-cause or advice, nine give the expected settlement date as the date it settled, and one omits a
-refund. In separate fault-injection runs on the same 128 targets, one repair removes a fee injected
-into the first draft in 127; injected into the repair too, all 128 end in the record-built answer.
+\paragraph{Role ablation.} Six authored records and two wordings produce 48 within-record
+role substitutions and 12 cross-record substitutions, all reusing existing values. Removing both
+binding checks detects 0/60; the existing guardrail with record binding detects 12/60; adding
+financial roles detects 60/60. Each configuration accepts all 60 clean counterparts and 12
+equal-value controls. Four inspector runs cover recovery. These dependent development cases
+do not estimate accuracy: a month-name date and ``You got \$200.00 back'' still pass incorrectly.
+
+\paragraph{Fresh wording.} With runtime frozen, we committed 32 authored draft pairs and 16
+message sequences before evaluation. Role checks reject 12/32 corruptions, versus 0/32 without
+them; all clean counterparts pass. Expected candidate sets match in 15/16 sequences; none answer
+before confirmation. The one failure (an earlier-sentence hedge) is now a fixed development case.
+
+\paragraph{Fresh LLM answers.} After freezing the runtime, a Gemini 2.5 Flash Lite reviewer and 30
+new cases, we generated Llama 3.3 70B answers. Provisional AI-assisted labels mark 2/30 drafts wrong.
+Deterministic checks block 1/2 wrong and 14/28 correct drafts; the reviewer blocks 0/2 and 1/23 it
+reviewed (5 unavailable from rate limits). End to end, deterministic gating releases 23 correct and
+1 wrong answer; adding the reviewer releases 21 and 2, so it stays off.
+
+\paragraph{Template tests and matched controls.} The original 224-episode test reports
+98.9\% rejection on development mutations after tuning status rules, and 82.3\%
+(2,668/3,240) on held-out wordings. Rejection alone does not show which error was caught.
+A post-hoc analysis finds 570 clean controls already fail. Among 2,670 accepted controls,
+mutations cause 2,098 rejections (78.6\%), including zero additional bare-link rejections
+(Appendix~\ref{app:inject}). This earlier analysis did not change verifier rules; it is not a new
+holdout. The original clean-draft set has 114/1,120 false rejections (10.2\%).
+
+\paragraph{A live writer.} Of 128 Llama 3.3 70B card-payment drafts, 125 pass initially;
+three false rejections recover. The AI-assisted author audit of those passes covers 108 distinct
+records, finding nine expected/actual-date confusions and one omitted refund. Retrospective role
+checking blocks the nine date errors and none of 115 author-labelled supported answers; the
+refund omission still passes. This audit-informed development replay is neither independent
+annotation nor new generation. Historical fee injections recover through repair in 127/128 cases,
+or fallback in 128/128 when repair also fails.
+
+\paragraph{End-to-end assessment.} Success requires the intended record and a supported,
+sufficiently complete answer. Only the fresh study has (provisional) labels; gate passes are not labels.
 
 \section{Related work}
 
-Clarifying questions have been ranked by expected usefulness \citep{rao-daume-iii-2018-learning},
-asked in open-domain search \citep{aliannejadi2019asking,zhang2020evaluating}, asked selectively
-when a request is ambiguous \citep{kuhn2022clam}, and chosen by expected information gain to
-elicit what a user wants from a language model \citep{piriyakulkij2023active,li2025eliciting}.
-Simulated users can evaluate such systems before human studies \citep{sekulic2022evaluating}. In Finbot the hypotheses are the customer's own authorized records,
-the options come from those records, and the stopping rule targets the chance of naming the wrong
-one. Post-hoc revision against evidence \citep{gao-etal-2023-rarr}, programmable rails
+Clarification has been ranked by usefulness \citep{rao-daume-iii-2018-learning}, studied in search
+\citep{aliannejadi2019asking,zhang2020evaluating}, used selectively \citep{kuhn2022clam}, and guided
+by information gain \citep{piriyakulkij2023active,li2025eliciting}. Simulated users support early
+evaluation \citep{sekulic2022evaluating}. Finbot derives options from authorized records and
+targets wrong-record risk. Evidence-based revision \citep{gao-etal-2023-rarr}, programmable rails
 \citep{rebedea-etal-2023-nemo} and capability-based separation of control and data
-\citep{debenedetti2025camel} motivate the answering step; none picks the record.
+\citep{debenedetti2025camel} motivate the answering step. In finance, Ryt AI already combines
+deterministic guardrails and customer confirmation \citep{chua-etal-2025-banking}.
+Certainty distortions and omissions are also studied by \citet{nnamdi-etal-2026-epistemic}.
+Finbot's systems contribution connects ambiguous-record confirmation to inspectable financial
+role checks and recovery, with value-preserving ablations. We do not claim a new Bayesian method,
+general semantic verifier or the first financial guardrail.
 
 \section{Limitations}
 
-The customers are language models, not people: they read lists well, follow persona notes more
-consistently than people do, and may share blind spots across the two families, so the results
-describe the simulated setting. The records are synthetic, the
-Banking77 questions were not written about them, the reliabilities
-are chosen, not fitted, and the main set's unique amounts favour the amount question. Candidates
-are capped at eight; larger accounts need a first filter. The answer checks are English rules over
-a fixed set of claim types, and claims outside their vocabulary pass, as 18\% of held-out injected
-errors did; the live-writer run covers one model and card payments only. Its audit found nine passing answers giving an
-expected settlement date as the actual one and one omitting a refund: value matching shows neither
-a value's role nor an answer's completeness. The
-free-text rules miss common ways of naming payees and dates, and corrections are tested only by
-scripted checks. No human or voice evaluation has been done. Finbot is a research demonstration,
-not a system validated for production financial support.
+Simulators may read lists and follow memory notes differently from people and share blind spots.
+The records are synthetic; Banking77 questions were not written about them. Reliabilities are
+assumed, unique amounts favor amount questions, and candidates are capped at eight. Stronger
+heuristics challenge DV's accuracy advantage. Component policies differ from the deployed
+controller, whose confident-detail filters can exclude the target. Conflict checks require
+explicit correction but cannot infer intent or detect all contradictions in free text. Controller,
+policy and comparison checks use authored cases. English parsing and verification miss semantic errors;
+the live-writer audit covers one model and card payments; fresh labels are AI-assisted. No human, voice, independent semantic
+or deployed-customer accuracy evaluation has been completed. Finbot is not validated for
+production financial support.
 
 \section*{Ethics and broader impact}
 
-Telling a customer the wrong thing about their money can cost them fees, repeated charges or
-missed disputes. The design choice we evaluate, that a probability never selects a record, trades
-some resolved conversations for fewer answers about the wrong payment, and we report both sides.
-The demonstration uses synthetic records and executes no payments. Simulated customers were used
-so that no person's financial data was needed; a deployment would need its own consent, retention
-and access controls.
+Wrong-record answers and unsupported financial claims can cause fees, repeated charges or missed
+disputes. We report unresolved cases and remaining errors alongside successful checks. The demo
+uses synthetic records and policies, involves no participants and executes no payments. Deployment
+would require independent validation and appropriate consent, retention and access controls.
 
 \section*{Acknowledgements}
 
-The authors used AI assistants during this project. Anthropic's Claude Code helped write the
-system's code, including the demonstration interface and inspector, ran the evaluations, helped
-audit the live-writer answers, scripted the screen recording of the demonstration video, and helped
-draft and edit this paper; OpenAI Codex helped with earlier implementation and documentation.
-Claude Haiku 5.5 and Llama 3.3 70B Instruct played the simulated customers, Claude Sonnet 5.5 chose
-questions in one baseline, and Llama 3.3 70B writes answers in the live-writer study and in the
-hosted demonstration's optional live mode. The authors reviewed and take responsibility for all
-content, code and results.
+Claude Code and OpenAI Codex assisted development, evaluation and manuscript preparation;
+Claude Code also assisted the author audit and video. The authors are responsible for validation.
 
+\clearpage
 \bibliography{references}
 
 \clearpage
@@ -426,9 +438,18 @@ Simulated customers: \texttt{claude-haiku-5-5} (Anthropic API, default sampling,
 thinking) and \texttt{meta-llama/llama-3.3-70b-instruct} (OpenRouter, temperature 0); chooser:
 \texttt{claude-sonnet-5-5}; live writer: the Llama model (at most 400 output tokens). The benchmark
 uses seed 2027 and personas are seeded by episode ID, so every selector meets the same customer.
-Every simulator reply is cached with its prompt, so all tables recompute without model calls
-(\texttt{scripts/naacl2027/}). Prompts, the full settings, the 192-episode comparison and the live-writer
+Simulator responses are cached; prompt templates remain in the scripts. The added baseline
+replay makes no model calls and reports missing coverage explicitly
+(\texttt{scripts/naacl2027/}). Prompts, settings, the 192-episode comparison and the live-writer
 audit are in \url{docs/papers/naacl-2027/evaluation/paper-details.md} in the repository.
+
+\paragraph{Response model.} In Eq.~\ref{eq:bayes}, attribute $k$ assigns likelihood $u_k$ to
+uncertainty, $(1-u_k)a_k$ to the matching option, and divides the remainder uniformly among
+wrong options. Settings $(a_k,u_k)$ are $(0.9,0.1)$ for kind, $(0.85,0.15)$ for date and
+$(0.8,0.2)$ for payee and amount; hedged details use $a=0.65$. Replies across attributes are assumed
+conditionally independent given the record. The demo rebuilds from a uniform prior with one
+current value per attribute; corrections replace observations and repeats add no evidence.
+These are model assumptions, not measured human reliabilities.
 
 \section{Benchmark and personas}
 \label{app:bench}
@@ -540,42 +561,45 @@ correct and wrong confirmations.}
 \label{tab:same}
 \end{table}
 
-\section{Answer checks by claim type}
+\section{Answer checks with matched controls}
 \label{app:inject}
 
 \begin{table}[H]
 \centering\small
-\setlength{\tabcolsep}{4pt}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}lrrrr@{}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrr@{}}
 \toprule
- & \multicolumn{2}{c}{Development} & \multicolumn{2}{c}{Held-out} \\
-\cmidrule(lr){2-3}\cmidrule(l){4-5}
-Injected error & Drafts & Rejected & Drafts & Rejected \\
+Mutation & Pairs & Clean blocked & New rejection \\
 \midrule
-Wrong amount & 448 & 100 & 448 & 100 \\
-Added fee & 448 & 100 & 448 & 100 \\
-Wrong currency & 224 & 100 & 224 & 100 \\
-Unknown record ID & 224 & 100 & 224 & 100 \\
-Wrong status & 582 & 100 & 552 & 92.0 \\
-Right and wrong mixed & 448 & 97.8 & 448 & 96.9 \\
-Wrong date & 448 & 95.5 & 448 & 55.4 \\
-Wrong reason code & 224 & 97.8 & 224 & 42.9 \\
-Unlisted link & 224 & 100 & 224 & 17.0 \\
+Amount & 448 & 76 & 372/372 \\
+Added fee & 448 & 76 & 372/372 \\
+Currency & 224 & 38 & 186/186 \\
+Record ID & 224 & 38 & 186/186 \\
+Status & 552 & 114 & 394/438 \\
+Date & 448 & 76 & 172/372 \\
+Reason code & 224 & 38 & 58/186 \\
+Bare link & 224 & 38 & 0/186 \\
+Mixed wording & 448 & 76 & 358/372 \\
 \midrule
-All injected & 3,270 & 98.9 & 3,240 & 82.3 \\
-Correct drafts & 1,120 & 0.0 & 1,120 & 10.2 \\
+Total & 3,240 & 570 & 2,098/2,670 \\
 \bottomrule
-\end{tabular}}
-\caption{The demonstration's record checks on template drafts about the 224 target records
-(rejected, \%). Development: the drafts the status paraphrases were added for; before that change
-wrong statuses were rejected in 81.3\% and all errors in 95.6\%. Held-out: new frames and wordings
-written after that change and run once. Held-out misses: dates as 11/12/2026, the code R01, a bare
-\texttt{www} link, ``was paid'' (declined) and ``has gone through'' (failed). All 114 false
-rejections are ``has not settled yet'' about a pending transfer.}
+\end{tabular}
+\caption{Post-hoc paired analysis of the existing held-out wordings. New rejection: corrupted
+blocked / clean accepted, conditional on an accepted control. All 570 rejected controls remain
+rejected after mutation. Thus raw corrupted-draft rejection is 2,668/3,240 (82.3\%), while
+mutation-triggered rejection among accepted controls is 78.6\%. Controls repeat across mutation
+families; these are not independent samples. The separate 1,120-draft clean set has 114 false
+rejections, all from ``has not settled yet'' about pending transfers.}
 \label{tab:inject}
 \end{table}
 
+The released paired report retains both texts, verdicts, reasons and transitions. No bare-link
+mutation changes an accepted control's verdict; the 38 raw link rejections come entirely from
+the pre-existing settlement-phrase failure. Report conditional mutation sensitivity together
+with control rejection: filtering to accepted controls alone would hide false positives.
+Neither value matching nor these template tests establish semantic completeness.
+
+\newpage
 \section{Interface checks}
 \label{app:ui}
 
@@ -584,6 +608,19 @@ scenario, trace export, keyboard navigation, stale inputs, layouts from 320 to 1
 pass. A second script exercises the conversation page (parsing, questions, unknown replies,
 corrections, an unmatched payment, the mobile layout). axe-core 4.10.3 finds no WCAG 2.1 A or AA
 violations in 14 interface states, and no page makes an external request or raises a script error.
-These are feature checks, not measures of user comprehension.
+These historical feature checks do not measure user comprehension. After adding conflict resolution,
+a new Chromium script checks both resolution choices, keyboard operation, superseded answers and
+abstention at 390 and 1280 pixels. Its eight axe-scanned states have no detected violations or
+browser errors; this is not a complete accessibility audit.
+
+The controller replay now contains 15 scripts under four fault settings (60 runs). Six added
+scripts cover repeated conflicting selection, explicit correction and confirmation, keeping
+earlier details, typed correction, abstention and conflict after an answer. All meet their expected
+behavior. Outcomes are 32 correct, four wrong, 16 unresolved (eight appropriately for absent
+targets) and eight awaiting clarification. Twenty runs produce no draft, so their fault settings
+are unused; four paused runs supersede an earlier answer. Unit tests also check every supported
+field, tentative details, stale acknowledgements and that a conflicting selection does not call
+the answering step. These are authored regression cases, not independent users. Correct selection
+and expected fields are scored separately from the verifier; no semantic accuracy is inferred.
 
 \end{document}

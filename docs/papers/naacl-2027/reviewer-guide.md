@@ -1,6 +1,11 @@
 # Finbot demo: reviewer guide
 
-The hosted demo needs no install: the clarify-then-verify conversation is at
+Finbot demonstrates read-only payment support through a conversation interface and an evidence
+inspector. The conversation handles uncertain descriptions, confirmation, corrections and
+confirmed-record explanations. The separate inspector adds decline and timeout explanations,
+two-record comparisons, cited policy responses, controlled faults and recovery traces.
+
+The hosted demo needs no install: the conversation is at
 <https://finbot-demo-20852907589.us-central1.run.app/> and the evidence inspector this guide
 walks through is at <https://finbot-demo-20852907589.us-central1.run.app/inspector>.
 The rest of this guide runs the same server locally.
@@ -10,10 +15,23 @@ It requires no API key, subscription, AWS account, database, Node.js or Docker. 
 model API calls. The interface demonstrates implemented verification and recovery behavior;
 the examples are not evidence of natural model-error rates or general financial correctness.
 
-**Access status:** the repository is private. These instructions are currently usable by
-collaborators with repository access. Before submission, the authors must provide a download
-or hosted demo reviewers can access without that membership. The reviewer artifact URL,
-frozen release revision and archive checksum are pending; no download is promised here.
+## What to try first (this revision)
+
+- **Ask your own question.** In the conversation, type for example *"How much was refunded on
+  my Harbor Books card payment?"* Finbot asks for confirmation, then answers that question about
+  the confirmed record (the refund amount and status), not a generic summary. The question is
+  shown above the answer as **Your question**. A follow-up such as *"When did it settle?"* is
+  answered about the same record. Requests to cancel or refund are declined: the demo is read-only.
+- **Incomplete answers are sent back.** An answer that is true but misses the requested field
+  (for example the payment amount when the refund was asked) fails the requested-information
+  check and is repaired or replaced; inspect `requested_information` entries in the trace.
+- **Live answers are labelled.** On the hosted demo, a toggle in both views drafts answers with
+  Llama 3.3 70B through OpenRouter, under per-visitor and daily caps. Every answer says who wrote
+  it: scripted, newly generated, cached replay, or scripted after a cap or provider error. The
+  same checks and recovery apply. Locally the toggle appears only when the server is configured
+  for a live writer (`FINBOT_DEMO_WRITER=live`, see `deploy/demo/README.md`); everything below
+  uses the scripted writer and needs no key.
+- The `/pilot` pages are off unless the server is started with `FINBOT_DEMO_PILOT=1`.
 
 ## 1. Obtain and run the source
 
@@ -21,11 +39,11 @@ Prerequisites: Python **3.11 or later** and a modern browser. This guide was smo
 macOS with Python 3.12 in a fresh virtual environment without third-party packages. Windows
 and Linux instructions have not yet been separately validated.
 
-For repository collaborators, clone the main branch:
+Clone the repository:
 
 ```sh
-git clone https://github.com/tokencraftdata/finbot.git
-cd finbot
+git clone https://github.com/soovadeep/finbot-demo.git
+cd finbot-demo
 git rev-parse HEAD
 ```
 
@@ -50,13 +68,30 @@ py -3 -m venv .venv-demo
 .\.venv-demo\Scripts\python.exe -m finbot.demo
 ```
 
-No `pip install` is needed for this offline entry point. The repository's broader
-`requirements.txt` supports other application paths and is not required here.
+No `pip install` is needed for this offline entry point.
 
 Open **<http://127.0.0.1:8765/inspector>** for the evidence inspector this guide covers; the
 conversation demo is at <http://127.0.0.1:8765/>. The terminal prints both addresses and
 identifies the mode as offline/synthetic. Leave the terminal running. Stop the server with **Ctrl-C**.
 For an occupied port, use `python -m finbot.demo --port 8766` and open the printed address.
+
+## Try a contradictory selection in the conversation
+
+On the current `main` branch, open the local conversation
+and choose **A selection conflicts with your message**. Send the preset message about the $200
+card payment to Willow Repairs. Expand **Other records** and select the Willow Repairs bank transfer.
+The answer pauses and the prompt displays the conflicting type. Try:
+
+- **Keep my earlier details; choose again**, then confirm the matching card payment.
+- **Use this record and correct my details**, which explicitly changes the conflicting details
+  and confirms the transfer before retrieval.
+- Type a correction, or leave unresolved. A typed correction still requires a fresh confirmation.
+
+Selecting a conflicting alternative after an answer marks the old answer superseded. Tentative
+recollections do not block selection. A mistaken selection consistent with supplied details remains
+possible. This behavior is included in `main`; merging code does not itself update the hosted service.
+The [capability-to-evidence map](evaluation/README.md#capability-to-evidence-map) identifies which
+features have component experiments, regression checks or prepared examples only.
 
 ## 2. Five-minute walkthrough
 
@@ -131,11 +166,10 @@ From the repository root with the demo virtual environment active:
 python -m unittest discover -s tests -p test_demo.py -v
 ```
 
-Expected at the documented baseline: **19 tests pass**, including all eight presets, stage
+Expected: **all 23 tests pass**, including all eight presets, stage
 evidence, JSON export content, input limits, tenant isolation and local HTTP boundaries.
-The documentation smoke check on November 19, 2026 passed these tests and exercised the
-HTTP endpoints in a fresh environment. This is engineering validation, not a user study.
-The later [interface evaluation](evaluation/README.md) passed 18/18 browser criteria across
+This is engineering validation, not a user study.
+The interface checks (paper Appendix F) passed 18/18 browser criteria across
 the eight scenarios, exports, keyboard selection, stale/error states and responsive widths.
 
 For a command-line trace while the server runs, use a second terminal (macOS/Linux):
@@ -151,11 +185,21 @@ python -m json.tool finbot-policy-trace.json
 Expect `outcome` to be `repaired`, two verification steps and an applied `policy_once` fault.
 Delete the downloaded JSON when no longer needed.
 
+## Reproduce varied policy and comparison checks
+
+On current `main`, run `python scripts/naacl2027/evaluate_support.py` without
+starting a server. It saves `results/naacl2027/varied-support-fixed.json`, including full local
+inspector traces, six additional synthetic policy fixtures, matched drafts and expected fields.
+See [the results and concrete examples](evaluation/varied-support.md): after fixes, 28/28 comparison
+and 12/12 policy checks pass; all 74 actual mutations are rejected and their clean controls pass.
+The original failures remain in `varied-support.json`; the rerun is on those same development cases.
+The records supplied by the evaluator are internal fixtures, not new hosted presets. There are
+no model calls or participants, and a branch push does not redeploy the hosted service or video.
+
 ## 5. Troubleshooting and limits
 
 | Symptom | Action / explanation |
 |---|---|
-| Clone fails or GitHub shows 404 | Private-repository access is required until a reviewer package is released |
 | `No module named finbot` | Run from the extracted/cloned repository root |
 | Syntax or import error | Confirm Python 3.11+ and that the full source tree was extracted |
 | Address already in use | Choose `--port 8766` (allowed range: 1024–65535) |
@@ -170,11 +214,13 @@ customer data or expose this development server as a public deployment. Syntheti
 are masked, but a production diagnostic workflow needs explicit access and retention controls.
 
 The inspector enables **extractive** policy verification. Normal application configuration
-defaults to `off`; optional `model` review and Bedrock Guardrails are separate paths described
-in [verification-layers.md](../../verification/layers.md). They may require credentials and
-incur provider charges, and are not enabled by this guide. Automated Reasoning and NeMo are
-not integrated. A legitimate paraphrase may fail extractive checks, while a reused sentence
-can still omit important context. Multi-record fallback can be incomplete. Passing the
+defaults to `off`; the optional LLM evidence review (`FINBOT_SEMANTIC_VERIFICATION=llm`, see
+[the fresh LLM study](evaluation/fresh-llm.md)) and Bedrock Guardrails are separate paths that
+require credentials, incur provider charges and are not enabled by this guide. Automated Reasoning and NeMo are
+not integrated. Extractive checks now require the complete supporting retrieved passage, and
+explicit comparisons require each requested record and recognized fields in fallback too.
+A legitimate paraphrase may still fail; incomplete upstream sources, unsupported formats and
+semantic applicability remain limitations. Passing the
 implemented checks is not a universal correctness or financial-safety guarantee.
 
 ## License and data
@@ -182,6 +228,6 @@ implemented checks is not a universal correctness or financial-safety guarantee.
 The code is [MIT licensed](../../../LICENSE), copyright 2026 Sandip Nandi. The inspector uses
 synthetic fixtures from `finbot/tools.py` and `finbot/demo.py`. Separate evaluation sets use
 Banking77 wording under **CC-BY-4.0**, with attribution and modifications documented in
-[data/README.md](../../../data/README.md); Banking77 is not real customer transaction data.
+[data/naacl2027/README.md](../../../data/naacl2027/README.md); Banking77 is not real customer transaction data.
 Preserve these notices in any reviewer package. Policies and records are examples for
 evaluation, not production financial advice.

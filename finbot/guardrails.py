@@ -216,6 +216,10 @@ RECORD_CLAIMS = [
 ]
 
 
+ABSENCE = re.compile(r"^\W*(?:the record|this record|our records?)\s+(?:does not|doesn't|do not|don't)\s+"
+                     r"(?:show|record|list|include)\s+(?:a|an|any)\s+[\w ]{0,40}[.!]?\W*$|"
+                     r"^\W*an? [\w ]{0,40}\b(?:is|was) not recorded[.!]?\W*$|"
+                     r"^[^.!?]*\b(?:was|were|has|have|had)\s+not\s+(?:been\s+)?refunded[^.!?]*[.!]?\W*$", re.I)
 NEGATION = re.compile(r"(\b(not|never|no|neither|nor|avoid|stop)\b|n't)\W+(\w+\W+){0,2}$", re.I)
 # "retry" as advice, not as a noun ("retry policy", "retry rule", "retry limit").
 RETRY_ADVICE = re.compile(r"\b(retry(?!\s+(policy|rule|rules|limit|limits|logic|count|window|attempts?)\b)|"
@@ -481,7 +485,7 @@ def detail_check(answer: str, tool_log: list[dict]) -> list[str]:
     for m in DAY_MONTH.finditer(answer):          # "Nov 2", "2nd of November": some record date must match
         day, month = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
         md = f"-{[x[:3] for x in _MONTHS].index(month[:3].lower()) + 1:02d}-{int(day):02d}"
-        if not 1 <= int(day) <= 31 or not re.search(rf"\d{{4}}{md}\b", blob):
+        if not 1 <= int(day) <= 31 or not re.search(rf"\d{{4}}{md}(?!\d)", blob):
             reasons.append(f"ungrounded_date:{md[1:]}")
     for x in _sentences(answer):                  # a promised timeline the data doesn't state
         if not FUTURE.search(x):
@@ -588,8 +592,11 @@ def evidence_check(answer: str, tool_log: list[dict], focus_txn: str | None,
         reasons.append("status_claim_without_lookup")
     reasons += retry_advice_check(answer, tool_log)
     low_blob = blob.lower()
+    # A sentence that only says the record lacks a field ("The record does not show a refund
+    # amount.") is not a lifecycle claim; every other mention still needs the field.
+    claimed = " ".join(sentence for sentence in _sentences(answer) if not ABSENCE.search(sentence))
     for claim, needs in RECORD_CLAIMS:
-        if claim.search(answer) and needs not in low_blob:
+        if claim.search(claimed) and needs not in low_blob:
             reasons.append(f"ungrounded_{needs}_claim")
 
     for tid in set(find_ids(answer)):
