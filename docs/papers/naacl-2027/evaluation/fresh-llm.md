@@ -113,3 +113,19 @@ python scripts/naacl2027/fresh_llm_recheck.py score
 
 Regenerating needs an OpenRouter key and a checkout of the frozen commit
 (`data/naacl2027/fresh-llm-v1/protocol.json` lists the source hashes).
+
+## Why correct drafts were blocked (attempt 3, deterministic checks)
+
+Of the 28 drafts labelled correct, 14 were blocked on first check:
+
+| Cause | Drafts | Cases |
+|---|---|---|
+| Policy answer paraphrased instead of quoted (`policy_unsupported`) | 5 | decline-05, policy-debit, policy-cap, policy-51, policy-05-retry |
+| Requested-field trigger too broad, narrowed afterwards (`requested_information_missing`) | 3 | refund-pending, actual-vs-expected, multi-field |
+| Refund absence worded in an unrecognized way (`ungrounded_refund_claim`) | 2 | refund-none-1, refund-none-2 |
+| Comparison missing a required field (`comparison_missing_field`) | 2 | compare-refunds, compare-missing |
+| Retry advice flagged against the 05 policy | 1 | compare-decline |
+| Answer without documentation | 1 | no-evidence-1 |
+
+Repair or the record-built fallback recovered 9 of these, so 23 correct answers were released;
+all four policy questions were withheld.
