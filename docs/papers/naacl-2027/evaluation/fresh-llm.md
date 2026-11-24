@@ -45,6 +45,13 @@ Read the caveats before quoting a number.
   unavailable. All attempts are kept. Unavailable reviews block in the application (fail
   closed) but are not counted as detections below.
 - One run per case; temperature 0 does not make the provider deterministic.
+- **Scope.** Record questions name the transaction ID (5 of 30 are policy or out-of-scope
+  questions with no record), so the study measures answering once the record is known. It does
+  not exercise clarification or confirmation.
+- **The two end-to-end runs are not paired.** Each run generated its own first draft (and
+  repair); the drafts differ in 10 of 30 cases; small differences between them cannot be
+  attributed to the checker alone. The component table above is the paired comparison (one
+  saved draft per case, checked three ways).
 
 ## Results
 
