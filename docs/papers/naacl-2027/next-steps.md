@@ -19,9 +19,9 @@ tests or saved results. Item 7 is partly done and item 8 is prepared.
   or provider failure. `/pilot` is hidden unless `FINBOT_DEMO_PILOT=1`.
 - **Semantic checker (5, 6):** a direct LLM evidence review (`LLMEvidenceVerifier`, Gemini 2.5
   Flash Lite via OpenRouter) and a fresh 30-answer study frozen before generation. Results and
-  caveats: [evaluation/fresh-llm.md](evaluation/fresh-llm.md). It adds no measured benefit and
-  stays off by default. Labels are provisional and AI-assisted.
-- **Still open:** independent labels for the fresh answers, redeploying the hosted demo,
+  caveats: [evaluation/fresh-llm.md](evaluation/fresh-llm.md). Its effect depends on the
+  labeller, so it stays off by default. Two label sets: the AI assistant and a co-author.
+- **Still open:** external labels for the fresh answers, redeploying the hosted demo,
   re-recording the video, tagging the release and archiving it.
 - 227 automated tests pass. The paper is nine pages (six main, one reference, two appendix).
 
@@ -111,7 +111,7 @@ inspectable findings, and has real provider measurements distinct from mock-resp
   as successful answers. Use a separate set for deliberately corrupted matched-pair tests.
 - [~] Review answers against source evidence, recording support and completeness separately
   with rationales. Author adjudication needs no recruited participants but is not independent review. (Done with
-  provisional AI-assisted labels; independent review still open.)
+  AI-assistant labels and a co-author's second labels, 89% agreement; external review still open.)
   The checker must not supply its own gold labels.
 - [x] Compare deterministic checks, semantic checking and their combination on identical inputs.
   Report detections, false rejections, paired new rejections, remaining errors, unavailable cases,

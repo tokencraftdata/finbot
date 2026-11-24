@@ -253,7 +253,7 @@ Clarification / conversation & 224 scenarios, two simulators and stronger baseli
 Confirmation, corrections / conversation & 60 controller replays; unit and browser checks include conflicts. Not customer accuracy. \\
 Explanations, recovery / both views & Paired mutations and live-writer audit (\S\ref{sec:inject}); semantic errors remain. \\
 Financial roles / inspector & 60 corruption pairs, 12 equal-value controls, replayed cached drafts; finite claim formats. \\
-Requested fields, live answers / both & 30 fresh Llama answers, provisional labels; only 2 wrong drafts. \\
+Requested fields, live answers / both & 30 fresh Llama answers, two labellers; only 2--4 wrong drafts. \\
 Record comparison / inspector & 28 workflow runs; 38 mutation pairs reused to verify fixes. \\
 Policy, refusal / inspector & 12 workflow runs; 36 mutation pairs reused to verify fixes. \\
 Trace inspection / both views & Browser and accessibility checks (Appendix~\ref{app:ui}); no comprehension study. \\
@@ -364,12 +364,14 @@ message sequences before evaluation. Role checks reject 12/32 corruptions (0/32 
 pass all clean counterparts; 15/16 sequences give the expected candidates, the miss now fixed.
 
 \paragraph{Fresh LLM answers.} After freezing the runtime, a Gemini 2.5 Flash Lite reviewer and 30
-new cases, we generated Llama 3.3 70B answers. Provisional AI-assisted labels mark 2/30 drafts wrong.
-Deterministic checks block 1/2 wrong and 14/28 correct drafts: 5 paraphrased policy answers (quotes
-required), 3 requested-field triggers since narrowed, and 6 phrasing or coverage cases. Repair or
-fallback recovers 9; gating releases 23 correct and 1 wrong answer, withholding all four policy answers. The reviewer blocks 0/2 wrong and 1/23
-correct drafts it reviewed (5 unavailable from rate limits); with it, 21 correct and 2 wrong answers
-are released, so it stays off.
+new cases, we generated Llama 3.3 70B answers. Two labellers judged all 57 distinct answers, blind
+to verdicts: an AI assistant and a co-author who wrote no cases (89\% agreement, $\kappa{=}0.20$ as
+most answers are correct). They mark 2 and 4 of 30 drafts wrong. Deterministic checks block 1/2
+(2/4) wrong and 14/28 (13/26) correct drafts: 5 paraphrased policy answers (quotes required), 3
+requested-field triggers since narrowed, and 6 phrasing or coverage cases. Repair or fallback
+recovers 9; gating releases 23 correct and 1 wrong answer (22 and 2), withholding all four policy
+answers. With the reviewer (5 calls rate-limited), 21 correct and 2 wrong are released (23 and 0);
+its effect depends on the labeller, so it stays off.
 
 \paragraph{Template tests and matched controls.} On held-out template wordings, 82.3\%
 (2,668/3,240) of mutations are rejected, but 570 clean controls already fail; among the 2,670
@@ -405,8 +407,8 @@ heuristics challenge DV's accuracy advantage. Component policies differ from the
 controller, whose confident-detail filters can exclude the target. Conflict checks require
 explicit correction but cannot infer intent or detect all contradictions in free text. Controller,
 policy and comparison checks use authored cases. English parsing and verification miss semantic errors;
-the live-writer audit covers one model and card payments; fresh labels are AI-assisted. No human, voice, independent semantic
-or deployed-customer accuracy evaluation has been completed. Finbot is not validated for
+the live-writer audit covers one model and card payments; fresh labels come from an AI assistant and a co-author. No external annotator, user,
+voice or deployed-customer accuracy evaluation has been completed. Finbot is not validated for
 production financial support.
 
 \section*{Ethics and broader impact}
