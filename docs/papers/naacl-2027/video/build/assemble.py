@@ -9,7 +9,7 @@ segs=[('card','title',4.5)]
 PAD={'s5':float(os.environ.get('PAD5','2.2'))}
 for a,b in [('s1','s2'),('s2','s3'),('s3','s4'),('s4','s5'),('s5','end')]:
     segs.append(('vid',(vt(a),vt(b)),vt(b)-vt(a)+PAD.get(a,0),PAD.get(a,0)))
-segs+= [('card','results',dur(A+'s6.'+EXT)+0.8+0.5),('card','closing',dur(A+'s7.'+EXT)+0.6+1.0)]
+segs+= [('card','results',dur(A+'s6.'+EXT)+0.8+0.5),('card','closing',dur(A+'s7.'+EXT)+0.6+0.6)]
 # scene starts in output
 starts=[];t=0
 for s in segs: starts.append(t);t+=s[2]
@@ -36,7 +36,7 @@ for k in range(1,8):
 flt.append(''.join(f'[a{k}]' for k in range(1,8))+f'amix=inputs=7:normalize=0,apad,atrim=0:{total:.3f},loudnorm=I=-16:TP=-1.5[out]')
 subprocess.run(['ffmpeg','-v','error','-y',*ins,'-filter_complex',';'.join(flt),'-map','[out]','-ac','2','-c:a','pcm_s16le','audio.wav'],check=True)
 # captions from narration.md
-rows=[l for l in open('/mnt/project-files/naacl-video/narration.md') if re.match(r'\|\s*\d\s*\|',l)]
+rows=[l for l in open(os.environ.get('NARRATION','narration.md')) if re.match(r'\|\s*\d\s*\|',l)]
 text={int(r.split('|')[1]):r.split('|')[4].strip() for r in rows}
 def chunks(t):
     out=[]
