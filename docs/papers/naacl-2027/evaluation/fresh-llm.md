@@ -204,12 +204,19 @@ draft** in every case (30/30), through a response cache keyed by the exact reque
 | after (policy fallback) | 26 | 0 | 4 |
 | after + LLM evidence review | 25 | 0 | 5 |
 
-Labels: provisional, from the AI assistant (`labels.json`); 29 of 30 drafts correct. Deterministic
-checks still block 16 of the 29 correct drafts; the fallback now answers most of them by
-quotation. Of the 4 remaining refusals, 2 are correct (questions the knowledge base does not
-cover), 1 is a retrieval miss and 1 is a mixed record-and-policy question. The review again adds
-no benefit. A blind second labelling round is in progress and will be added as
-`labels-second.json`.
+Labels: two labellers judged all 43 distinct answers. The AI assistant labelled first
+(`labels.json`, not blind); Apurba Bose, a co-author who wrote no cases, then labelled blind to
+gate outcomes and to those labels (`labels-second.json`). They agree on 41 of 43 (95%). Each
+marks one draft wrong, and both of those drafts were blocked, so the table is identical under
+either set: the AI assistant flags a draft giving the expected settlement date as the actual one
+(`rec-actual-missing`); Apurba flags a draft saying the *merchant* should not retry a code 05
+decline, where the policy names no one (`pol-05-fix`). Kappa is not informative here because
+almost every answer is correct.
+
+Under both label sets, 29 of 30 drafts are correct and deterministic checks still block 16 of
+them; the fallback now answers most of them by quotation. Of the 4 remaining refusals, 2 are
+correct (questions the knowledge base does not cover), 1 is a retrieval miss and 1 is a mixed
+record-and-policy question. The review again adds no benefit.
 
 ```sh
 rm results/naacl2027/fresh-llm-v2/replay.json          # replay refuses to overwrite it

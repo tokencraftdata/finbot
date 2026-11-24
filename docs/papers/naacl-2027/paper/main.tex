@@ -371,10 +371,11 @@ correct drafts, five of them paraphrased policy answers; the reviewer blocks 0/2
 and 2), the reviewer run 21 and 2 (23 and 0; 12/59 rate-limited). Runs drew separate drafts and
 the gap flips with the labeller, so the reviewer stays off.
 
-\paragraph{Paired follow-up.} We then added a policy fallback: when a policy answer and its repair
+\paragraph{Paired follow-up.} We then added a policy fallback: if a policy answer and its repair
 fail, code quotes the best retrieved passage verbatim with its source. On 30 new frozen cases where
 all configurations judged the same Llama draft, refusals fell from 13 to 4 (two correct) and
-released answers rose from 17 to 26, none labelled wrong; checks still block 16/29 correct drafts.
+released answers rose from 17 to 26, none wrong for either labeller (41/43 agree);
+checks still block 16/29 correct drafts.
 
 \paragraph{Template tests and matched controls.} On held-out template wordings, 82.3\%
 (2,668/3,240) of mutations are rejected, but 570 clean controls already fail; among the 2,670
@@ -423,7 +424,7 @@ would need independent validation, consent and access controls.
 
 \section*{Acknowledgements}
 
-Claude Code and OpenAI Codex assisted development, writing and the video; the authors validated all results.
+Claude Code and OpenAI Codex assisted coding, writing and the video; authors validated all results.
 
 \clearpage
 \bibliography{references}
