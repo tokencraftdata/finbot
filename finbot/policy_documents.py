@@ -122,6 +122,36 @@ def _sources(log: list[dict]) -> list[dict]:
     return out
 
 
+PASSAGE_RATIO = 0.8  # also quote a further hit scoring at least this share of the best one
+
+
+def policy_passage_answer(tool_log: list[dict]) -> str | None:
+    """Code-built fallback for a policy-only turn: the best retrieved passages, verbatim.
+
+    Used after the model's own answer and its repair both fail, as the record-built answer
+    is for record questions. It quotes complete retrieved chunks with their source and date,
+    never a paraphrase, and returns None when the turn looked up a record or retrieved nothing,
+    so a question with no matching documentation still ends in an abstention.
+    """
+    from . import replies
+    from .domains import record_tools
+    log = trusted_log(tool_log)
+    if any(c["name"] in record_tools() for c in log):
+        return None
+    searches = [c for c in log if c["name"] == "search_knowledge_base" and c["result"].get("status") == "found"]
+    hits = [h for h in (searches[-1]["result"].get("data") or []) if searches
+            and isinstance(h, dict) and all(isinstance(h.get(k), str) and h[k].strip() for k in ("text", "source_url"))
+            and isinstance(h.get("score"), (int, float))] if searches else []
+    if not hits:
+        return None
+    best = max(h["score"] for h in hits)
+    chosen = sorted((h for h in hits if h["score"] >= PASSAGE_RATIO * best), key=lambda h: -h["score"])
+    paragraphs = [f"{' '.join(h['text'].split())} (source: {h['source_url']}"
+                  + (f", updated {h['updated']})" if isinstance(h.get("updated"), str) and h["updated"] else ")")
+                  for h in chosen]
+    return "\n\n".join([replies.POLICY_ONLY, *paragraphs])
+
+
 class PolicyDocumentVerifier:
     name = "policy_documents"
 
@@ -149,6 +179,9 @@ class PolicyDocumentVerifier:
         # lets a mixed record/document turn recover with its ordinary verified fallback.
         from .recordanswer import record_answer
         if answer == record_answer(log, focus):
+            return GuardResult("allow", answer)
+        # Likewise the policy-passage renderer copies whole retrieved chunks with their source.
+        if answer == policy_passage_answer(log):
             return GuardResult("allow", answer)
         sources = _sources(log)
         claims: list[dict] = []

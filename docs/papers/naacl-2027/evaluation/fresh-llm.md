@@ -186,3 +186,33 @@ Of the 28 drafts labelled correct, 14 were blocked on first check:
 
 Repair or the record-built fallback recovered 9 of these, so 23 correct answers were released;
 all four policy questions were withheld.
+
+## Paired follow-up (fresh-llm-v2): quoting the policy instead of refusing
+
+The v1 study left one clear weakness: every policy answer was withheld, because a paraphrase
+cannot pass the extractive policy check. We added one fallback. When a policy-only answer and
+its repair both fail, code quotes the best retrieved passage (and any passage scoring within
+80% of it) verbatim, with its source and date. Turns that touched a record never use it.
+
+The test was run on 30 new cases (`data/naacl2027/fresh-llm-v2/cases.json`, 10 policy, 2 with
+no document) frozen before any call. Three configurations judged **the same first Llama 3.3 70B
+draft** in every case (30/30), through a response cache keyed by the exact request:
+
+| Configuration | Released, correct | Released, wrong | Withheld |
+|---|---|---|---|
+| before (no policy fallback) | 17 | 0 | 13 (10 policy) |
+| after (policy fallback) | 26 | 0 | 4 |
+| after + LLM evidence review | 25 | 0 | 5 |
+
+Labels: provisional, from the AI assistant (`labels.json`); 29 of 30 drafts correct. Deterministic
+checks still block 16 of the 29 correct drafts; the fallback now answers most of them by
+quotation. Of the 4 remaining refusals, 2 are correct (questions the knowledge base does not
+cover), 1 is a retrieval miss and 1 is a mixed record-and-policy question. The review again adds
+no benefit. A blind second labelling round is in progress and will be added as
+`labels-second.json`.
+
+```sh
+rm results/naacl2027/fresh-llm-v2/replay.json          # replay refuses to overwrite it
+python scripts/naacl2027/paired_gate_study.py replay   # offline, from responses.json
+python scripts/naacl2027/paired_gate_study.py score
+```

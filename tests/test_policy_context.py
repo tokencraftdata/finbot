@@ -58,10 +58,10 @@ class PolicyContext(unittest.TestCase):
                 return response
             with self.subTest(persistent=persistent), patch.object(FakeLLM, "_answer", omit):
                 result = run_demo("What are the surcharge rules?")
-            self.assertEqual(result["outcome"], "blocked" if persistent else "repaired")
+            self.assertEqual(result["outcome"], "policy_fallback" if persistent else "repaired")
             self.assertTrue(any(r.startswith("policy_incomplete_context:") for r in result["steps"][0]["reasons"]))
-            if not persistent:
-                self.assertIn("Debit and prepaid cards cannot be surcharged.", result["final"]["answer"])
+            # Repaired or quoted, the released answer keeps the exception.
+            self.assertIn("Debit and prepaid cards cannot be surcharged.", result["final"]["answer"])
 
 
 if __name__ == "__main__":

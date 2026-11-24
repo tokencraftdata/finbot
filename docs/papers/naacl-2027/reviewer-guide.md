@@ -109,8 +109,10 @@ results as stale and disables trace export until a new run succeeds.
    supported repair. These are synthetic policies, not real payment-network guidance.
 4. **Recover after failed repair:** see rejection of both injected-fee drafts and a passing
    record-built fallback. Code constructs that summary; it is not another model repair.
-5. **When recovery is unavailable:** both policy drafts fail and no transaction summary is
-   available. Inspect the refusal and distinguish it from a complete useful answer.
+5. **Quote the policy instead:** both policy drafts add a fee. Code quotes the best retrieved
+   passage verbatim with its source and date; the extractive check accepts only that rendering.
+6. **When recovery is unavailable:** a savings-interest question has no record and no matching
+   policy passage, so the turn is refused. Distinguish it from a complete useful answer.
 
 The full preset inventory is:
 
@@ -122,7 +124,8 @@ The full preset inventory is:
 | An unknown outcome | `passed` | Timeout remains unknown; check status before retrying |
 | Keep two records separate | `passed` | 129.00 USD declined and 54.20 USD approved stay with their records |
 | Catch swapped amounts | `repaired` | `value_from_other_record:amount:` reason in draft |
-| When recovery is unavailable | `blocked` | Policy answer has no eligible transaction fallback |
+| Quote the policy instead | `policy_fallback` | Draft and repair block; the quoted passage allows |
+| When recovery is unavailable | `blocked` | No record or matching policy passage to answer from |
 | A citation is not enough | `repaired` | Reversed rule fails despite the valid citation |
 
 The source says **“Debit and prepaid cards cannot be surcharged.”** The injected draft
@@ -166,7 +169,7 @@ From the repository root with the demo virtual environment active:
 python -m unittest discover -s tests -p test_demo.py -v
 ```
 
-Expected: **all 23 tests pass**, including all eight presets, stage
+Expected: **all 24 tests pass**, including every preset, stage
 evidence, JSON export content, input limits, tenant isolation and local HTTP boundaries.
 This is engineering validation, not a user study.
 The interface checks (paper Appendix F) passed 18/18 browser criteria across
