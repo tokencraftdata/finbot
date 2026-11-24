@@ -11,7 +11,7 @@ from finbot.verification import HallucinationGate
 class DemoScenarios(unittest.TestCase):
     def test_all_presets_reach_the_advertised_outcome(self):
         expected = {"correct": "passed", "repair": "repaired", "fallback": "record_fallback",
-                    "timeout": "passed", "pair": "passed", "binding": "repaired", "refusal": "blocked",
+                    "timeout": "passed", "pair": "passed", "binding": "repaired", "refusal": "blocked", "policy_quote": "policy_fallback",
                     "policy": "repaired", "settlement_role": "repaired", "refund_role": "repaired"}
         for scenario in SCENARIOS:
             with self.subTest(scenario=scenario["id"]):
@@ -55,8 +55,17 @@ class DemoScenarios(unittest.TestCase):
         self.assertIn("txn_E5F6G7H8 was approved for 54.20 USD", answer)
         self.assertEqual(len(result["steps"][0]["evidence"]), 2)
 
-    def test_policy_refusal_has_no_record_fallback(self):
+    def test_failed_policy_answer_quotes_the_passage_verbatim(self):
         result = run_demo("What are the surcharge rules?", "amount_always")
+        self.assertEqual(result["outcome"], "policy_fallback")
+        self.assertEqual([s["stage"] for s in result["steps"]], ["draft", "repair", "fallback"])
+        answer = result["final"]["answer"]
+        self.assertIn("Debit and prepaid cards cannot be surcharged.", answer)
+        self.assertIn("(source: https://wiki.example.com/surcharge", answer)
+        self.assertNotIn("12.34", answer)
+
+    def test_no_record_and_no_passage_still_refuses(self):
+        result = run_demo("What is the interest rate on my savings account?", "amount_always")
         self.assertEqual(result["final"]["blocked_by"], "evidence_guard")
         self.assertEqual([s["stage"] for s in result["steps"]], ["draft", "repair"])
 

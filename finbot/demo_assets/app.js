@@ -6,7 +6,7 @@ const node = (tag, text, cls) => {
   if (cls) element.className = cls;
   return element;
 };
-const labels = { passed: "Draft passed checks", repaired: "Repaired answer", record_fallback: "Built from the record",
+const labels = { passed: "Draft passed checks", repaired: "Repaired answer", record_fallback: "Built from the record", policy_fallback: "Policy quoted by code",
   blocked: "Response withheld", handled_by_code: "Handled by code" };
 let scenarios = [];
 let trace = null;
@@ -149,11 +149,11 @@ function render(result) {
     node("p", `Written by: ${result.writer_label || "Scripted writer"}${result.writer_note ? ". " + result.writer_note : ""}`,
       `writer-note writer-${result.writer_source || "scripted"}`));
   if (result.final.blocked_by) $("answer").append(node("p", `Stopped by: ${result.final.blocked_by}`, "check-note"));
-  if (result.outcome === "record_fallback") {
+  if (result.outcome === "record_fallback" || result.outcome === "policy_fallback") {
     $("answer").append(node("p", "This summary may not cover every record or every part of your question. Check it for completeness.", "coverage-note"));
   }
   if (result.outcome === "blocked" && result.steps.length && !result.steps.some((s) => s.stage === "fallback")) {
-    $("answer").append(node("p", "No eligible record-built fallback was available.", "check-note"));
+    $("answer").append(node("p", "No record or matching policy passage was available to answer from.", "check-note"));
   }
   $("metrics").replaceChildren();
   const live = (result.writer_source || "").startsWith("live");

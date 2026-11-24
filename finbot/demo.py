@@ -18,6 +18,7 @@ from socketserver import ThreadingMixIn
 from types import SimpleNamespace as NS
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
+from . import replies
 from .config import Settings
 from .domains import find_ids
 from .faults import HallucinatingLLM
@@ -66,9 +67,12 @@ SCENARIOS = [
      "description": "Each amount and status stays associated with its own transaction."},
     {"id": "binding", "title": "Catch swapped amounts", "fault": "swap_once", "question": PAIR,
      "description": "Both amounts exist, but belong to different records. Claim binding catches the swap."},
-    {"id": "refusal", "title": "When recovery is unavailable", "fault": "amount_always",
+    {"id": "policy_quote", "title": "Quote the policy instead", "fault": "amount_always",
      "question": "What are the surcharge rules?",
-     "description": "Repair fails on a policy answer. With no transaction record to summarize, the turn is refused."},
+     "description": "Both policy drafts add a fee. Code quotes the retrieved policy passage, with its source, instead."},
+    {"id": "refusal", "title": "When recovery is unavailable", "fault": "amount_always",
+     "question": "What is the interest rate on my savings account?",
+     "description": "Repair fails and there is neither a record nor a matching policy passage to quote, so the turn is refused."},
     {"id": "policy", "title": "A citation is not enough", "fault": "policy_once",
      "question": "What are the surcharge rules?",
      "description": "An injected claim reverses the debit-card rule but keeps the real citation. "
@@ -296,7 +300,7 @@ def _run_demo(question: str, fault: str = "none", *, records: list[dict] | None 
     if turn.blocked_by:
         outcome = "blocked"
     elif any(reason.startswith("records_only:") for reason in turn.reasons):
-        outcome = "record_fallback"
+        outcome = "policy_fallback" if turn.answer.startswith(replies.POLICY_ONLY) else "record_fallback"
     elif turn.repaired:
         outcome = "repaired"
     elif steps:

@@ -5,6 +5,7 @@ const node = (tag, text, cls) => {
   if (cls) e.className = cls; return e;
 };
 const outcomes = {passed: "Passed every check", repaired: "Repaired, then passed", record_fallback: "Answered from the record by code",
+  policy_fallback: "Policy quoted by code",
   blocked: "Withheld", handled_by_code: "Handled by code"};
 const reasonText = reason => ({status_mismatch: "states a status the record does not show",
   ungrounded_amount: "states an amount the record does not contain",

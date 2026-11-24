@@ -41,6 +41,7 @@ TICKET_EXISTS = " This request was already open as {id}, so no duplicate was cre
 TICKET_NOT_FOUND = ("I couldn't find {txn} for your account, so I haven't opened a ticket. "
                     "Please check the transaction ID.")
 RECORD_ONLY = "I couldn't verify a fuller explanation, so here is only what the record shows."
+POLICY_ONLY = "I couldn't verify a paraphrase, so here is the policy text as written."
 RECORD_NOT_FOUND_ANY = "I couldn't find {id} for your account. Please check the ID."
 RECORD_NOT_FOUND = "I couldn't find {txn} for your account. Please check the transaction ID."
 STALE_SOURCE = " Note: the help page cited was last updated on {date} and may be out of date."
