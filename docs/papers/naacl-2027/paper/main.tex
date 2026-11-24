@@ -38,34 +38,35 @@ even when values occur on the correct record. In simulations with eight candidat
 confirmation keeps wrong-record selections at 2--4\%, versus 21--26\% when acting on the top
 guess. Role checks catch 60/60 value-preserving corruptions, versus 12/60 with record binding
 alone, while accepting every clean control. A scripted writer supports reproducibility; labelled
-live answers are optional. Strong untuned baselines and false rejections on fresh LLM answers mark
-the limits. We release code, traces and cached responses.
+live answers are optional. Untuned question heuristics match decision value, and half of correct
+fresh LLM drafts need repair or fallback. We release code, traces and cached responses.
 \end{abstract}
 
 \section{Introduction}
 
-Payment support spans declines, transfers, comparisons and policy questions. It requires
-resolving incomplete descriptions, preserving record identity through corrections, and grounding
-explanations in record or policy evidence.
+A customer asks ``How much was refunded?'' about one of four \$200 payments. An assistant that
+guesses the record, or replies ``Your payment was \$200'', sounds correct while answering the
+wrong question about possibly the wrong money. Payment support must resolve incomplete
+descriptions, preserve record identity through corrections, and ground each answer in the field
+the customer asked about.
 
 Bayesian question selection \citep{lindley1956measure} and evidence-based revision
-\citep{gao-etal-2023-rarr} address parts of this problem; financial agents already use
-confirmation and guardrails \citep{chua-etal-2025-banking}.
-
+\citep{gao-etal-2023-rarr} address parts of this; financial agents already use confirmation and
+guardrails \citep{chua-etal-2025-banking}.
 Finbot's central systems contribution is an inspectable software architecture integrating
 Bayesian belief updating and decision-value question selection with explicit conversation state,
 confirmation, scoped retrieval and evidence verification (Figure~\ref{fig:architecture}).
-Beliefs guide questions; state transitions govern record access, correction handling and answer
-release. This connects probabilistic reasoning to auditable software controls throughout the
-support workflow. We contribute:
+Beliefs guide questions; state transitions govern record access, corrections and answer
+release. We contribute:
 \begin{itemize}\itemsep0pt
 \item A controller linking belief updates and question scores to clarification; explicit
   confirmation and conflict resolution govern retrieval for explanation.
-\item Inspectable verification and bounded recovery, exposing drafts, source fields and rejection
-  reasons for record explanations, comparisons and cited policies.
+\item Inspectable verification and bounded recovery that answer the customer's own question:
+  drafts must cover each requested field in its financial role, and every stage, source field,
+  rejection reason and writer label (scripted or live) is shown.
 \item Reproducible simulations, controller replays and value-preserving ablations that distinguish
   record ownership from financial meaning, including payment/refund amounts and expected/actual
-  settlement dates. These diagnostics do not establish customer accuracy.
+  settlement dates; they do not establish customer accuracy.
 \end{itemize}
 The demo uses synthetic records and policies and executes no payments, refunds or disputes.
 The hosted demo is at \url{https://finbot-demo-20852907589.us-central1.run.app}.
@@ -86,7 +87,7 @@ observations. The separate inspector also supports direct comparisons and policy
 \label{sec:system}
 
 \paragraph{Interaction surfaces.} The conversation interprets messages and asks template-based
-questions without an LLM, then summarizes one confirmed record among four synthetic payments.
+questions without an LLM, then answers about one confirmed record among four synthetic payments.
 Ten \texttt{/inspector} presets cover declines, unknown outcomes, comparisons, policies, financial roles and recovery.
 Both share answering and verification; the conversation does not route arbitrary policy or
 multi-record requests to these presets.
@@ -165,9 +166,8 @@ using the latest lookup $D_h$. Roles cover payment/refund amounts and expected/a
 dates; actual dates also require settled status. The inspector exposes the phrase, role, field
 and verdict. Fallback states when actual dates are unavailable. Finite English patterns limit coverage.
 
-Two optional semantic checks run in the same gate: Bedrock contextual grounding (unmeasured) and a
-direct LLM evidence review through OpenRouter (\S\ref{sec:inject}). Both are off by default;
-provider failures withhold answers but are not counted as error detections.
+Optional Bedrock grounding (unmeasured) and an LLM evidence review (\S\ref{sec:inject}) can join
+the gate; both are off by default, and provider failures withhold answers without counting as detections.
 
 \subsection{What the inspector shows}
 
@@ -188,15 +188,16 @@ failure. Clarification uses no LLM.
 \includegraphics[width=\textwidth]{conversation.png}
 \caption{Conversation walkthrough with ``wrong amount every time''. (a)~Two questions narrow
 four \$200 payments before confirmation. (b)~Beliefs and question scores at the first question.
-(c)~Both drafts invent a fee; the gate rejects them and checks a record-built fallback.}
+(c)~The customer's question is carried through; both drafts invent a fee, so the gate rejects them
+and checks a record-built fallback that states the expected date. Each answer names its writer.}
 \label{fig:screenshot}
 \end{figure*}
 
 
-In Figure~\ref{fig:screenshot}, ``My \$200 payment hasn't arrived'', ``bank transfer'' and
-``Willow Repairs'' give one record 72\% belief for customer confirmation. Both drafts invent a
-12.34 fee; fallback reports the transfer as pending. Correcting to ``card payment on November 16''
-supersedes the answer and requires fresh confirmation. Contradictory selections pause for resolution.
+In Figure~\ref{fig:screenshot}, ``My \$200 payment hasn't arrived. When will it get there?'',
+``bank transfer'' and ``Willow Repairs'' give one record 72\% belief for customer confirmation.
+Both drafts invent a 12.34 fee; fallback reports the pending transfer and its expected date. Correcting to ``card payment on November 16''
+supersedes the answer and requires fresh confirmation.
 
 \paragraph{Additional scenarios.} Inspector presets explain declines and unknown timeouts,
 reject cross-record amounts and reversed cited policies, and distinguish a \$200 payment from
@@ -307,13 +308,11 @@ amount-first yields 41.5\%/63.4\%. Most-distinct also matches or exceeds two-que
 wins on the same-amount set (32.6\%/46.9\% versus 29.9\%/43.3\%, one question).
 We keep the belief state because the controller needs more than an order: it weighs hedged
 details, carries evidence through corrections, stops early and exposes inspectable probabilities.
-These comparisons have 224 episodes. Released bootstrap intervals flag missing cache coverage:
-two-question amount-first has 223 episodes per simulator.
 
 Showing all records yields more correct confirmations than the shortlist (60\%/81\%). In a
 component variant, offering the full list after shortlist rejection raises DV correctness to
 66\%/81\%, with 49\%/30\% of customers seeing eight records, but wrong selections rise to
-3.1\%/4.9\%. These rates do not establish superiority or equivalence. The comparison measures
+3.1\%/4.9\%. The comparison measures
 simulated identification and question count; human effort and completion time remain unmeasured.
 
 \paragraph{Without unique amounts.}
@@ -372,16 +371,13 @@ fallback recovers 9; gating releases 23 correct and 1 wrong answer, withholding 
 correct drafts it reviewed (5 unavailable from rate limits); with it, 21 correct and 2 wrong answers
 are released, so it stays off.
 
-\paragraph{Template tests and matched controls.} The original 224-episode test reports
-98.9\% rejection on development mutations after tuning status rules, and 82.3\%
-(2,668/3,240) on held-out wordings, but 570 clean controls already fail. Among 2,670 accepted controls,
-mutations cause 2,098 rejections (78.6\%), including zero additional bare-link rejections
-(Appendix~\ref{app:inject}).
+\paragraph{Template tests and matched controls.} On held-out template wordings, 82.3\%
+(2,668/3,240) of mutations are rejected, but 570 clean controls already fail; among the 2,670
+accepted controls, mutations cause 78.6\% rejection (Appendix~\ref{app:inject}).
 
 \paragraph{A live writer.} Of 128 Llama 3.3 70B card-payment drafts, 125 pass initially;
-three false rejections recover. The AI-assisted author audit of those passes covers 108 distinct
-records, finding nine expected/actual-date confusions and one omitted refund. Role checking
-later blocks the nine date errors and none of 115 supported answers; the refund omission passes.
+three false rejections recover. An AI-assisted author audit finds nine expected/actual-date
+confusions, later all blocked by role checks (with no supported answer blocked), and one omitted refund.
 Injected fees recover through repair in 127/128 cases and fallback in 128/128.
 
 \section{Related work}
@@ -390,7 +386,8 @@ Clarification has been ranked by usefulness \citep{rao-daume-iii-2018-learning},
 \citep{aliannejadi2019asking,zhang2020evaluating}, used selectively \citep{kuhn2022clam}, and guided
 by information gain \citep{piriyakulkij2023active,li2025eliciting}. Simulated users support early
 evaluation \citep{sekulic2022evaluating}. Finbot derives options from authorized records and
-targets wrong-record risk. Evidence-based revision \citep{gao-etal-2023-rarr}, programmable rails
+targets wrong-record risk. Attribution and atomic-fact metrics \citep{rashkin-etal-2023-measuring,min-etal-2023-factscore}
+score support after generation; Finbot gates answers at run time on typed record fields. Evidence-based revision \citep{gao-etal-2023-rarr}, programmable rails
 \citep{rebedea-etal-2023-nemo} and capability-based separation of control and data
 \citep{debenedetti2025camel} motivate the answering step. In finance, Ryt AI already combines
 deterministic guardrails and customer confirmation \citep{chua-etal-2025-banking}.
