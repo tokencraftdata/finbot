@@ -144,7 +144,7 @@ The writer uses read-only tools to retrieve records and policy evidence. In the 
 the confirmed record is fetched again to answer the customer's own question; inspector requests
 can name multiple records or ask about policy. Deterministic checks compare recognized amounts,
 currencies, dates, statuses, causes and codes with eligible evidence. A failing draft gets one
-repair, then a checked record-built answer, then refusal. Third-party fields such as merchant
+repair, then a checked record-built or quoted-policy answer, then refusal. Third-party fields such as merchant
 descriptors cannot support factual claims.
 
 \paragraph{Access boundaries.} The demo fixes a synthetic customer identity; it does not
@@ -201,7 +201,7 @@ supersedes the answer and requires fresh confirmation.
 \paragraph{Additional scenarios.} Inspector presets explain declines and unknown timeouts,
 reject cross-record amounts and reversed cited policies, and distinguish a \$200 payment from
 its \$50 refund. ``Expected is not actual'' shows a date-role rejection and repair. Failed
-policy-only repairs produce refusal. All policies are fictional.
+policy-only repairs quote the passage, else refuse. All policies are fictional.
 
 
 
@@ -344,7 +344,7 @@ versus 4.5\%/7.6\% for the full list. Confirmation limits, but cannot eliminate,
 
 Role checks catch value-preserving errors that record checks miss, and matched controls separate
 detection from pre-existing rejections. On live drafts, gating with repair releases most correct
-answers, but unnecessary refusals remain.
+answers; quoting policy cuts refusals.
 
 \paragraph{Varied support cases.} Authored inspector runs initially pass 28/28 comparison and
 10/12 policy checks; component pairs reject 50/74 mutations. After fixing currency binding,
@@ -373,7 +373,7 @@ the gap flips with the labeller, so the reviewer stays off.
 
 \paragraph{Paired follow-up.} We then added a policy fallback: if a policy answer and its repair
 fail, code quotes the best retrieved passage verbatim with its source. On 30 new frozen cases where
-all configurations judged the same Llama draft, refusals fell from 13 to 4 (two correct) and
+all configurations judged the same Llama draft, refusals fell from 13 to 4 (two appropriate) and
 released answers rose from 17 to 26, none wrong for either labeller (41/43 agree);
 checks still block 16/29 correct drafts.
 
