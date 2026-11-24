@@ -24,7 +24,7 @@ await sleep(1200);await scrollTo('.chat-panel',20);await until(t,D.s1||3);
 // Scene 2
 t=Date.now();mark('s2');
 await scrollY(0);await moveTo('#conversation-fault');await p.selectOption('#conversation-fault','amount_always');await sleep(400);
-await scrollTo('.chat-panel',20);await click('#customer-message');await p.fill('#customer-message','');await sleep(D.typeAt?Math.max(0,D.typeAt*1000-(Date.now()-t)):0);await p.type('#customer-message',"My $200 payment hasn't arrived.",{delay:60});await until(t,D.sendAt||0);await click('#message-send');await sleep(900);await dump('s2');
+await scrollTo('.chat-panel',20);await click('#customer-message');await p.fill('#customer-message','');await sleep(D.typeAt?Math.max(0,D.typeAt*1000-(Date.now()-t)):0);await p.type('#customer-message',"My $200 payment hasn't arrived. When will it get there?",{delay:60});await until(t,D.sendAt||0);await click('#message-send');await sleep(900);await dump('s2');
 await sleep(1500);
 await scrollTo('#belief-inspector',20);await click('#belief-inspector summary');await sleep(800);
 await scrollTo('#belief-inspector',20);await sleep(2500);
@@ -43,6 +43,7 @@ const OV=`<div style="font:700 15px Inter,sans-serif;color:#5c727b;letter-spacin
 <tr style="color:#5c727b;font-size:15px"><td style="padding:4px 0">Claim in draft</td><td>In the fetched record?</td></tr>
 <tr><td style="padding:7px 0;border-top:1px solid #dfe7e2">200.00 USD</td><td style="border-top:1px solid #dfe7e2;color:#1f6b4f;font-weight:700">✓ amount 200.00 USD</td></tr>
 <tr><td style="padding:7px 0;border-top:1px solid #dfe7e2">pending</td><td style="border-top:1px solid #dfe7e2;color:#1f6b4f;font-weight:700">✓ status pending</td></tr>
+<tr><td style="padding:7px 0;border-top:1px solid #dfe7e2">expected 2026-11-18</td><td style="border-top:1px solid #dfe7e2;color:#1f6b4f;font-weight:700">✓ expected date, which was asked</td></tr>
 <tr><td style="padding:7px 0;border-top:1px solid #dfe7e2">fee of 12.34</td><td style="border-top:1px solid #dfe7e2;color:#b4423a;font-weight:700">✗ no such amount → rejected</td></tr></table>`;
 const showOv=on=>p.evaluate(([on,html])=>{let d=document.getElementById('ov');if(on){if(!d){d=document.createElement('div');d.id='ov';d.style.cssText='position:fixed;left:24px;top:110px;width:640px;background:#fff;border:2px solid #e0a526;border-radius:10px;padding:22px 26px;box-shadow:0 10px 30px rgba(0,0,0,.12);z-index:9999;opacity:0;transition:opacity .4s';d.innerHTML=html;document.body.append(d);requestAnimationFrame(()=>d.style.opacity=1);}}else if(d){d.style.opacity=0;setTimeout(()=>d.remove(),450);}},[on,OV]);
 if(D.ovIn){setTimeout(()=>showOv(true),D.ovIn*1000-(Date.now()-t));setTimeout(()=>showOv(false),D.ovOut*1000-(Date.now()-t));}
@@ -56,4 +57,4 @@ await p.selectOption('#conversation-scenario','correction');await p.selectOption
 await scrollTo('.chat-panel',20);await click('#message-send');await sleep(500);await click('#matching-records button');await sleep(600);
 await scrollTo('#message-form',330);await click('#customer-message');await p.type('#customer-message','Actually, it was a card payment on November 16.',{delay:22});await click('#message-send');await sleep(700);
 await scrollTo('#confirmation',260);await until(t,D.s5||3);
-mark('end');fs.writeFileSync(__dirname+'/marks.json',JSON.stringify(marks));await b.close();})();
+mark('end');fs.writeFileSync(process.env.MARKS||(__dirname+'/marks.json'),JSON.stringify(marks));await b.close();})();

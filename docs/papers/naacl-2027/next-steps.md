@@ -21,8 +21,9 @@ tests or saved results. Item 7 is partly done and item 8 is prepared.
   Flash Lite via OpenRouter) and a fresh 30-answer study frozen before generation. Results and
   caveats: [evaluation/fresh-llm.md](evaluation/fresh-llm.md). Its effect depends on the
   labeller, so it stays off by default. Two label sets: the AI assistant and a co-author.
-- **Still open:** external labels for the fresh answers, redeploying the hosted demo,
-  re-recording the video, tagging the release and archiving it.
+- **Done since:** hosted demo redeployed and checked; video re-recorded on the current build
+  (2:28). No release tag, by the authors' choice.
+- **Still open:** external labels for the fresh answers.
 - 227 automated tests pass. The paper is nine pages (six main, one reference, two appendix).
 
 ## 1. Preserve the actual support question (highest priority)

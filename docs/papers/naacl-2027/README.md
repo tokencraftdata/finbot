@@ -14,9 +14,8 @@ and comparison scenarios are distinguished from the conversation's confirmed-rec
 - [Paper source](paper/main.tex): LaTeX in the official ACL style (see [TEMPLATE.md](paper/TEMPLATE.md)).
 - [Paper details](evaluation/paper-details.md): prompts, settings and extra results the
   appendix refers to.
-- [Demo video](video/finbot-naacl2027-demo.mp4) (2:26), with its [script](video/narration.md)
-  and [captions](video/captions.srt). The recording predates these evaluation revisions;
-  see [the scope note](video/README.md) before submission.
+- [Demo video](video/finbot-naacl2027-demo.mp4) (2:28), with its [script](video/narration.md),
+  [captions](video/captions.srt) and [scope note](video/README.md).
 
 ## Reproduce the evaluation
 
