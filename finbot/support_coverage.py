@@ -205,7 +205,9 @@ def check(answer: str, tool_log: list[dict], question: str):
             latest[rid] = call["result"]
     reasons, checks = [], []
     # Validate every recognized assertion even if another clause gives the right status.
-    for clause, rid in segments(answer, set(latest)):
+    # Private repo only: other domains (BNPL, disputes, ...) have no payment lookup and their
+    # own status checks, so payment-status claims are checked only when a payment was fetched.
+    for clause, rid in (segments(answer, set(latest)) if latest else []):
         if rid is None and len(latest) == 1:
             rid = next(iter(latest))
         result = latest.get(rid, {})

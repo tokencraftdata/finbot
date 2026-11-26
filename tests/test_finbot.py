@@ -136,7 +136,7 @@ class ClaudeRequestShape(unittest.TestCase):
         captured = {}
         fake_client = NS(messages=NS(create=lambda **kw: captured.update(kw) or NS(stop_reason="end_turn", content=[])))
         c = llm.ClaudeLLM.__new__(llm.ClaudeLLM)
-        c.client, c.model, c.effort = fake_client, "anthropic.claude-opus-5-5", "medium"
+        c.client, c.model, c.effort, c.max_tokens = fake_client, "anthropic.claude-opus-5-5", "medium", 16000
         c.create("SYS", [{"role": "user", "content": "hi"}], [])
         self.assertEqual(captured["model"], "anthropic.claude-opus-5-5")
         self.assertEqual(captured["system"][0]["cache_control"], {"type": "ephemeral"})
