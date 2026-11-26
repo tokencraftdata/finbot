@@ -22,9 +22,10 @@ from __future__ import annotations
 import re
 
 from .binding import segments
-from .financial_roles import PATHS, _field, _normalized, claims
+from .financial_roles import _field, _normalized, claims
 from .guardrails import AMOUNT, BLOCKED_OUTPUT_MSG, MONEY, GuardResult
 from .provenance import trusted_log
+from .missing_information import states_absent, value_for_field
 
 # Ordered: the label used in reasons, the trigger phrasings, and the words a "not recorded"
 # statement must name. Triggers look for an explicit request, not a passing mention.
@@ -58,37 +59,33 @@ ROLES = {
 LABELS = {"refund_amount": "a refund amount", "expected_settlement_date": "an expected settlement date",
           "actual_settlement_date": "an actual settlement date", "payment_amount": "a payment amount",
           "decline_reason": "a decline reason"}
-_NOT = r"(?:\bno\b|\bnot\b|n't\b|\bnone\b|\bwithout\b)"
-_ABSENT = r"(?:recorded|shown|available|listed|known|present|included|on (?:the|this) record)"
 
 
 def requested_roles(question: str) -> tuple[str, ...]:
     """Fields the question explicitly asks about, in a fixed order (possibly none)."""
     q = question.casefold().replace("’", "'")
-    return tuple(role for role, (trigger, _) in ROLES.items() if re.search(trigger, q))
+    from .support_coverage import REFUND, PENDING, WHY, DECLINE, ambiguous_return, timing_requests
+    roles = [role for role, (trigger, _) in ROLES.items() if re.search(trigger, q)]
+    resolution_time, process_time = timing_requests(q)
+    if resolution_time and not process_time:
+        roles = [role for role in roles if role != "expected_settlement_date"]
+    if (REFUND.search(q) or ambiguous_return(q)) and not re.search(r"\bsettle\w*\b", q):
+        roles = [role for role in roles if "settlement" not in role]
+    elif PENDING.search(q) and process_time and "actual_settlement_date" not in roles:
+        if "expected_settlement_date" not in roles:
+            roles.append("expected_settlement_date")
+    if WHY.search(q) and DECLINE.search(q) and "decline_reason" not in roles:
+        roles.append("decline_reason")
+    return tuple(roles)
 
 
 def _states_absent(text: str, role: str) -> bool:
-    words = ROLES[role][1]
-    if not words:
-        return False
-    lowered = text.casefold()
-    return bool(re.search(rf"{_NOT}[^.!?]{{0,40}}\b(?:{words})\b", lowered)
-                or re.search(rf"\b(?:{words})\b[^.!?]{{0,40}}{_NOT}[^.!?]{{0,12}}{_ABSENT}", lowered))
+    return states_absent(text, role)
 
 
 def _value(data: dict, role: str):
     """The record's value for a role, or None when the record does not establish it."""
-    if role == "payment_amount":
-        return data.get("amount")
-    if role == "decline_reason":
-        return data.get("decline_code") or data.get("error")
-    value = _field(data, PATHS[role])
-    if _normalized(value, role) is None:
-        return None
-    if role == "actual_settlement_date" and _field(data, "settlement.status") != "settled":
-        return None
-    return value
+    return value_for_field(data, role)
 
 
 def _covered(text: str, role: str, data: dict) -> bool:
@@ -133,9 +130,11 @@ def missing_statements(data: dict, roles: tuple[str, ...]) -> str:
     """Fixed sentences for requested fields the record does not establish."""
     lines = []
     for role in roles:
-        if role in {"payment_amount", "decline_reason"} or _value(data, role) is not None:
+        if role == "payment_amount" or _value(data, role) is not None:
             continue
-        if role == "decline_reason" or (role == "actual_settlement_date" and _field(data, "settlement.expected_date")):
+        if role == "decline_reason" and data.get("status") not in {"declined", "failed"}:
+            continue
+        if role == "actual_settlement_date" and _field(data, "settlement.expected_date"):
             continue  # lifecycle_summary already says an actual date is not recorded
         lines.append(f"The record does not show {LABELS[role]}.")
     return " ".join(lines)
@@ -146,38 +145,40 @@ class RequestedInformationVerifier:
     name = "requested_information"
 
     def __init__(self, question: str):
+        self.question = question
         self.roles = requested_roles(question)
 
     def check(self, answer: str, tool_log: list[dict], focus: str | None) -> GuardResult:
+        from .support_coverage import check
+        support = check(answer, tool_log, self.question)
         if not self.roles:
-            return GuardResult("allow", answer)
+            return support
         latest: dict[str, dict] = {}
         for call in trusted_log(tool_log):
             rid = call.get("input", {}).get("txn_id")
             if call["name"] == "get_transaction" and isinstance(rid, str) and rid:
                 latest[rid] = call["result"]
         if len(latest) != 1:
-            return GuardResult("allow", answer)   # none read, or a comparison (own coverage check)
+            return support   # none read, or a comparison (own coverage check)
         rid, result = next(iter(latest.items()))
         if result.get("status") != "found" or not isinstance(result.get("data"), dict):
-            return GuardResult("allow", answer)   # a not-found answer has nothing to cover
+            return support   # a not-found answer has nothing to cover
         data = result["data"]
         about = " ".join(clause for clause, subject in segments(answer, {rid}) if subject in (rid, None)) or answer
-        reasons, checks = [], []
+        reasons, checks = list(support.reasons), list(support.checks)
         for role in self.roles:
             if role == "decline_reason" and str(data.get("status", "")).lower() not in {"declined", "failed"}:
                 continue   # nothing was declined; the status answers the question
             present = _value(data, role) is not None
             covered = _covered(about, role, data)
             absent_stated = _states_absent(about, role)
-            if present and absent_stated and not covered:
+            if present and absent_stated:
                 verdict = "denied"
                 reasons.append(f"requested_information_denied:{rid}:{role}")
             elif present and not covered:
                 verdict = "missing"
                 reasons.append(f"requested_information_missing:{rid}:{role}")
-            elif not present and not (absent_stated or (role == "actual_settlement_date"
-                                                        and "actual settlement date is not recorded" in about.casefold())):
+            elif not present and not absent_stated:
                 verdict = "missing_unavailable_notice"
                 reasons.append(f"requested_information_unavailable_unstated:{rid}:{role}")
             else:
@@ -188,15 +189,20 @@ class RequestedInformationVerifier:
                            reasons, checks)
 
 
-def complete_record_answer(tool_log: list[dict], focus: str | None, roles: tuple[str, ...]) -> str | None:
+def complete_record_answer(tool_log: list[dict], focus: str | None, roles: tuple[str, ...], question: str = "") -> str | None:
     """The record-built fallback plus explicit statements for requested fields it lacks."""
     from .recordanswer import record_answer
     built = record_answer(tool_log, focus)
-    if not built or not roles:
+    if not built or not (roles or question):
         return built
     calls = [c for c in tool_log if c["name"] == "get_transaction" and c["result"].get("status") == "found"
              and (focus is None or c["input"].get("txn_id") == focus)]
     if not calls:
         return built
-    extra = missing_statements(calls[-1]["result"]["data"], roles)
-    return f"{built} {extra}" if extra else built
+    from .support_coverage import supplement
+    from .provenance import trusted_view
+    data = trusted_view(calls[-1]["result"]["data"])
+    extra = missing_statements(data, roles)
+    completed = f"{built} {extra}" if extra else built
+    more = supplement(question, data, completed)
+    return f"{completed} {more}" if more else completed
