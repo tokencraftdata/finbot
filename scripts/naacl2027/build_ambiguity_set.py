@@ -7,7 +7,7 @@ Each episode takes one record-backed Banking77 question (both data/test sets, ca
 and transfers only), deletes the transaction or transfer reference, and pairs the original
 record with 1 to 4 similar records from the same customer: same kind of payment where
 possible, and the nearest dates. The original record is the hidden target. The questions are
-real customer wording; the records are synthetic (see data/README.md).
+real customer wording; the records are synthetic (see data/naacl2027/README.md).
 """
 from __future__ import annotations
 

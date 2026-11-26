@@ -29,12 +29,13 @@ class ClaudeLLM:
         else:
             self.client = anthropic.Anthropic(max_retries=0)
         self.model = model
+        self.max_tokens = 16000
         self.effort = cast(Literal["low", "medium", "high", "xhigh", "max"], effort)
 
     def create(self, system: str, messages: list, tools: list[dict]):
         return self.client.messages.create(
             model=self.model,
-            max_tokens=16000,
+            max_tokens=self.max_tokens,
             # Stable system prompt + tool list first, cached; volatile state goes
             # into messages as a mid-conversation system message.
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
@@ -305,6 +306,10 @@ class FakeLLM:
                     from .requested_fields import missing_statements, requested_roles
                     if missing := missing_statements(d, requested_roles(getattr(self, "question", ""))):
                         parts.append(missing)
+                    from .support_coverage import supplement
+                    from .provenance import trusted_view
+                    if extra := supplement(getattr(self, "question", ""), trusted_view(d), " ".join(parts)):
+                        parts.append(extra)
             elif r["source"] == "routing" and r["status"] == "found":
                 parts.append(self._routing(r["data"]))
             elif r["source"] == "processor_health" and r["status"] == "found":

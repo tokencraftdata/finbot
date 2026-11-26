@@ -7,6 +7,15 @@ performance of the hosted conversation, or engineering checks as a human study.
 
 The current submission uses the following completed evaluations:
 
+- [Paired coverage study](support-coverage.md): 30 different unused public questions,
+  60 tasks run against old and revised code. Provisional AI review finds 23/60 versus
+  50/60 complete; ten revised outcomes remain incomplete despite passing the gate. A blind
+  co-author labelled the 60 post-fix answers: 56/60 supported and complete (52/60 agree with AI).
+  Later development replay addresses eight and asks clarification for two unresolved cases;
+  it preserves the original frozen results and is not new generalisation evidence.
+- [Frozen public-question study](public-wording.md): 30 previously unused BANKING77
+  questions, paired populated/missing records, 60 scripted inspector runs. Provisional
+  AI review separates supported statements from complete answers and preserves failures.
 - Cached simulated-customer comparisons, including full-list, amount-first and most-distinct
   baselines. Report correct/wrong confirmations, unresolved cases and question count.
 - Authored replays through the deployed conversation controller. Report regression coverage,
@@ -15,6 +24,11 @@ The current submission uses the following completed evaluations:
   rejections, alongside the historical live-writer audit and its known semantic errors.
 - Varied inspector workflow replays and policy/comparison component probes, including equal-value,
   paraphrase and omission controls. See [results and concrete examples](varied-support.md).
+- [48 matched error pairs](verification-challenge.md) across 12 families, with frozen inputs,
+  construction-based labels, and conditional new-rejection counts. These authored diagnostics
+  complement the live v2 study's rare initial errors; they are not independent accuracy evidence.
+- Nine offline [context and memory contracts](../../../agent-design.md), including full-request
+  admission, thread rollover, tool-result growth, and stale snapshot replacement.
 
 These results can be reproduced without recruiting participants or making new model calls.
 They do not establish that clarification is faster, easier, or preferred by real users.
