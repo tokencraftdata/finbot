@@ -15,6 +15,19 @@ It requires no API key, subscription, AWS account, database, Node.js or Docker. 
 model API calls. The interface demonstrates implemented verification and recovery behavior;
 the examples are not evidence of natural model-error rates or general financial correctness.
 
+## Start here: three steps
+
+1. **Conversation walkthrough.** Open the [conversation](https://finbot-demo-20852907589.us-central1.run.app/)
+   and type *"How much was refunded on my Harbor Books card payment?"* Answer the clarification
+   question, confirm the record and read the answer to your own question.
+2. **Financial roles and policy fallback.** Open the
+   [inspector](https://finbot-demo-20852907589.us-central1.run.app/inspector), run *Payment is not
+   refund* (the draft states the payment amount as the refund and is repaired), then *Quote the
+   policy instead* to see the quoted-policy fallback. Section 2 below walks through every scenario.
+3. **Clarification comparison.** Run `python scripts/naacl2027/compare_baselines.py`. It replays
+   cached customer replies (no model calls) and regenerates `results/naacl2027/strong-baselines/`;
+   `git status` should then show no changes.
+
 ## What to try first (this revision)
 
 - **Ask your own question.** In the conversation, type for example *"How much was refunded on
