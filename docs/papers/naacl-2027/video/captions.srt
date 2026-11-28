@@ -103,37 +103,45 @@ An answer that skipped the date would be sent back too.
 Each answer is labelled with who wrote it.
 
 27
-00:01:43,606 --> 00:01:45,997
-If the customer corrects themselves,
+00:01:39,406 --> 00:01:41,327
+Being on the record isn't enough:
 
 28
-00:01:46,047 --> 00:01:51,151
-the earlier answer is withdrawn and Finbot starts again from the new record.
+00:01:41,377 --> 00:01:43,836
+each amount must also play the right role.
 
 29
-00:01:52,408 --> 00:01:57,829
-We tested this on 224 real Banking77 questions with the reference removed,
+00:01:43,886 --> 00:01:47,539
+This draft gives the two-hundred-dollar payment as the refund,
 
 30
-00:01:57,879 --> 00:02:01,452
-with simulated customers from two model families.
+00:01:47,589 --> 00:01:50,406
+which was fifty, so it is rejected and repaired.
 
 31
-00:02:01,502 --> 00:02:07,071
-Among eight records, one well-chosen question puts the right record first in
+00:01:52,114 --> 00:01:57,535
+We tested this on 224 real Banking77 questions with the reference removed,
 
 32
-00:02:07,121 --> 00:02:12,542
-about seven of ten conversations, against two in ten for a fixed question.
+00:01:57,585 --> 00:02:01,158
+with simulated customers from two model families.
 
 33
-00:02:12,592 --> 00:02:17,421
-Confirmation keeps wrong-record selections at two to four percent,
+00:02:01,208 --> 00:02:06,777
+Among eight records, one well-chosen question puts the right record first in
 
 34
-00:02:17,471 --> 00:02:21,413
-against over twenty if Finbot acted on its best guess.
+00:02:06,827 --> 00:02:12,248
+about seven of ten conversations, against two in ten for a fixed question.
 
 35
-00:02:22,563 --> 00:02:27,175
+00:02:12,298 --> 00:02:17,127
+Confirmation keeps wrong-record selections at two to four percent,
+
+36
+00:02:17,177 --> 00:02:21,119
+against over twenty if Finbot acted on its best guess.
+
+37
+00:02:22,269 --> 00:02:26,881
 Try it in your browser, or run it offline with no API key.
