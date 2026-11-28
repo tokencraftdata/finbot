@@ -5,8 +5,5 @@
 *.fls
 *.log
 *.out
-*.pdf
 *.synctex.gz
-body.tex
-abstract.tex
-title.tex
+*.pdf
