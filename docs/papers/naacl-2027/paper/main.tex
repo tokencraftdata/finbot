@@ -174,9 +174,11 @@ Coverage is finite: unrecognized wording, date formats and bare web addresses ca
 The role maps to a schema path $\pi(r)$; support requires $v=D_h[\pi(r)]$ after normalization,
 using the latest lookup $D_h$. Roles cover amounts and refund/settlement dates; actual settlement
 dates require settled status. The inspector exposes the phrase, role, field
-and verdict. Fallback states when actual dates are unavailable. Finite English patterns limit coverage.
-
-An optional LLM evidence review is off by default and not evaluated here.
+and verdict. Fallback states when actual dates are unavailable.
+Example: a record holds a 200.00 payment and a 50.00 refund. The draft ``Refund amount: 200.00''
+passes record binding (200.00 is on the record) but fails the role check (\texttt{refund.amount} is
+50.00); the repair states 50.00 and passes (inspector: ``Payment is not refund''). An optional LLM
+evidence review is off by default and not evaluated here.
 
 \paragraph{Agent context.} Prompt admission reserves output capacity and rolls old turns into bounded
 state; offline tests cover this (\texttt{docs/agent-design.md}).
@@ -423,7 +425,6 @@ Claude Haiku 5.5 and Llama 3.3 70B simulate customers, Claude Sonnet 5.5 is a ba
 chooser and Llama 3.3 70B writes live answers. Claude and Codex labelled the audits unblinded (a
 co-author blind); Claude Code and OpenAI Codex assisted coding, writing and the video.
 
-\clearpage
 \bibliography{references}
 
 \clearpage
