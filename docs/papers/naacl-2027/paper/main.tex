@@ -63,11 +63,11 @@ default question selector, not a claimed algorithmic advance: a most-distinct or
 with one question and matches it with two. The belief state earns its place by weighing hedged
 details, carrying corrections and stopping early on expected selection error. We contribute:
 \begin{itemize}\itemsep0pt
-\item A controller whose belief state guides clarification, while explicit confirmation and
-  conflict resolution govern retrieval for explanation.
 \item Financial-role claim checks and shared evidence requirements that guide writer
   instructions, verification and bounded recovery; traces show source fields, roles, missing
   information and scripted/live writer labels.
+\item A controller whose belief state guides clarification, while explicit confirmation and
+  conflict resolution govern retrieval for explanation.
 \item Reproducible component simulations, controller replays, authored ablations and two small
   two-labeller audits; they do not establish customer accuracy.
 \end{itemize}
@@ -174,9 +174,11 @@ Coverage is finite: unrecognized wording, date formats and bare web addresses ca
 The role maps to a schema path $\pi(r)$; support requires $v=D_h[\pi(r)]$ after normalization,
 using the latest lookup $D_h$. Roles cover amounts and refund/settlement dates; actual settlement
 dates require settled status. The inspector exposes the phrase, role, field
-and verdict. Fallback states when actual dates are unavailable. Finite English patterns limit coverage.
-
-An optional LLM evidence review is off by default and not evaluated here.
+and verdict. Fallback states when actual dates are unavailable.
+Example: a record holds a 200.00 payment and a 50.00 refund. The draft ``Refund amount: 200.00''
+passes record binding (200.00 is on the record) but fails the role check (\texttt{refund.amount} is
+50.00); the repair states 50.00 and passes (inspector: ``Payment is not refund''). An optional LLM
+evidence review is off by default and not evaluated here.
 
 \paragraph{Agent context.} Prompt admission reserves output capacity and rolls old turns into bounded
 state; offline tests cover this (\texttt{docs/agent-design.md}).
@@ -353,11 +355,11 @@ versus 4.5\%/7.6\% for the full list. Confirmation limits, but cannot eliminate,
 60/60 with financial roles; all 60 clean and 12 equal-value controls pass. These development
 cases do not estimate accuracy; unrecognized date/refund phrasing still evades role extraction.
 
-\paragraph{Template mutations.} On held-out template wordings, 82.3\% (2,668/3,240) of corrupted
-drafts are rejected, but 570 clean controls already fail; among the 2,670 accepted controls,
+\paragraph{Template mutations.} On held-out template wordings, the record checks (without role
+checks) reject 82.3\% (2,668/3,240) of corrupted drafts, but 570 clean controls already fail; among the 2,670 accepted controls,
 mutations cause 78.6\% new rejections (Appendix~\ref{app:inject}). An earlier AI-assisted author audit
-of 128 live Llama drafts found nine expected/actual-date errors, now blocked by role checks, and one
-omitted refund.
+of 128 live Llama drafts found nine expected/actual-date errors, which informed the role checks that now
+block them, and one omitted refund.
 
 \paragraph{Live policy answers.} Llama 3.3 70B drafted answers for 30 new frozen cases (10 policy).
 A request cache gives two configurations byte-identical drafts and repairs; they differ only in
@@ -377,13 +379,9 @@ answers all pass the gate. These are scripted post-identification answers, not
 live-writer or customer results. Both studies are small controlled audits, not external
 validation; rubrics and label files are in Appendix~\ref{app:repro}.
 
-\paragraph{Lessons.} Confirmation, not question choice, drives safety: every selector, even
-no questions, stays at 2--6\% wrong once customers confirm, while acting on the top guess reaches 21--26\%, so a cheap
-heuristic suffices for question ordering, while the belief state handles hedged details,
-corrections and early stopping. Conservative checks are safe only with a good fallback: they block
-about half of correct live drafts, yet record-built answers and quoted policy release no wrong
-live answer and cut refusals from 13 to 4. Requested-field coverage, not value matching, separates
-complete from merely true answers.
+\paragraph{Lessons.} Confirmation, not question choice, drives safety: every selector stays at
+2--6\% wrong once customers confirm, versus 21--26\% for the top guess. Conservative checks need a
+good fallback: they block about half of correct live drafts, yet no wrong live answer is released.
 
 \section{Related work}
 
@@ -408,14 +406,12 @@ Candidates are capped at eight. Component and controller
 policies differ: confident-detail filters can exclude the target, and conflict checks cannot
 infer intent. Public wording is adapted to synthetic records, and pre-fix labels are AI-only. Finite English checks
 miss semantic errors; quotation does not prove relevance, nor context budgets long-chat recall.
+Role-check evidence is the 60 authored substitutions and nine earlier-found live errors;
+coverage of unseen human wording is unmeasured. The record-built fallback is a system component,
+not an evaluated baseline: we have not tested an always-template system on the same tasks and
+claim no advantage of model-written answers over field-based replies.
 Live answers come from one writer. No external annotator, user, voice or
 deployed-customer study is complete; Finbot is not validated for production financial support.
-
-\section*{Ethics and broader impact}
-
-Wrong-record answers and unsupported financial claims can cause fees, repeated charges or missed
-disputes. The demo uses synthetic data, involves no participants and executes no payments.
-Deployment would need independent validation, consent and access controls.
 
 \section*{Acknowledgements}
 
@@ -423,7 +419,12 @@ Claude Haiku 5.5 and Llama 3.3 70B simulate customers, Claude Sonnet 5.5 is a ba
 chooser and Llama 3.3 70B writes live answers. Claude and Codex labelled the audits unblinded (a
 co-author blind); Claude Code and OpenAI Codex assisted coding, writing and the video.
 
-\clearpage
+\section*{Ethics and broader impact}
+
+Wrong-record answers and unsupported financial claims can cause fees, repeated charges or missed
+disputes. The demo uses synthetic data, involves no participants and executes no payments.
+Deployment would need independent validation, consent and access controls.
+
 \bibliography{references}
 
 \clearpage
@@ -440,7 +441,9 @@ uses seed 2027 and personas are seeded by episode ID, so every selector meets th
 Simulator responses are cached; prompt templates remain in the scripts. The added baseline
 replay makes no model calls and reports missing coverage explicitly
 (\texttt{scripts/naacl2027/}). Prompts, settings, the 192-episode comparison and the live-writer
-audit are in \url{docs/papers/naacl-2027/evaluation/paper-details.md} in the repository.
+audit are in \url{docs/papers/naacl-2027/evaluation/paper-details.md} in the repository. The two audits are
+hash-frozen to the code that produced them; their replays run at the commits listed in
+\url{evaluation/frozen-studies.md}.
 
 \paragraph{Audit labels.} Both audits use one rubric: \emph{supported} means every claim agrees
 with the record or policy in the right role; \emph{complete} means the answer gives what was asked

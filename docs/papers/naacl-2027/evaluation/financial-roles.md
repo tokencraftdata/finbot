@@ -35,11 +35,12 @@ The hosted demo and recording require separate synchronization; pushing this bra
 ## Reproduce the ablation
 
 ```sh
-python scripts/naacl2027/evaluate_financial_roles.py
+python scripts/naacl2027/evaluate_financial_roles.py --out /tmp/financial-roles.json
 python -m unittest discover -s tests -p 'test_financial_role*.py'
 ```
 
-The report is `results/naacl2027/financial-roles.json`. It contains exact inputs, labels,
+The saved report is `results/naacl2027/financial-roles.json`, kept as the historical record
+(write reruns elsewhere with `--out`; the test compares a fresh run with it). It contains exact inputs, labels,
 individual check results and source hashes. Labels describe authored interventions and do not
 come from gate decisions. The full production chain is ablated by removing verifier components.
 
