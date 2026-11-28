@@ -20,4 +20,4 @@ Captions are generated from this text.
 - Screen: Playwright drives the hosted demo with these exact inputs and records 1280x800 video; slide 6 and the cards are rendered as HTML pages.
 - Voice: Piper (sample in this folder) or a macOS voice (recorded with `say` on the Mac). Your choice.
 - Assembly: ffmpeg lays the narration over the screen recording, burns in captions, and exports MP4 (H.264, AAC) under 2:30.
-- Delivery: upload the MP4 to OpenReview as supplementary material, or to YouTube (unlisted) with the link in the paper. The paper currently says the video is "at" the repository; that sentence changes to the chosen link.
+- Delivery: the MP4 is on Google Drive (anyone with the link can view: https://drive.google.com/file/d/1ifUSzuIPhGMZAHMt0FXP5l9ivdZmbrYK/view?usp=sharing), linked from the repository README, with a copy in this folder.

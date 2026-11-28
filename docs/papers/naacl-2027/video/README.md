@@ -1,6 +1,7 @@
 # NAACL 2027 demo video
 
-`finbot-naacl2027-demo.mp4` (2:28, 1080p, H.264/AAC, burned-in captions) walks through the
+`finbot-naacl2027-demo.mp4` (2:28, 1080p, H.264/AAC, burned-in captions; also on
+[Google Drive](https://drive.google.com/file/d/1ifUSzuIPhGMZAHMt0FXP5l9ivdZmbrYK/view?usp=sharing)) walks through the
 earlier November 24 demo build, narrated by Soovadeep Bakshi. `narration.md` is the script and storyboard;
 `captions.srt` holds the captions.
 

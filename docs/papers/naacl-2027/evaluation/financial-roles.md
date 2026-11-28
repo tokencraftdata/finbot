@@ -2,12 +2,13 @@
 
 The systems contribution connects customer confirmation to inspectable checks of a claim's
 record, financial role and source field. An amount or date can occur on the correct record
-while supporting a different claim. The new `FinancialRoleVerifier` checks four explicit roles:
+while supporting a different claim. The new `FinancialRoleVerifier` checks five explicit roles:
 
 | Claim role | Required transaction field |
 |---|---|
 | Payment amount | `amount` |
 | Refund amount | `refund.amount` |
+| Expected refund date | `refund.expected_date` |
 | Expected settlement date | `settlement.expected_date` |
 | Actual settlement date | `settlement.actual_date`, with `settlement.status == settled` |
 
