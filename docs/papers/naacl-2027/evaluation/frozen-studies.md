@@ -25,17 +25,30 @@ cd - && git worktree remove --force ../finbot-v3
 
 git worktree add ../finbot-pw2 d1a8afc9aff926c580a909f35e1d718a11ad16a0
 cd ../finbot-pw2
-mkdir -p /tmp/pw2 && mv results/naacl2027/public-wording-v2/{baseline-runs,runs}.json /tmp/pw2/
+R=results/naacl2027/public-wording-v2
+mkdir -p /tmp/pw2   # the study never overwrites a saved file, so move the generated ones aside
+for f in baseline-runs runs review-form paired-review-form status-pairs paired-score-ai; do mv $R/$f.json /tmp/pw2/; done
 python scripts/naacl2027/support_coverage_study.py run   # pre-fix arm comes from git archive of 59a1d2f
+python scripts/naacl2027/support_coverage_study.py score --input $R/labels-ai.json   # 23 -> 50 of 60
+python - <<'PY'
+import json
+skip = {"latency_ms", "wall_ms", "created_utc", "generated", "frozen", "created"}
+strip = lambda o: ({k: strip(v) for k, v in o.items() if k not in skip} if isinstance(o, dict)
+                   else [strip(x) for x in o] if isinstance(o, list) else o)
+for f in ["baseline-runs", "runs", "review-form", "paired-review-form", "status-pairs", "paired-score-ai"]:
+    same = strip(json.load(open(f"/tmp/pw2/{f}.json"))) == strip(json.load(open(f"results/naacl2027/public-wording-v2/{f}.json")))
+    print(f, "identical" if same else "DIFFERENT")
+PY
 cd - && git worktree remove --force ../finbot-pw2
 ```
 
-After `support_coverage_study.py run` writes both run files, it stops with `FileExistsError`
-on `review-form.json`. That is expected: the review form is part of the frozen record, and the
-script never overwrites it. Compare the regenerated `baseline-runs.json` and `runs.json` with
-the saved copies. Only timing fields differ.
+The comparison should print `identical` for all six files. Only timing fields are ignored. The
+co-author labels (`labels-second.json`, `label-agreement.json`) were added after this freeze, so
+they live only on `main` as saved files.
 
-`score` (for both studies) and every other command in the [evaluation guide](README.md) run
-on `main`. The tests (`python -m unittest discover -s tests`) check that the current runtime still
-behaves as reported, so they validate the current code. The tagged replays reproduce the
+On `main`, `paired_gate_study.py score --version fresh-llm-v3` re-scores the live study. The
+public-question study scores only at its frozen commit, as shown above, because its scorer
+checks the frozen runtime too. Every other command in the [evaluation guide](README.md) runs on
+`main`. The tests (`python -m unittest discover -s tests`) check that the current runtime still
+behaves as reported, so they validate the current code. The replays above reproduce the
 historical results.
