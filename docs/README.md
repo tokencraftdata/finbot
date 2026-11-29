@@ -20,7 +20,7 @@ Start with the one-page diagram, then read in the order that fits your question.
 | Adding a product area, and where the design does not fit | [domains.md](domains.md) |
 | Scaling to many agents and many tenants | [platform-design.md](platform-design.md) |
 | The two papers and what each one claims | [papers/README.md](papers/README.md) |
-| The design and its evaluation as a paper (KDD 2027) | [papers/kdd-2027/paper.md](papers/kdd-2027/paper.md) |
+| The design and its evaluation as a paper (KDD 2027) | [papers/kdd-2027/paper/main.tex](papers/kdd-2027/paper/main.tex) |
 | NAACL demo contribution and evaluation plan | [papers/naacl-2027/demo-plan.md](papers/naacl-2027/demo-plan.md) |
 | NAACL manuscript, submission checklist and reviewer walkthrough | [papers/naacl-2027/README.md](papers/naacl-2027/README.md) |
 | Financial checks, policy verification and optional guardrails | [verification/layers.md](verification/layers.md) |

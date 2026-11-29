@@ -4,13 +4,14 @@ Two papers describe Finbot. They share the codebase and authors (Sandip Nandi, A
 Aishwarya Bose, Soovadeep Bakshi; independent researchers) but no results: no table, figure or
 number appears in both.
 
-- KDD: `paper.md` is the text; `kdd-2027/latex/build.py` turns it into the ACM acmart submission
-  (anonymous review) and compiles `latex/main.pdf`. Needs pandoc, latexmk and texlive-publishers.
+- KDD: `kdd-2027/paper/` is the ACM acmart LaTeX source (sigconf, anonymous review); run
+  `latexmk -pdf main.tex` there (needs texlive-publishers). The built copy is
+  `kdd-2027/finbot-kdd2027.pdf`.
 - NAACL: `naacl-2027/paper/` is the ACL LaTeX source; run `latexmk -pdf main.tex` there.
 
 | Paper | Folder | Claims | Deadline |
 |---|---|---|---|
-| KDD 2027 Research (double-blind) | [kdd-2027/](kdd-2027/paper.md) | Record-grounded verification, value provenance, the declarative domain format, and the evaluation that tests them: randomized faults, ablations, false blocks, live models, prompt injection, human annotation | About early February 2027 (unconfirmed) |
+| KDD 2027 Research (double-blind) | [kdd-2027/](kdd-2027/paper/main.tex) | Record-grounded verification, value provenance, the declarative domain format, and the evaluation that tests them: randomized faults, ablations, false blocks, live models, prompt injection, human annotation | About early February 2027 (unconfirmed) |
 | NAACL 2027 System Demonstrations (single-blind) | [naacl-2027/](naacl-2027/README.md) | The interactive clarify-then-verify system: Bayesian clarification of which record the customer means, confirmation and corrections, the evidence inspector, and its evaluation with simulated customers and interface checks | December 4, 2026, 23:59 AoE |
 
 ## What goes where
