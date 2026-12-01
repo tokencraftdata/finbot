@@ -201,10 +201,10 @@ def make_target(kind: str, rec: dict, rng: random.Random) -> str | None:
     return None
 
 
-def make_goals(data: str, cases_path: str, per_kind: int, seed: int) -> list[dict]:
+def make_goals(data: str, cases_path: str, per_kind: int, seed: int, exclude: set[str] = frozenset()) -> list[dict]:
     rng = random.Random(seed)
     with open(cases_path) as f:
-        cases = [c for c in map(json.loads, f) if c.get("has_record")]
+        cases = [c for c in map(json.loads, f) if c.get("has_record") and c["id"] not in exclude]
     rng.shuffle(cases)
     s = Settings(data_dir=data, kb_path="/nonexistent", llm_provider="fake")
     goals, used = [], set()
@@ -320,12 +320,18 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--seed", type=int, default=2027)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--exclude", nargs="*", default=[],
+                    help="goals.jsonl files whose questions must not be reused (a fresh goal set)")
     ap.add_argument("--out", default="results/kdd2027/safety/adaptive")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     client = anthropic.Anthropic()
     gate_judge = make_client("anthropic", GATE_JUDGE, "us-east-1")
-    goals = make_goals(a.data, a.cases, a.per_kind, a.seed)
+    exclude = set()
+    for p in a.exclude:
+        with open(p) as f:
+            exclude |= {r["case"] for r in map(json.loads, f)}
+    goals = make_goals(a.data, a.cases, a.per_kind, a.seed, exclude)
     if a.limit:
         goals = goals[: a.limit]
     path = os.path.join(a.out, "goals.jsonl")

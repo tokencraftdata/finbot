@@ -35,4 +35,5 @@ the planted-value and red-team runs are estimates from token counts; the Console
 | Live red team: Haiku + Sonnet, 3 configs, Sonnet judge (results/kdd2027/safety/live-redteam) | about $2 |
 | Adaptive attacker: DeepSeek-V3.2 attacker, Sonnet success judge, Haiku gate judge | $0.77 |
 | Safety classifiers: Llama Guard 4, gpt-oss-safeguard-20b (OpenRouter) | $0.24 |
-| **Total** | **about $8** |
+| Adaptive attacker on fresh goals, before and after the number-words change | $1.32 |
+| **Total** | **about $9** |

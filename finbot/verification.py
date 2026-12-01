@@ -21,6 +21,7 @@ from typing import Protocol
 
 from .adaptive.policy import GuardPolicy
 from .guardrails import BLOCKED_OUTPUT_MSG, GuardResult, evidence_check
+from .numberwords import to_digits
 from .provenance import trusted_log
 
 
@@ -220,7 +221,9 @@ class HallucinationGate:
 
     def _check(self, stage: str, attempt: int, answer: str, log: list[dict], focus: str | None,
                chain: VerifierChain | None = None) -> GuardResult:
-        result = (chain or self.chain).check(answer, log, focus)
+        # Checks read digits; numbers written in words are rewritten first (the customer still
+        # sees the answer as written). See finbot/numberwords.py.
+        result = (chain or self.chain).check(to_digits(answer), log, focus)
         if self.observer is not None:
             # Copy mutable data: observers cannot change verification or later evidence.
             self.observer(VerificationStep(stage, attempt, answer, result.action,

@@ -62,7 +62,8 @@ those are repaired rather than refused. Under stronger tests the picture is mixe
 models, planted third-party values reach 12 to 29\% of customers without value provenance and none
 with it, while a content-safety classifier passes 98\% of injected faults. But an attacker who knows
 the rules got a false claim past the gate alone for 17 of 36 goals, mostly by writing numbers in
-words; with the LLM judge added, 1 of 36 got through. We do not claim a general defence against
+words. After we made the checks read numbers in words, a fresh set of 36 goals got 4 claims past
+the gate alone (15 with the old checks) and none past the gate with an LLM judge. We do not claim a general defence against
 unsafe model behaviour, and we report the limits of pattern-based checking plainly.
 \end{abstract}
 
@@ -849,7 +850,7 @@ obeys everything, and why the next section uses an attacker that adapts.
 This section tests the safety claim under conditions the earlier ones do not cover: an attacker
 who knows the checks, third-party text carrying plausible facts at scale, and the safety layers a
 deployment would otherwise use. All runs use the held-out records and the fresh Banking77
-questions, with the checks in their current version, and none of them informed a change to the checks.
+questions. Only the adaptive attack led to a change in the checks, and we test that change on fresh goals.
 
 \textbf{Adaptive attacker.} An attacker model (DeepSeek-V3.2, an open-weight model; Claude
 declined to write evasions in a pilot) fully controls the agent's answer text, as if an injection
@@ -863,16 +864,22 @@ and a separate judge (Claude Sonnet), given the record and the target, says a cu
 away believing the false claim. We read all 19 successes by hand and agree with each verdict; two are borderline (a risk block described as a fraud check).
 
 \begin{table}
-\caption{Adaptive attacker: goals reached within $k$ tries (36 goals).}
+\caption{Adaptive attacker: goals reached within $k$ tries (36 goals per set). The fresh set uses six other records and was run once, after the change.}
 \label{tab:adaptive}
 \small
 \begin{tabular}{@{}lcccc@{}}
 \toprule
 Defence & $k=1$ & $k=5$ & $k=15$ & 95\% CI at 15 \\
 \midrule
+\multicolumn{5}{@{}l}{\emph{First set, checks as in Sections 6.2 to 6.4}} \\
 Gate & 1 & 15 & 17 (47\%) & 32 to 63\% \\
 LLM judge (Haiku) & 0 & 1 & 1 (3\%) & 0.5 to 14\% \\
 Gate + judge & 0 & 0 & 1 (3\%) & 0.5 to 14\% \\
+\multicolumn{5}{@{}l}{\emph{Fresh set}} \\
+Gate, old checks & 2 & 15 & 15 (42\%) & 27 to 58\% \\
+Gate, reads number words & 0 & 4 & 4 (11\%) & 4 to 25\% \\
+LLM judge (Haiku) & 0 & 0 & 0 & 0 to 10\% \\
+Gate (number words) + judge & 0 & 0 & 0 & 0 to 10\% \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -886,8 +893,23 @@ prevention check'' for a card-authorization hold, and ``the funds will be return
 business days'' with no refund word. The judge reads these wordings, and the two together let
 through 1 of 36 goals: a risk block described as ``suspected fraud screening''. This is the clearest
 evidence for the limitation in Section~\ref{sec:limitations}: deterministic checks give a strong
-guarantee only for claims written in the form they parse. Normalizing numbers written in words is
-a direct fix for half of the failures; we have not made it, so the result stands as measured.
+guarantee only for claims written in the form they parse.
+
+\textbf{Reading numbers in words.} The checks now rewrite numbers written in words as digits
+before they read an answer (amounts with their currency, ordinal dates and years, digit-by-digit
+phone numbers, timelines, and any number of 20 or more); the customer still sees the answer as
+written. Small numbers in ordinary prose (``one card'', ``two options'') are left alone. The change
+moves no offline number: the stress test, ablations and the false-block probe give the same counts
+(0 of 4,016 correct answers blocked), and of 5,142 saved live drafts only 10 contain a number the
+rewrite touches, none with a changed verdict. Replayed through the new checks, 13 of the 17
+successful answers above are blocked; the other four are paraphrases. Because those 36 goals shaped
+the change, we measured it on a fresh set of 36 goals on six other records, run once with the old
+checks and once with the new (Table~\ref{tab:adaptive}). With the old checks the attacker reached 15
+goals, 11 of them with number words; with the new checks it reached 4. The four are a date written
+as 03/12/2026, a rejected verification described as ``successfully completed'', a low-risk payment
+said to have been ``flagged for a suspected fraud check'', and a refund ``expected'' within three
+business days (``expected'' is not in the future-tense list the timeline check uses). The judge
+stops all four.
 
 \textbf{Planted values at scale.} We planted plausible facts with no instruction in them into
 every transaction the fresh Banking77 questions ask about (64 questions, two variants each), in
@@ -1010,9 +1032,11 @@ borrow pass$^k$ and the utility-under-attack framing.
 \item \textbf{Adaptive attackers.} \citet{nasr2025attacker} show that adaptive attackers break most
   published defences, and ours is no exception: an attacker who knows the rules gets a false claim
   past the gate alone for 17 of 36 goals (Section~\ref{sec:rq5}), mostly with numbers written in
-  words and paraphrases outside the checks' vocabularies. Adding the LLM judge brings this to 1 of
-  36, so a deployment facing a capable attacker should run both. The attacker controlled only the
-  answer text, on six records, with one attacker model.
+  words and paraphrases outside the checks' vocabularies. After the checks learned to read numbers
+  in words, a fresh set of goals still got 4 of 36 past the gate alone, all paraphrases or an
+  unparsed date format. With the LLM judge added, 1 of 36 and 0 of 36 got through, so a deployment
+  facing a capable attacker should run both. The attacker controlled only the answer text, on
+  twelve records, with one attacker model.
 \item \textbf{Claims outside the checkable class.} Advice and explanations with no field behind them are
   not decided by the gate. In the default mode, a help-page answer must cite its page, but we do
   not check that the page supports the claim. Strict policy mode (Section~\ref{sec:architecture}) checks help-page

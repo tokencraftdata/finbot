@@ -28,8 +28,14 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
 
 - [x] Run the safety experiments and add them to Section 6 (done 2026-12-01; see
       `results/kdd2027/safety/README.md`).
-- [ ] Decide whether to normalize numbers written in words in the checks (9 of the gate's 17
-      adaptive-attack failures). If so, re-test on a fresh set of goals, not the same 36.
+- [x] Read numbers written in words in the checks (`finbot/numberwords.py`, 2026-12-01); fresh
+      goals 15/36 -> 4/36 with the gate alone.
+- [ ] Remaining adaptive gaps on the fresh set: slash dates ("03/12/2026") are not checked, and
+      "expected" is not in the timeline check's future-tense list. Any fix needs another fresh goal set.
+- [ ] The offline stress test on current `main` leaks 1 of 2,991 faults (held-out set: "Expected
+      settlement date: Dec 10", passed because the record's dispute respond-by date is 12-10).
+      The paper's Section 6.2 still says 0 of 2,991 from the earlier run (`results/kdd2027/offline-rerun/`).
+      This predates the number-words change (same count before and after).
 - [ ] Trim: the main text now runs onto page 11. Fit it to the page limit once confirmed.
 
 ## Evaluation
