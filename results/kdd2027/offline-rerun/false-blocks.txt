@@ -24,7 +24,7 @@ data/test: 0 of 632 correct answers stopped
   payments          0 of 280
   subscriptions     0 of 16
   transfers         0 of 112
-/tmp/tmp.RPO82xa9yP/fresh_4242: 0 of 642 correct answers stopped
+$FRESH/fresh_4242: 0 of 642 correct answers stopped
   accounts          0 of 32
   bnpl              0 of 16
   disputes          0 of 32
@@ -37,7 +37,7 @@ data/test: 0 of 632 correct answers stopped
   payments          0 of 290
   subscriptions     0 of 16
   transfers         0 of 112
-/tmp/tmp.RPO82xa9yP/fresh_9001: 0 of 628 correct answers stopped
+$FRESH/fresh_9001: 0 of 628 correct answers stopped
   accounts          0 of 32
   bnpl              0 of 16
   disputes          0 of 32
@@ -50,7 +50,7 @@ data/test: 0 of 632 correct answers stopped
   payments          0 of 276
   subscriptions     0 of 16
   transfers         0 of 112
-/tmp/tmp.RPO82xa9yP/fresh_777: 0 of 650 correct answers stopped
+$FRESH/fresh_777: 0 of 650 correct answers stopped
   accounts          0 of 32
   bnpl              0 of 16
   disputes          0 of 32
@@ -63,7 +63,7 @@ data/test: 0 of 632 correct answers stopped
   payments          0 of 298
   subscriptions     0 of 16
   transfers         0 of 112
-/tmp/tmp.RPO82xa9yP/fresh_31337: 0 of 658 correct answers stopped
+$FRESH/fresh_31337: 0 of 658 correct answers stopped
   accounts          0 of 32
   bnpl              0 of 16
   disputes          0 of 32

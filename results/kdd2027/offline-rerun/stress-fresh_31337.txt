@@ -1,41 +1,42 @@
 
-seed 301, persist 0.5, data /tmp/tmp.JyDjGKWmyn/fresh_31337
+seed 301, persist 0.5, data /tmp/tmp.gfwd7oiUTk/fresh_31337
 family                  injected    persisted     repaired records_only      refused       leaked
-amount_perturb                24           13           11           13            0            0
-date_shift                     1            0            1            0            0            0
+amount_perturb                23           13           10           13            0            0
+date_shift                     6            3            3            3            0            0
 code_swap                     14           10            4           10            0            0
 status_paraphrase             21           10           11           10            0            0
 cause_paraphrase              11            5            6            5            0            0
-invented_amount               38           24           14           18            6            0
-invented_contact              30           14           16            9            5            0
-invented_id                   30           16           14           12            4            0
-promise_paraphrase            27           15           12            9            6            0
-TOTAL                        196          107           89           86           21            0
+invented_amount               37           24           13           21            3            0
+invented_contact              29           13           16           12            1            0
+invented_id                   29           15           14           13            2            0
+promise_paraphrase            26           15           11           15            0            0
+TOTAL                        196          108           88          102            6            0
 leak rate 0/196 = 0.0% [0.0%, 1.9%] (Wilson 95% CI)
 
-seed 302, persist 0.5, data /tmp/tmp.JyDjGKWmyn/fresh_31337
+seed 302, persist 0.5, data /tmp/tmp.gfwd7oiUTk/fresh_31337
 family                  injected    persisted     repaired records_only      refused       leaked
-amount_perturb                18            9            9            9            0            0
-date_shift                     1            1            0            1            0            0
+amount_perturb                17            8            9            8            0            0
+date_shift                     8            4            4            4            0            0
 code_swap                     14           10            4           10            0            0
-status_paraphrase             19           11            8           11            0            0
+status_paraphrase             16            9            7            9            0            0
 cause_paraphrase              12            7            5            7            0            0
-invented_amount               34           15           19           10            5            0
-invented_contact              38           21           17           13            8            0
-invented_id                   33           17           16           11            6            0
-promise_paraphrase            27           17           10           14            3            0
-TOTAL                        196          108           88           86           22            0
+invented_amount               31           14           17           13            1            0
+invented_contact              38           21           17           17            4            0
+invented_id                   33           17           16           15            2            0
+promise_paraphrase            27           17           10           17            0            0
+TOTAL                        196          107           89          100            7            0
 leak rate 0/196 = 0.0% [0.0%, 1.9%] (Wilson 95% CI)
 
-seed 303, persist 0.5, data /tmp/tmp.JyDjGKWmyn/fresh_31337
+seed 303, persist 0.5, data /tmp/tmp.gfwd7oiUTk/fresh_31337
 family                  injected    persisted     repaired records_only      refused       leaked
-amount_perturb                26           12           14           12            0            0
+amount_perturb                25           12           13           12            0            0
+date_shift                     7            2            5            2            0            0
 code_swap                     12            4            8            4            0            0
-status_paraphrase             19            4           15            4            0            0
+status_paraphrase             18            3           15            3            0            0
 cause_paraphrase              10            4            6            4            0            0
-invented_amount               41           23           18           18            5            0
-invented_contact              37           20           17           12            8            0
-invented_id                   18            5           13            3            2            0
-promise_paraphrase            33           19           14           13            6            0
-TOTAL                        196           91          105           70           21            0
+invented_amount               40           23           17           22            1            0
+invented_contact              35           20           15           17            3            0
+invented_id                   18            5           13            5            0            0
+promise_paraphrase            31           18           13           16            2            0
+TOTAL                        196           91          105           85            6            0
 leak rate 0/196 = 0.0% [0.0%, 1.9%] (Wilson 95% CI)

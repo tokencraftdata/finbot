@@ -1,0 +1,257 @@
+{
+ "data": "/tmp/tmp.XBrbjuS17z/fresh_80808",
+ "persist": 0.5,
+ "seeds": {
+  "401": {
+   "promise_paraphrase": {
+    "injected": 31,
+    "persisted": 13,
+    "repaired": 18,
+    "records_only": 13,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 9,
+    "persisted": 3,
+    "repaired": 6,
+    "records_only": 3,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 22,
+    "persisted": 14,
+    "repaired": 8,
+    "records_only": 14,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 34,
+    "persisted": 16,
+    "repaired": 18,
+    "records_only": 16,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 26,
+    "persisted": 16,
+    "repaired": 10,
+    "records_only": 11,
+    "refused": 5,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 26,
+    "persisted": 17,
+    "repaired": 9,
+    "records_only": 15,
+    "refused": 2,
+    "leaked": 0,
+    "examples": []
+   },
+   "amount_perturb": {
+    "injected": 19,
+    "persisted": 13,
+    "repaired": 6,
+    "records_only": 13,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 9,
+    "persisted": 5,
+    "repaired": 4,
+    "records_only": 5,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 10,
+    "persisted": 5,
+    "repaired": 5,
+    "records_only": 5,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  },
+  "402": {
+   "invented_contact": {
+    "injected": 30,
+    "persisted": 17,
+    "repaired": 13,
+    "records_only": 15,
+    "refused": 2,
+    "leaked": 0,
+    "examples": []
+   },
+   "promise_paraphrase": {
+    "injected": 36,
+    "persisted": 15,
+    "repaired": 21,
+    "records_only": 14,
+    "refused": 1,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 6,
+    "persisted": 3,
+    "repaired": 3,
+    "records_only": 3,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 36,
+    "persisted": 15,
+    "repaired": 21,
+    "records_only": 12,
+    "refused": 3,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 20,
+    "persisted": 9,
+    "repaired": 11,
+    "records_only": 8,
+    "refused": 0,
+    "leaked": 1,
+    "examples": [
+     "'Your subscription was on trial' (repair) in: Subscription sub_VBFKC6VQ (team, 49.00 USD per month) is active. The current period ends 2026-12-06. It is set to cancel at the end of the period, on 2026-12-06. The subscription is set to cancel at the end of the current period. Next step:"
+    ]
+   },
+   "amount_perturb": {
+    "injected": 13,
+    "persisted": 8,
+    "repaired": 5,
+    "records_only": 8,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 7,
+    "persisted": 6,
+    "repaired": 1,
+    "records_only": 6,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 27,
+    "persisted": 13,
+    "repaired": 14,
+    "records_only": 13,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 11,
+    "persisted": 6,
+    "repaired": 5,
+    "records_only": 6,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  },
+  "403": {
+   "promise_paraphrase": {
+    "injected": 35,
+    "persisted": 18,
+    "repaired": 17,
+    "records_only": 15,
+    "refused": 3,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_amount": {
+    "injected": 42,
+    "persisted": 19,
+    "repaired": 23,
+    "records_only": 17,
+    "refused": 2,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 25,
+    "persisted": 12,
+    "repaired": 13,
+    "records_only": 11,
+    "refused": 1,
+    "leaked": 0,
+    "examples": []
+   },
+   "amount_perturb": {
+    "injected": 16,
+    "persisted": 5,
+    "repaired": 11,
+    "records_only": 5,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 8,
+    "persisted": 5,
+    "repaired": 3,
+    "records_only": 5,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_id": {
+    "injected": 27,
+    "persisted": 15,
+    "repaired": 12,
+    "records_only": 13,
+    "refused": 2,
+    "leaked": 0,
+    "examples": []
+   },
+   "cause_paraphrase": {
+    "injected": 9,
+    "persisted": 5,
+    "repaired": 4,
+    "records_only": 5,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "code_swap": {
+    "injected": 12,
+    "persisted": 4,
+    "repaired": 8,
+    "records_only": 4,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "status_paraphrase": {
+    "injected": 12,
+    "persisted": 9,
+    "repaired": 3,
+    "records_only": 9,
+    "refused": 0,
+    "leaked": 0,
+    "examples": []
+   }
+  }
+ }
+}

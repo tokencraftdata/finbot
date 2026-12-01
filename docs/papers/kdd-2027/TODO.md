@@ -26,8 +26,24 @@ financial support; the contributions are unchanged. `safety-experiments.md` list
 that would back the safety claim (adaptive attacker, planted values at scale, safety-layer
 baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks).
 
-- [ ] Run the must-have experiments in `safety-experiments.md` (1, 2, 3) and add them to Section 6.
-- [ ] Once they exist, update the Limitations ("Adaptive attackers") and the Conclusion to match.
+- [x] Run the safety experiments and add them to Section 6 (done 2026-12-01; see
+      `results/kdd2027/safety/README.md`).
+- [x] Read numbers written in words in the checks (`finbot/numberwords.py`, 2026-12-01); fresh
+      goals 15/36 -> 4/36 with the gate alone.
+- [ ] Remaining adaptive gaps on the fresh set: slash dates ("03/12/2026") are not checked, and
+      "expected" is not in the timeline check's future-tense list. Any fix needs another fresh goal set.
+- [x] Stress-test leak of 1 of 2,991 on current `main` ("Expected settlement date: Dec 10" on a
+      dispute whose respond-by date is 12-10): fixed by `date_binding_check`; offline numbers re-run
+      and Sections 6.2 and 6.3 updated (refusals fell from 327 to 97 with later code).
+- [x] Story review (2026-12-01, restructured the same day): (1) contributions list omits the RQ5 safety results, and Scope says
+      "we do not claim robustness to adaptive attackers" while RQ5 tests it; (2) Section 6 reads as a
+      development log (rounds, fixes, intermediate versions): lead with the final system on clean sets,
+      fold the history into one paragraph; (3) say in the intro that the gate is the first of two
+      layers (gate + judge: 0 of 36 adaptive goals); (4) rename the system for anonymity.
+- [x] Trim: restructure brought the main text to about 6.5 pages (references start on page 7).
+- [ ] If the limit is 8 pages + references, there is room for a pipeline figure and the second
+      annotator's kappa.
+- [ ] Before submission: the anonymized repository must also not say "finbot" (package name, paths).
 
 ## Evaluation
 

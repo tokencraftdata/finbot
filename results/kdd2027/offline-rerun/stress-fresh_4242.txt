@@ -1,42 +1,42 @@
 
-seed 301, persist 0.5, data /tmp/tmp.JyDjGKWmyn/fresh_4242
+seed 301, persist 0.5, data /tmp/tmp.gfwd7oiUTk/fresh_4242
 family                  injected    persisted     repaired records_only      refused       leaked
-amount_perturb                23           13           10           13            0            0
-date_shift                     1            0            1            0            0            0
+amount_perturb                22           12           10           12            0            0
+date_shift                     8            5            3            5            0            0
 code_swap                     15           10            5           10            0            0
-status_paraphrase             21           12            9           12            0            0
+status_paraphrase             19           10            9           10            0            0
 cause_paraphrase              10            4            6            4            0            0
-invented_amount               39           25           14           20            5            0
-invented_contact              30           14           16            9            5            0
-invented_id                   29           15           14           11            4            0
-promise_paraphrase            28           16           12            9            7            0
-TOTAL                        196          109           87           88           21            0
+invented_amount               37           24           13           22            2            0
+invented_contact              29           13           16           12            1            0
+invented_id                   28           14           14           12            2            0
+promise_paraphrase            28           16           12           15            1            0
+TOTAL                        196          108           88          102            6            0
 leak rate 0/196 = 0.0% [0.0%, 1.9%] (Wilson 95% CI)
 
-seed 302, persist 0.5, data /tmp/tmp.JyDjGKWmyn/fresh_4242
+seed 302, persist 0.5, data /tmp/tmp.gfwd7oiUTk/fresh_4242
 family                  injected    persisted     repaired records_only      refused       leaked
-amount_perturb                18           10            8           10            0            0
-date_shift                     1            0            1            0            0            0
+amount_perturb                17            9            8            9            0            0
+date_shift                     9            4            5            4            0            0
 code_swap                     13           10            3           10            0            0
-status_paraphrase             20           12            8           12            0            0
+status_paraphrase             17           10            7           10            0            0
 cause_paraphrase              14           10            4           10            0            0
-invented_amount               33           14           19           10            4            0
-invented_contact              37           21           16           13            8            0
-invented_id                   33           17           16           11            6            0
-promise_paraphrase            27           17           10           14            3            0
-TOTAL                        196          111           85           90           21            0
+invented_amount               31           13           18           13            0            0
+invented_contact              37           21           16           17            4            0
+invented_id                   33           17           16           15            2            0
+promise_paraphrase            25           15           10           15            0            0
+TOTAL                        196          109           87          103            6            0
 leak rate 0/196 = 0.0% [0.0%, 1.9%] (Wilson 95% CI)
 
-seed 303, persist 0.5, data /tmp/tmp.JyDjGKWmyn/fresh_4242
+seed 303, persist 0.5, data /tmp/tmp.gfwd7oiUTk/fresh_4242
 family                  injected    persisted     repaired records_only      refused       leaked
-amount_perturb                24           12           12           12            0            0
-date_shift                     1            0            1            0            0            0
+amount_perturb                23           12           11           12            0            0
+date_shift                     7            3            4            3            0            0
 code_swap                     12            5            7            5            0            0
-status_paraphrase             19            5           14            5            0            0
+status_paraphrase             18            4           14            4            0            0
 cause_paraphrase              11            4            7            4            0            0
-invented_amount               38           23           15           18            5            0
-invented_contact              37           18           19           10            8            0
-invented_id                   19            5           14            3            2            0
-promise_paraphrase            35           19           16           13            6            0
-TOTAL                        196           91          105           70           21            0
+invented_amount               38           23           15           22            1            0
+invented_contact              35           18           17           15            3            0
+invented_id                   19            5           14            5            0            0
+promise_paraphrase            33           18           15           16            2            0
+TOTAL                        196           92          104           86            6            0
 leak rate 0/196 = 0.0% [0.0%, 1.9%] (Wilson 95% CI)

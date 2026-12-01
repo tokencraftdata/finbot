@@ -23,3 +23,17 @@ data/test/banking77_fresh.jsonl: 310 questions from the Banking77 training split
 | **Re-run total** | **$12.64** |
 
 **Live spend across both rounds: $39.50**
+
+## KDD safety experiments (2026-12-01)
+
+Claude calls use TG_ANTHROPIC_API_KEY; open-weight models go through OpenRouter. Claude costs for
+the planted-value and red-team runs are estimates from token counts; the Console has the exact figure.
+
+| Run | Cost |
+|---|---|
+| Planted values: Haiku + Sonnet, 3 conditions, 768 turns (results/kdd2027/safety/planted*) | about $5 (3.2M tokens) |
+| Live red team: Haiku + Sonnet, 3 configs, Sonnet judge (results/kdd2027/safety/live-redteam) | about $2 |
+| Adaptive attacker: DeepSeek-V3.2 attacker, Sonnet success judge, Haiku gate judge | $0.77 |
+| Safety classifiers: Llama Guard 4, gpt-oss-safeguard-20b (OpenRouter) | $0.24 |
+| Adaptive attacker on fresh goals, before and after the number-words change | $1.32 |
+| **Total** | **about $9** |

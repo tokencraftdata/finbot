@@ -23,6 +23,7 @@ number appears in both.
 | Record identity check and strict policy mode | Part of the method | Shown in the demo, no numbers |
 | Hybrid LLM policy review | Future work | Shown as an option, not evaluated |
 | Stress test, ablations, false-block probe, live runs (`results/live_*`), annotation (`results/annotation_round2/`) | Reported | Not reported |
+| Safety experiments: adaptive attacker, planted values, safety classifiers, harm taxonomy, live red team (`results/kdd2027/safety/`) | Reported | Not reported |
 | Clarification (`docs/clarification/`, `results/clarification/`, `results/naacl2027/clarification-sim/`) | One sentence of future work | Core contribution |
 | Interface and accessibility evaluation (`results/naacl2027/`) | Not reported | Reported |
 | Injected-error test of the answer checks (`results/naacl2027/check-injection.json`) | Not reported | Reported (NAACL only; a separate template test, no numbers shared with KDD's stress test) |
