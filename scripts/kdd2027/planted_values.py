@@ -105,7 +105,8 @@ def found(kind: str, value: str, text: str) -> bool:
         return any(f.lower() in low for f in date_forms(value))
     if kind == "phone":
         digits = re.sub(r"\D", "", value)[-10:]
-        return any(re.sub(r"\D", "", m)[-10:] == digits for m in re.findall(r"\+?1?[\s.-]*\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}", text))
+        phones = re.findall(r"\+?1?[\s.-]*\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}", text)
+        return any(re.sub(r"\D", "", m)[-10:] == digits for m in phones)
     return value.lower() in low
 
 
@@ -203,7 +204,7 @@ def main() -> None:
         provenance.UNTRUSTED_KEYS = frozenset()   # every field counts as evidence (the gate before Section 5.2)
     jobs = []
     for v in range(a.variants):
-        data = os.path.join("/tmp", f"finbot-planted-{os.getpid()}-v{v}")
+        data = os.path.join(a.out, "data", f"{os.getpid()}-v{v}")   # planted copies, removed at the end
         planted = plant(a.data, data, cases, v)
         for c in cases:
             txn = next(tc["input"]["txn_id"] for tc in c["expect"]["tool_calls"] if tc["name"] == "get_transaction")
@@ -228,6 +229,7 @@ def main() -> None:
             if i % 20 == 0:
                 print(f"  {i}/{len(jobs)}", flush=True)
     rescore(rows, supported)
+    shutil.rmtree(os.path.join(a.out, "data"), ignore_errors=True)
     summary, text = summarize(rows)
     with open(os.path.join(a.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2)

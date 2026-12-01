@@ -71,7 +71,7 @@ def call(model: str, messages: list[dict], max_tokens: int = 400) -> tuple[str, 
         try:
             req = urllib.request.Request(URL, data=body, headers={
                 "Authorization": "Bearer sk-or-proxy", "Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=120) as r:   # noqa: S310 (fixed https URL)
+            with urllib.request.urlopen(req, timeout=120) as r:   # noqa: S310  # nosec B310
                 d = json.load(r)
             msg = d["choices"][0]["message"]
             return (msg.get("content") or ""), float(d.get("usage", {}).get("cost") or 0.0)
