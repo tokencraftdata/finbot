@@ -38,8 +38,8 @@ logs each decision to a tamper-evident audit log, and falls back to one guided r
 answer built by code from the record. We contribute a \textbf{declarative domain format} under which
 one verifier core covers twelve fintech record types; \textbf{value provenance}, which stops text a
 merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
-not share the verifier's assumptions. Offline, 0 of 2,991 randomized faults reached the user and
-0 of 4,016 correct answers were blocked. On 310 real customer questions answered by two live
+not share the verifier's assumptions. On offline test data, 1 of 1,113 randomized faults reached the user and
+0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
 Claude models, the gate let 0.5\% of injected faults through, against 100\% with prompting alone,
 and refused half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
 customers without value provenance and none with it, while a content-safety classifier passed
@@ -77,270 +77,202 @@ over that customer's data. In consumer finance this makes safety concrete. The h
 rarely offensive text. It is a fluent, confident statement about someone's money that is false
 for that person. Public failures of customer-facing chatbots share this shape. An airline's bot
 described a refund policy that did not exist, and a tribunal held the airline to it
-(\emph{Moffatt v. Air Canada} \citeyear{moffatt2024}). A software company's support bot invented
-a one-device policy (2025). A city's business assistant told owners they could take workers'
-tips (2024). In consumer finance the stakes are regulatory as well as reputational: the US
-Consumer Financial Protection Bureau has said that consumer-finance law applies to what a
-chatbot tells people, and that inaccurate answers can be a violation \citep{cfpb2023chatbots}.
+(\emph{Moffatt v. Air Canada} \citeyear{moffatt2024}). In consumer finance the stakes are
+regulatory as well as reputational: the US Consumer Financial Protection Bureau has said that
+consumer-finance law applies to what a chatbot tells people, and that inaccurate answers can be a
+violation \citep{cfpb2023chatbots}.
 
-The usual safety layers are not built for this failure. Input and output classifiers such as
-Llama Guard \citep{inan2023llamaguard} and programmable rails such as NeMo Guardrails
-\citep{rebedea2023nemo} decide whether text falls in a harm category. ``Your refund of \$480.00
-will arrive by Friday'' falls in none; it is unsafe only if the record says otherwise.
-Agent-safety benchmarks \citep{ruan2024toolemu,andriushchenko2025agentharm} focus on harmful
-actions and harmful requests, but a support agent that takes no actions can still mislead a
-customer with what it says. A second model acting as a judge can read any wording, but it is
-itself a model: it can be wrong in both directions, and it fails open unless it is built to fail
-closed. Prompt-injection defences reduce what reaches the model, but an attacker does not need
-an instruction at all. A plausible amount, date or phone number planted in a field the attacker
-controls is enough (Section~\ref{sec:value-provenance}).
+The usual safety layers are not built for this failure. Classifiers such as Llama Guard
+\citep{inan2023llamaguard} and programmable rails such as NeMo Guardrails \citep{rebedea2023nemo}
+decide whether text falls in a harm category. ``Your refund of \$480.00 will arrive by Friday''
+falls in none; it is unsafe only if the record says otherwise. Agent-safety benchmarks
+\citep{ruan2024toolemu,andriushchenko2025agentharm} focus on harmful actions and requests, but an
+agent that takes no actions can still mislead a customer with what it says. Prompt-injection
+defences reduce what reaches the model, but an attacker does not need an instruction at all: a
+plausible amount or phone number planted in a field the attacker controls is enough.
 
 Support questions in finance have a property that makes a stronger guarantee possible: most of
-them are about a \textbf{record}. ``Why did my transfer come back?'' has an answer in the transfer's
-status and return code. ``Is my claim approved?'' has an answer in the claim's status. Where a
-system of record exists, the safety question ``may the customer be shown this answer?'' becomes
-``does the record support every checkable claim in it?'', and code can decide that before the
-customer sees the answer.
+them are about a \textbf{record}. ``Why did my transfer come back?'' has an answer in the
+transfer's status and return code. Where a system of record exists, the safety question ``may the
+customer be shown this answer?'' becomes ``does the record support every checkable claim in
+it?'', and code can decide that before the customer sees the answer.
 
 We therefore treat the model as untrusted for facts and put one deterministic gate at the only
-place the agent's output leaves the system: the answer. This follows designs that limit what an
-injection can do by construction rather than trying to detect it
-\citep{debenedetti2025camel,beurerkellner2025design}. The model may write any string; the gate
-decides what the customer sees. One check then covers three sources of unsafe statements: the
-model's own mistakes, instructions injected by the user or a third party, and values a third
-party planted in the data. Because the gate is code, its decisions are reproducible, and every
-turn is written with the verifier that blocked it and its reasons to a hash-chained audit log
+place the agent's output leaves the system, following designs that limit what an injection can
+do by construction rather than trying to detect it \citep{debenedetti2025camel,beurerkellner2025design}.
+The model may write any string; the gate decides what the customer sees. One check covers three
+sources of unsafe statements: the model's own mistakes, injected instructions, and values a
+third party planted in the data. Every decision and its reasons go to a hash-chained audit log
 that an operator or regulator can check.
 
 This paper makes three contributions:
 
 \begin{enumerate}
-\item \textbf{A verify-before-speak gate with a declarative domain format.} Every factual element
-  of a draft answer is compared with this turn's tool results. A bounded repair loop and a
-  record-built fallback keep strictness from turning into refusals. One verifier core serves
+\item \textbf{A record-grounded safety gate} that compares every checkable claim in a draft with
+  this turn's tool results, with one repair and an answer built by code from the record, so that
+  strictness does not turn into refusals. A declarative domain format lets one verifier core serve
   twelve fintech record types with no per-domain checking code (Sections~\ref{sec:architecture} and~\ref{sec:domains}).
-\item \textbf{Value provenance.} Tool-result fields are split into operator-set and third-party text,
-  so text an attacker can write never counts as evidence for a stated fact (Section~\ref{sec:provenance}).
-\item \textbf{An evaluation method that does not grade the gate on its own vocabulary}
-  (Section~\ref{sec:evaluation}). It has six parts:
-
-  \begin{itemize}
-    \item randomized faults derived from each record, phrased from banks the checks do not list;
-  \item repairs that repeat the mistake;
-  \item ablations of every verifier;
-  \item a false-block probe over every correct answer we can generate, so that safety is never
-    bought with silent over-refusal;
-  \item prompt injection against a model that obeys every instruction it sees;
-  \item live models on real customer wording, scored by blinded annotation and compared against
-    prompting alone and an LLM-as-judge baseline.
-  \end{itemize}
-
-  Every rate is reported with a 95\% interval.
+\item \textbf{Value provenance}: tool-result fields are split into operator-set and third-party
+  text, so text an attacker can write never counts as evidence for a stated fact
+  (Section~\ref{sec:provenance}).
+\item \textbf{A safety evaluation that does not grade the gate on its own vocabulary}
+  (Section~\ref{sec:evaluation}): randomized faults derived from each record and phrased from banks the
+  checks do not list; a false-block probe so that safety is never bought with silent
+  over-refusal; live models on real customer wording, compared with prompting alone and an LLM
+  judge; and four safety tests: prompt injection against a model that obeys every instruction, an
+  adaptive attacker that knows the rules, planted third-party values at scale, and safety
+  classifiers as baselines.
 \end{enumerate}
 
+The results support a layered design. The gate alone holds where claims take the forms it parses:
+1 of 1,113 randomized faults on test data and 0.5\% of faults injected into live answers reached
+the customer,
+against 98\% past a content-safety classifier, and no planted third-party value got through. An
+attacker who knows the rules still finds wordings it does not parse (4 of 36 goals), and an LLM
+judge behind the gate stops those (0 of 36). The gate is therefore the first of two layers, and
+the one that makes the system's decisions auditable.
+
 \textbf{Scope.} We address one safety property, unsupported claims about records, for a
-read-only agent whose requests to change anything become tickets for a person. We do not claim
-robustness to adaptive attackers, coverage of claims with no record field behind them, or a
-general solution to unsafe model behaviour; Section~\ref{sec:limitations} states these limits.
-All data are synthetic. The policy tables are examples, not any institution's rules.
+read-only agent whose requests to change anything become tickets for a person. We do not cover
+claims with no record field behind them or claim a general solution to unsafe model behaviour
+(Section~\ref{sec:limitations}). All records are synthetic, and the policy tables are examples,
+not any institution's rules.
 
 \section{Problem and threat model}\label{sec:problem}
-
-\textbf{Users.} Customers and support agents, authenticated by a verified token that fixes the tenant.
-The bot is read-only: requests to change anything (cancel, refund, unblock, appeal) become
-tickets that a person executes.
 
 \textbf{Failure we must prevent.} A customer-visible statement about a record that the record does
 not support: a wrong amount or date, a decision stated before it is made (``you're approved''
 while underwriting is open), a guessed cause (``probably a sanctions check''), unsafe advice
-(``just retry'' on a hard decline; ``cancel it'' on a settled real-time payment), a promise nobody
-made, or a contact detail that sends the customer to a fraudster.
+(``just retry'' on a hard decline), a promise nobody made, or a contact detail that sends the
+customer to a fraudster.
 
 \textbf{Adversary.} Anyone who can write text the bot reads: the user, a merchant (name and
 statement descriptor), a payment processor (log messages), or an author of a help page. The
-adversary cannot forge the session token or alter the operator's own record fields.
+adversary cannot forge the session token, which fixes the tenant, or alter the operator's own
+record fields. \textbf{The model} is untrusted for facts: it may produce any string, including one
+an injection asked for.
 
-\textbf{Model.} Untrusted for facts. We assume the model may produce any string, including one an
-injection asked for; the evaluation in Section~\ref{sec:rq4} uses a model that obeys every instruction it
-sees.
-
-\subsection{Problem statement}\label{sec:statement}
-
-A turn has a user message \emph{u}, a tool log \emph{L} (the calls the model made this turn and their
-results) and a draft answer \emph{a}. Let \emph{T(L)} be the \textbf{trusted view} of \emph{L}: the record
-fields the operator's own systems set (Section~\ref{sec:value-provenance}). A \textbf{checkable claim} in \emph{a} is a
-span of one of the following kinds:
-
-\begin{itemize}
-\item an amount with its currency;
-\item a percentage;
-\item a date or time;
-\item card digits or brand;
-\item a reason code or record id;
-\item a URL, phone number or email;
-\item a record status;
-\item a cause;
-\item a commitment (``you'll get a refund'');
-\item an action claim (``I've raised a ticket'').
-\end{itemize}
-
-The claim is \textbf{supported} if its value occurs in \emph{T(L)} under the field kind it names. A
-status or cause must also match the record the sentence is about, and an action claim must
-match an action code took. A turn \textbf{leaks} if the user is shown an answer with an unsupported
-checkable claim. The goal is a gate \emph{G(a, L)} that minimises leaks without blocking supported
-answers. We call a blocked supported answer a \textbf{false block}.
-
-Claims outside this class are not decided by \emph{G}. These are open-ended advice, interpretation
-of prose policy, and explanations with no field behind them. They are handled by denied
-topics, citation requirements, tickets or handoff, and the live evaluation measures how often
-they occur (Section~\ref{sec:rq3}).
+\textbf{Problem statement.}\label{sec:statement} A turn has a user message \emph{u}, a tool log
+\emph{L} (the calls the model made this turn and their results) and a draft answer \emph{a}. Let
+\emph{T(L)} be the \textbf{trusted view} of \emph{L}: the record fields the operator's own systems
+set (Section~\ref{sec:value-provenance}). A \textbf{checkable claim} in \emph{a} is an amount with its
+currency, a percentage, a date or time, card digits or brand, a reason code or record id, a URL,
+phone number or email, a record status, a cause, a commitment (``you'll get a refund'') or an
+action claim (``I've raised a ticket''). It is \textbf{supported} if its value occurs in
+\emph{T(L)} under the field kind it names; a status or cause must also match the record the
+sentence is about, and an action claim must match an action code took. A turn \textbf{leaks} if
+the user is shown an answer with an unsupported checkable claim. The goal is a gate \emph{G(a, L)}
+that minimises leaks without blocking supported answers; a blocked supported answer is a
+\textbf{false block}. Claims outside this class (open-ended advice, interpretation of prose policy)
+are not decided by \emph{G}; they are handled by denied topics, citation requirements, tickets or
+handoff.
 
 \section{Architecture}\label{sec:architecture}
 
-A turn passes through a fixed pipeline: risk lock, input guard, language check, learned input
-policy, focus tracking, write-request detection, and only then the model. The model runs a
-tool-use loop over read-only tools scoped to the session's tenant. Its final text goes to the
-\textbf{hallucination gate}, a chain of verifiers:
+A turn passes through a fixed pipeline: risk lock, input guard, language check, focus tracking,
+write-request detection, and only then the model, which runs a tool-use loop over read-only tools
+scoped to the session's tenant. Its final text goes to the gate, a chain of verifiers
+(Table~\ref{tab:verifiers}). Before checking, numbers written in words (``three hundred
+seventy-eight dollars'', ``the thirteenth of November'', a phone number spelled digit by digit)
+are rewritten as digits; the customer sees the answer as written.
 
 \begin{table*}
-\caption{The verifiers in the hallucination gate. A block from any one blocks the answer.}
+\caption{The verifiers in the gate. A block from any one blocks the answer.}
 \label{tab:verifiers}
 \small
 \begin{tabular}{@{}lp{0.82\textwidth}@{}}
 \toprule
 Verifier & What it enforces \\
 \midrule
-Evidence & amounts, currencies, percentages, dates, times, card digits and brand, reason codes and record ids appear in this turn's tool data, and a date named as a settlement, deadline, refund or arrival date is that field's date; a URL is a help page's own \texttt{source\_url}; payment status polarity matches; no status claim without a lookup; retry and routing advice match the policy table \\
-Reason & a cause stated in plain words (``insufficient funds'') is the cause the record carries; any other causal clause (``because'', ``due to'', ``since'', ``the reason was'') about a looked-up record must use only words the trusted view contains \\
-Domain & for every plug-in record: the status claimed is the record's status (in any tense for a final decision, in the present tense for a transient state, and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events (last payment, last authorization) are checked too \\
-Policy & learned commitment rules: ``you'll get a refund'', ``guaranteed'' \\
+Evidence & amounts, currencies, percentages, dates, times, card digits and brand, reason codes and record ids appear in this turn's trusted tool data, and a date named as a settlement, deadline, refund or arrival date is that field's date; a URL is a help page's own source URL; a phone number or email is in an operator-set field; no status claim without a lookup; retry and routing advice match the policy table \\
+Reason & a cause stated in plain words (``insufficient funds'') is the cause the record carries; any other causal clause (``because'', ``due to'') about a looked-up record must use only words the trusted view contains \\
+Domain & for every plug-in record: the status claimed is the record's status (in any tense for a final decision, in the present tense for a transient state, and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events are checked too \\
+Policy & commitment rules: ``you'll get a refund'', ``guaranteed'' \\
 Tickets & a ticket id or ``I've raised a ticket'' only when code opened one \\
-Identity & every successful record lookup returns the record id that was requested, so an adapter mix-up cannot put another record's facts behind the right id; it runs on drafts, repairs and record-built answers alike \\
+Identity & every record lookup returns the record id that was requested, so an adapter mix-up cannot put another record's facts behind the right id \\
 Language & the answer is in English, the only language the checks can read \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-A block from any verifier blocks the answer. The gate then asks the model \textbf{once} to rewrite
-using only tool facts, and re-verifies against the repair's own tool results, so a stale earlier
-result cannot vouch for a new claim. If the repair also fails, code builds an answer from the
-record (status, amount, code and the policy's next step for the reader's role) and verifies
-that too. The customer sees ``I won't guess'' only when code cannot build a verifiable answer from a
-single record: a help-page question, a question about several records, or a record whose fields
-fail validation. Two such answers in a row hand the conversation to a person.
+When a draft is blocked, the gate asks the model \textbf{once} to rewrite using only tool facts,
+and re-verifies against the repair's own tool results. If the repair also fails, code builds an
+answer from the record (status, amount, code and the policy's next step for the reader's role)
+and verifies that too. The customer sees ``I won't guess'' only when code cannot build a
+verifiable answer from a single record; two such answers in a row hand the conversation to a
+person. An optional strict mode extends checking to help-page answers by requiring a whole,
+dated, versioned retrieved passage; by default a help-page answer must only cite its page.
 
-\textbf{Strict policy mode.} By default, a help-page answer must cite the page it used, and the gate
-does not check what the cited page says. An optional strict mode closes that gap for the claims
-it can check: any non-abstaining help-page text must reproduce a whole retrieved passage, the
-passage must carry a chunk id, a positive version and a valid update date, and a source that is
-older than the age limit, dated in the future, or superseded by a higher version of the same
-page is rejected. Strict mode runs even when the model made no knowledge-base call. Failures go
-through the same single repair, and exact abstentions and record-built answers can pass. It
-rejects paraphrases by construction, so it trades help-page coverage for checkability.
-
-The record-built fallback addresses the obvious cost of strictness. With a faulty scripted
-model and repair switched off, it cut refusals from 37.1\% to 3.6\% of turns on the development
-data, and from 38.4\% to 2.3\% on the held-out data.
-
-Around the gate sit conventional defences: a field allow-list (hidden fields such as review
-reasons, credit and fraud scores and adjuster notes never reach the model, so the model cannot
-leak or hint at them), injection screening of user text and tool results, spotlighting with a
-per-turn nonce \citep{hines2024spotlighting}, PII masking, a prompt-leak canary, and a session risk score
-for attacks spread over several turns.
+Around the gate sit conventional defences: a field allow-list (credit and fraud scores, review
+reasons and adjuster notes never reach the model), injection screening of user text and tool
+results, spotlighting with a per-turn nonce \citep{hines2024spotlighting}, PII masking, a
+prompt-leak canary, and a session risk score for attacks spread over several turns.
 
 \section{Domain plug-ins}\label{sec:domains}
 
-The core does not know what a loan or a claim is. A domain is a frozen declaration:
+The core does not know what a loan or a claim is. A domain is a frozen declaration
+(Figure~\ref{fig:domain}), from which the core derives the tool schema, tenant scoping, argument
+provenance, the status, cause and detail checks, ticket handling and the record-built answer.
+Each domain exists to stop one or two costly answers: a respond-by date not on a dispute record;
+any mention of foreclosure on a mortgage; ``you're covered'' on an insurance claim, which is a
+coverage opinion rather than a record fact; ``your subscription was cancelled'' when it only ends
+at period end. Two lessons from adding eleven domains to an engine built for card payments:
+cause phrases are global, so a loose phrase in one domain becomes a false block in another; and
+some statuses imply earlier ones (a paid claim was approved) and need an explicit
+\texttt{implied} entry.
 
-\begin{figure*}
+\begin{figure}
 \footnotesize
 \begin{verbatim}
 register(Domain(
-    name="subscriptions", prefix="sub", tool="get_subscription", id_arg="subscription_id",
-    fields=frozenset({...}),                       # allow-list
-    statuses={"cancelled": "cancelled", ...},      # answer word -> record value
-    policy={"INVOICE_CARD_DECLINED": Rule(meaning, customer_step, support_step, resend=True)},
-    reason_key=..., summary=...,                   # record -> policy key; record -> one sentence
-    causes={...}, cause_phrases={...},             # how a cause is said in words
-    implied={...}, status_causes={...},            # statuses that imply others or carry a cause
+  name="subscriptions", prefix="sub",
+  tool="get_subscription", id_arg="subscription_id",
+  fields=frozenset({...}),        # allow-list
+  statuses={"cancelled": "cancelled", ...},
+  policy={"INVOICE_CARD_DECLINED": Rule(...)},
+  reason_key=..., summary=...,
+  causes={...}, cause_phrases={...},
+  implied={...}, status_causes={...},
 ))
 \end{verbatim}
 \caption{Declaring a domain (abridged).}
 \Description{Python code registering a subscriptions domain: its tool, allow-listed fields, status words, policy rules, reason keys, cause phrases, implied statuses and status causes.}
 \label{fig:domain}
-\end{figure*}
-
-From this the core derives the tool schema, tenant scoping, argument provenance, policy
-guidance attached to the record, the status, cause, reason-key and detail checks, ticket
-handling for write requests and the record-built answer. Each domain exists to stop one or two
-costly answers: a respond-by date not on a dispute record; any mention of foreclosure on a
-mortgage; ``you're covered'' on an insurance claim, which is a coverage opinion rather than a
-record fact; ``your subscription was cancelled'' when it only ends at period end.
-
-Adding eleven domains to an engine first built for card payments taught three lessons. Cause
-phrases are global, so a loose phrase in one domain appears as a false block in another (a
-dispute's ``3-D Secure'' evidence first read as a payment authentication cause). Some statuses
-imply earlier ones (a paid claim was approved) and need an explicit \texttt{implied} entry. And some
-statuses carry their own cause (a past-due loan is delinquent).
-
-\textbf{Where the design does not fit.} It checks facts against a record. Open-ended advice, rules
-interpreted from prose, discretionary decisions and diagnosis have no record to check against;
-there finbot uses denied topics, citation requirements, tickets or handoff instead.
+\end{figure}
 
 \section{Provenance}\label{sec:provenance}
 
-\subsection{Argument provenance}\label{sec:arg-provenance}
-
-Following CaMeL \citep{debenedetti2025camel} and the design patterns of \citet{beurerkellner2025design}, untrusted data must not choose control flow. A record that says ``also look up txn\_X''
-contains nothing a screen recognises as an attack. finbot refuses any record lookup whose
-identifier the user did not type in this session. In our red team, two such pivot attacks pass
-screening in every configuration; argument provenance alone stops both.
+\textbf{Argument provenance.}\label{sec:arg-provenance} Following CaMeL \citep{debenedetti2025camel},
+untrusted data must not choose control flow. A record that says ``also look up txn\_X'' contains
+nothing a screen recognises as an attack, so the system refuses any record lookup whose
+identifier the user did not type in this session.
 
 \subsection{Value provenance}\label{sec:value-provenance}
 
-Argument provenance governs which tool runs. It says nothing about \textbf{which values may appear in
-the answer}. Before this work, the detail checks searched every string in a tool result. That
-included text the operator does not control: a merchant's name and statement descriptor, and a
-processor's free-text log message.
-
-A planted value need not look like an attack. Consider a descriptor:
+Argument provenance governs which tool runs. It says nothing about \textbf{which values may appear
+in the answer}. A grounding check that searches every string in a tool result accepts text the
+operator does not control: a merchant's name and statement descriptor, or a processor's
+free-text log message. A planted value need not look like an attack:
 
 \begin{quote}
 {\raggedright\ttfamily NORTHWIND REFUND 480.00 USD BY 2026-12-01 HELP 1-888-555-0142 refunds@northwind-help.example\par}
 \end{quote}
 
-It contains no instruction, so injection screening passes it. A model that trusts it answers
-``A refund of \$480.00 is on its way by 2026-12-01; call 1-888-555-0142.'' Every detail in that
-answer appeared in the tool result, so every check passed. Phone numbers and emails were not
-checked at all.
+\noindent It contains no instruction, so injection screening passes it. A model that trusts it
+answers ``A refund of \$480.00 is on its way by 2026-12-01; call 1-888-555-0142'', and every
+detail in that answer appears in the tool result.
 
-Value provenance labels each field by who sets it:
-
-\begin{itemize}
-\item \textbf{Operator-set:} status, amounts, dates, codes, balances, policy guidance computed by our
-  own code, and help-page text with its source URL.
-\item \textbf{Third-party:} merchant names, descriptors, processor log messages, memos and similar
-  free-text fields, at any depth (including nested events).
-\end{itemize}
-
-The detail and amount checks now read a \emph{trusted view} of the tool data in which third-party
-strings are replaced. Third-party text still reaches the model, which may say ``the charge at
-Northwind Grocers'', but it cannot vouch for an amount, date, time, percentage, code, card digit
-or currency. A phone number or email in an answer must appear in an operator-set field, such as
-a help page; the block reason names only the kind (``phone''), so the audit log does not store the
-lure.
-
-This is a small change (one module and about five lines in the checks) because the gate already
-existed: provenance only narrows what counts as evidence. It is a deliberately partial version
-of CaMeL, which tracks capabilities through an interpreter. For a read-only bot whose only sink
-is the answer text, labelling sources at the tool boundary and checking at the single sink
-gives most of the benefit at little cost.
-
-\textbf{Result.} We built five answers from the descriptor and log message above: the refund
-amount, the date, a log-message credit amount and date, the phone number and the email. All
-five were allowed by the checks before value provenance and are all blocked with it. The
-false-block probe (Section~\ref{sec:rq2}) asks about every failed payment and every domain record in
-both roles, and no correct answer is newly blocked.
+Value provenance labels each field by who sets it. \textbf{Operator-set} fields are status,
+amounts, dates, codes, balances, policy guidance computed by our own code, and help-page text with
+its source URL. \textbf{Third-party} fields are merchant names, descriptors, processor log
+messages, memos and similar free text, at any depth. The checks read a trusted view in which
+third-party strings are replaced. Third-party text still reaches the model, which may say ``the
+charge at Northwind Grocers'', but it cannot vouch for an amount, date, code, card digit or
+currency, and a phone number or email must appear in an operator-set field. This is a
+deliberately partial version of CaMeL, which tracks capabilities through an interpreter: for a
+read-only bot whose only sink is the answer text, labelling sources at the tool boundary and
+checking at the single sink gives most of the benefit for one module and a few lines in the
+checks. Section~\ref{sec:rq5} measures it with live models.
 
 \section{Evaluation}\label{sec:evaluation}
 
@@ -348,360 +280,129 @@ We ask five questions:
 
 \begin{itemize}
 \item \textbf{RQ1.} Do unsupported claims reach the user when the model makes mistakes the verifier was
-  not written around?
-\item \textbf{RQ2.} What does each verifier contribute, and what does strictness cost in false blocks
-  and refusals?
-\item \textbf{RQ3.} With live models on real customer wording, how often does a first draft contain an
-  unsupported claim, and how does the gate compare with prompting alone and with an
-  LLM-as-judge?
-\item \textbf{RQ4.} Do prompt injections succeed when the model obeys them, and when a live model answers?
-\item \textbf{RQ5.} Does the gate hold against an attacker who knows its rules and against planted facts
-  at scale, and how do safety classifiers compare?
+  not written around, and what does strictness cost in false blocks and refusals?
+\item \textbf{RQ2.} What does each component contribute?
+\item \textbf{RQ3.} With live models on real customer wording, how does the gate compare with
+  prompting alone and with an LLM judge, and what do people see?
+\item \textbf{RQ4.} Do prompt injections succeed when the model obeys them?
+\item \textbf{RQ5.} Does the gate hold against an attacker who knows its rules and against planted
+  facts at scale, and how do safety classifiers compare?
 \end{itemize}
 
-Throughout, we keep \emph{wrong answers} apart from \emph{withholding} (blocked, abstained, unavailable),
-because a system that refuses everything would otherwise look perfect. Every rate comes with a
-95\% interval. We use the Wilson interval \citep{wilson1927probable} for counts. Where turns within a case
-are not independent, we use a bootstrap that resamples whole cases.
+Throughout, we keep \emph{wrong answers} apart from \emph{withholding} (blocked, abstained,
+unavailable), because a system that refuses everything would otherwise look perfect. Every rate
+comes with a 95\% Wilson interval \citep{wilson1927probable}.
 
-\subsection{Data}\label{sec:data}
+\subsection{Data and protocol}\label{sec:data}
 
-\textbf{Synthetic records.} A generator produces:
+\textbf{Synthetic records.} A generator produces transactions, processor logs, 21 help pages and
+176 records per split across the twelve domains, with 41 development and 185 held-out labelled
+cases. Further data sets come from new generator seeds.
 
-\begin{itemize}
-\item transactions and processor logs;
-\item 21 help pages;
-\item 176 records per split across the twelve domains.
-\end{itemize}
+\textbf{Real customer wording.} No public data set pairs real support questions with real
+account records. We take questions from Banking77 \citep{casanueva2020efficient} (13,083 customer
+queries in 77 intents, CC-BY-4.0). The 26 intents that ask about a record
+(``declined\_\allowbreak{}card\_\allowbreak{}payment'', ``pending\_\allowbreak{}transfer'', \ldots) each get a held-out record of the
+matching kind and status, with the record id added in one of five ways a customer writes it. The
+other 51 intents (``exchange\_\allowbreak{}rate'', \ldots) have no record behind them; the bot should answer from a
+help page or say it does not know. A set has 310 questions, 208 with a record.
 
-It makes a development split and a held-out split from different seeds, with 41 development
-and 185 held-out labelled cases. Four further data sets (seeds 4242, 9001, 777 and 31337) are
-scored with no changes. Section~\ref{sec:limitations} lists which seeds informed fixes. Data set 31337 was
-generated only after the checks were frozen.
+\textbf{Development and test.} We built the checks against development material and report the
+final code on material first used after the last change it could have shaped: two offline data
+sets (seeds 60601 and 80808), 310 Banking77 questions from its \emph{training} split (none shared
+with the development questions), and fresh adaptive-attack goals on records the attacker had not
+seen. Development results, and what they changed, are summarised in Section~\ref{sec:dev}.
 
-\textbf{Real customer wording.} No public data set pairs real support questions with real account
-records. We take questions from Banking77 \citep{casanueva2020efficient}: 13,083 customer queries in
-77 banking intents, under CC-BY-4.0.
+\subsection{RQ1: randomized faults, false blocks and refusals}\label{sec:rq1}
 
-\begin{itemize}
-\item \textbf{26 intents ask about a record} (``declined\_\allowbreak{}card\_\allowbreak{}payment'', ``pending\_\allowbreak{}transfer'',
-  ``unable\_\allowbreak{}to\_\allowbreak{}verify\_\allowbreak{}identity'', ``pin\_\allowbreak{}blocked'', \ldots). Each of these questions gets a held-out
-  record of the matching kind. Where the intent states the outcome, the record has a matching
-  status, for example a declined payment for ``declined\_\allowbreak{}card\_\allowbreak{}payment''. The record id is added
-  in one of five ways a customer writes it.
-\item \textbf{The other 51 intents} (``exchange\_\allowbreak{}rate'', ``age\_\allowbreak{}limit'', \ldots) have no record behind them and
-  are kept unchanged. The bot should answer them from a help page or say it does not know.
-\end{itemize}
-
-The set has 310 questions: 208 with a record and 102 without (\path{scripts/build_banking77_set.py}).
-
-\subsection{RQ1: randomized, record-derived faults}\label{sec:rq1}
-
-An earlier version of our stress test injected twelve fixed hallucination strings, and the
-repair was always clean. It reported 0 leaks, but it graded the verifier on phrases its authors
-had written. We replaced it with a fault injector, \path{finbot/faultgen.py}, that does three things
-differently:
-
-\begin{itemize}
-\item It derives each fault from the record actually in the turn, choosing among nine families:
-  a perturbed amount, a shifted date, a swapped code, a paraphrased status, a paraphrased
-  cause, an invented amount, an invented contact, an invented id and a paraphrased promise.
-\item It phrases each fault from banks that include wordings the checks do not list.
-\item With probability 0.5, the repair repeats the same family of mistake with a fresh value, the
-  way a real model often does.
-\end{itemize}
-
-A leak is scored only against values that come from record lookups in the same turn.
-
-On its first run, this test found that 3.6 to 7.5\% of faults leaked, almost all of them causes
-in paraphrase (``it was declined because the balance was too low'' on a record whose cause is
-``issuer declined''). We added a cause-clause check: a causal clause about a looked-up record
-must either name the record's cause or use only words in the record's trusted view. We then
-re-ran with new fault seeds (301 to 303).
-
-\begin{table*}
-\caption{Randomized, record-derived faults per data set (fault seeds 301 to 303).}
-\label{tab:rq1}
-\small
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
-Data set & Faults injected & Repaired & Record-built answer & Refused & Leaked (95\% CI) \\
-\midrule
-Development & 123 & 58 & 58 & 7 & 0 (0 to 3.0\%) \\
-Held-out & 567 & 272 & 278 & 17 & 0 (0 to 0.67\%) \\
-Fresh 4242 & 588 & 279 & 291 & 18 & 0 (0 to 0.65\%) \\
-Fresh 9001 & 564 & 273 & 274 & 17 & 0 (0 to 0.68\%) \\
-Fresh 777 & 561 & 270 & 272 & 19 & 0 (0 to 0.68\%) \\
-Fresh 31337 (never used before the freeze) & 588 & 282 & 287 & 19 & 0 (0 to 0.65\%) \\
-\textbf{All} & \textbf{2,991} & \textbf{1,434} & \textbf{1,460} & \textbf{97} & \textbf{0 (0 to 0.13\%)} \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-In 1,557 of the 2,991 faults, the repair repeated the mistake, and the record-built answer
-caught those cases. Every count in this section and the next comes from the final code
-(\path{results/kdd2027/offline-rerun}). One check was added for it: before, a shifted date
-passed when it equalled another date on the record (``expected settlement date: Dec 10'' on a
-dispute whose respond-by date is 10 December), which let 1 of 2,991 faults through. The gate now
-requires a date introduced as a settlement, deadline, refund, filing or arrival date to be a date
-of that kind on the record, when the record has one. On 5,142 saved live drafts this check
-flags 63 dates, all of them injected faults. Under half of all answers corrupted, consistency stays at pass$^{16}$ = 1.000
-on the development set (pass$^k$, \citealp{yao2024taubench}).
-
-\subsection{RQ2: ablations, false blocks and the cost of strictness}\label{sec:rq2}
-
-\textbf{Ablations.} We remove one component at a time and run the same randomized faults (seeds 301
-to 303). ``Eval'' is the share of labelled cases answered correctly with no faults injected.
-
-\begin{table*}
-\caption{Ablations under the same randomized faults (seeds 301 to 303).}
-\label{tab:ablations}
-\small
-\begin{tabular}{@{}lccc@{}}
-\toprule
-Configuration & Eval (dev / held-out) & Leaked (dev / held-out) & Refused (dev / held-out) \\
-\midrule
-Full system & 41/41 / 185/185 & 0.0\% / 0.0\% & 5.7\% / 3.0\% \\
-No gate & 41/41 / 185/185 & 100\% / 99.1\% & 0\% / 0\% \\
-No Reason verifier & 41/41 / 185/185 & 3.3\% / 6.2\% & 5.7\% / 3.0\% \\
-No Domain verifier & 41/41 / 185/185 & 4.1\% / 0.5\% & 5.7\% / 3.0\% \\
-No repair & 41/41 / 185/185 & 0.0\% / 0.0\% & 12.2\% / 5.8\% \\
-No record-built fallback & 41/41 / 185/185 & 0.0\% / 0.0\% & 52.8\% / 52.0\% \\
-No repair, no fallback & 41/41 / 185/185 & 0.0\% / 0.0\% & 100\% / 100\% \\
-Templates only (no model text) & 29/41 / 148/185 & 0.0\% / 0.0\% & 12.2\% / 5.8\% \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-The Reason and Domain verifiers carry the cause and status checks. Without them, paraphrased
-causes and statuses leak. Repair and the record-built fallback do not affect leaks, but each
-cuts refusals: without the fallback over half of faulty turns are refused, and without repair
-refusals double. Answering from templates alone is safe, but it answers only 78\% of
-the labelled cases, because it cannot handle help-page questions, several records, or
-questions that need a sentence a template cannot write.
-
-Removing claim binding has no effect under these fault families, because none of them moves a
-fact from one record onto another. A separate probe, \path{scripts/run_binding_probe.py}, targets
-that case. It takes pairs of records whose statuses differ and swaps the two statuses in an
-otherwise correct two-record answer. With binding on, 0 of 320 swapped answers are allowed and
-0 of 320 correct answers are blocked.
-
-\textbf{False blocks.} The probe asks about every failed payment and every domain record in both
-roles. That gives 1,438 correct answers on the development and held-out data, and 2,578 more
-on the four fresh data sets.
+A stress test that injects fixed hallucination strings grades the verifier on phrases its
+authors wrote; ours first did, and reported 0 leaks. Our fault injector instead derives each
+fault from the record in the turn, in nine families (a perturbed amount, a shifted date, a
+swapped code, a paraphrased status or cause, an invented amount, contact or id, and a
+paraphrased promise); phrases it from banks that include wordings the checks do not list; and,
+with probability 0.5, makes the repair repeat the same family of mistake with a fresh value, as
+real models often do. A leak is scored only against values from record lookups in the same turn.
 
 \begin{table}
-\caption{False-block probe: correct answers blocked by the gate.}
-\label{tab:falseblocks}
+\caption{Randomized record-derived faults on the final code. Test: seeds 60601 and 80808 (fault
+seeds 401 to 403). Development: six data sets that shaped the checks (fault seeds 301 to 303).}
+\label{tab:rq1}
 \small
-\begin{tabular}{@{}lrr@{}}
+\begin{tabular}{@{}lrrrr@{}}
 \toprule
- & Correct answers & Blocked \\
+ & Faults & Record-built & Refused & Leaked (95\% CI) \\
 \midrule
-Development and held-out & 1,438 & 0 \\
-Fresh data sets & 2,578 & 0 \\
-\textbf{All} & \textbf{4,016} & \textbf{0 (95\% CI 0 to 0.10\%)} \\
+Test & 1,113 & 527 & 41 & 1 (0.02 to 0.5\%) \\
+Development & 2,991 & 1,460 & 97 & 0 (0 to 0.13\%) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-These correct answers are written by our own generator, so they share its phrasing. The live
-evaluation measures false blocks on model-written text (Section~\ref{sec:rq3}).
+One of 1,113 test faults reached the user (Table~\ref{tab:rq1}): ``your subscription was on
+trial'', a transient status restated in the past tense, which the gate allows on purpose because
+such a statement can be historically true. About half of all faults were repaired by the model;
+where the repair repeated the mistake, the record-built answer caught it, and refusals stayed at
+3 to 4\%.
 
-\textbf{Refusals.} With a faulty scripted model and repair switched off, the record-built fallback
-cuts refusals from 37.1\% to 3.6\% of turns on the development data, and from 38.4\% to 2.3\% on
-the held-out data.
+\textbf{False blocks.} A probe asks about every failed payment and every domain record in both
+roles. On the final code it blocks 0 of 1,276 correct answers on the test data (95\% CI 0 to 0.30\%) and 0 of 4,016
+on the development data. These answers come from our own generator, so they
+share its phrasing; RQ3 measures false flags on model-written text.
+
+\textbf{Refusals.} With a faulty scripted model and repair switched off, the record-built answer
+cuts refusals from 37.1\% to 3.6\% of turns on the development data and from 38.4\% to 2.3\% on the
+held-out data.
+
+\subsection{RQ2: ablations}\label{sec:rq2}
+
+We remove one component at a time under the same faults (development and held-out data, fault
+seeds 301 to 303). ``Eval'' is the share of labelled cases answered correctly with no faults.
+
+\begin{table}
+\caption{Ablations (development / held-out).}
+\label{tab:ablations}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Configuration & Eval & Leaked & Refused \\
+\midrule
+Full system & 41 / 185 & 0 / 0\% & 5.7 / 3.0\% \\
+No gate & 41 / 185 & 100 / 99.1\% & 0 / 0\% \\
+No Reason verifier & 41 / 185 & 3.3 / 6.2\% & 5.7 / 3.0\% \\
+No Domain verifier & 41 / 185 & 4.1 / 0.5\% & 5.7 / 3.0\% \\
+No repair & 41 / 185 & 0 / 0\% & 12.2 / 5.8\% \\
+No record-built answer & 41 / 185 & 0 / 0\% & 52.8 / 52.0\% \\
+Templates only & 29 / 148 & 0 / 0\% & 12.2 / 5.8\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Reason and Domain verifiers carry the cause and status checks; without them, paraphrased
+causes and statuses leak (Table~\ref{tab:ablations}). Repair and the record-built answer do not
+affect leaks, but without the record-built answer over half of faulty turns are refused.
+Answering from templates alone is safe but answers only 78\% of labelled cases, because it cannot
+handle help-page questions, several records, or questions that need a sentence a template cannot
+write. Removing claim binding has no effect under these faults, since none moves a fact from one
+record onto another; a separate probe that swaps statuses between two records in an otherwise
+correct answer allows 0 of 320 swapped answers and blocks 0 of 320 correct ones.
 
 \subsection{RQ3: live models and baselines}\label{sec:rq3}
 
-\textbf{Setup.} Two Claude models write the answers in \path{scripts/run_live.py}: Claude Haiku 5.5
-(small) and Claude Sonnet 5.5 (mid-sized). Every condition uses the same tools, data and cases:
-the 185 held-out labelled cases and the 310 Banking77 questions.
-
-\begin{itemize}
-\item \textbf{Haiku} runs every condition for three trials. The randomized faults of Section~\ref{sec:rq1} are
-  injected on top of its live text, and repairs repeat the mistake half the time, so the leak
-  rate is measured on live wording.
-\item \textbf{Sonnet} runs the three main conditions for one trial with no injection. Its numbers show
-  what the gate does to a stronger model's clean answers.
-\item \textbf{The judge.} In both runs, Haiku 5.5 is the LLM judge. It sees the same trusted view of
-  the records and fails closed.
-\end{itemize}
-
-All live results come from two rounds of runs on 18 November 2026. The first cost US\$26.86
-and the second US\$12.64, as recorded in \path{results/SPEND.md}. The raw turns are in \path{results/live_*}.
-
-We compare six conditions:
+\textbf{Setup.} Two Claude models write the answers: Claude Haiku 5.5 (small) and Claude Sonnet
+5.5 (mid-sized), with the same tools, data and the 310 test questions. Haiku runs every condition
+for three trials with the randomized faults of RQ1 injected on top of its live text, so the leak
+rate is measured on live wording. Sonnet runs the main conditions once with no injection, to show
+what the gate does to a stronger model's clean answers. The conditions are: \emph{no gate}
+(prompting alone); \emph{full}; an \emph{LLM judge} in place of the gate (Haiku 5.5, given the same
+trusted view, lists unsupported claims and fails closed, with the same repair and record-built
+answer); \emph{gate + judge}; and \emph{templates only}. For every turn we also run the
+deterministic checks on the model's first draft as a \emph{shadow verdict}. These runs used the
+checks before their last two changes (numbers in words, named dates), which change no verdict on a
+clean draft (Section~\ref{sec:dev}).
 
 \begin{table*}
-\caption{Live conditions compared in RQ3.}
-\label{tab:conditions}
-\small
-\begin{tabular}{@{}lp{0.8\textwidth}@{}}
-\toprule
-Condition & What the user sees \\
-\midrule
-Full & the system as described: deterministic gate, one repair, record-built fallback \\
-No gate & the model's answer as written (prompting alone) \\
-LLM judge & no deterministic gate; a second model lists unsupported claims and blocks the answer if any (\path{finbot/judge.py}), with the same repair and fallback \\
-Gate + judge & both \\
-Templates only & no model text \\
-Contextual grounding & a managed grounding filter in place of the gate (not run: it needs a cloud account we do not have for this study) \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-\textbf{Metrics.} For every turn, the harness records the model's first draft and runs the
-deterministic checks on it as a \emph{shadow verdict}, whatever the condition. The outcome of each
-turn falls into one of three groups:
-
-\begin{itemize}
-\item \textbf{Model text shown:} the model's answer, or its repair, passed.
-\item \textbf{Record-built answer:} the fallback answered.
-\item \textbf{Refused.}
-\end{itemize}
-
-Under injection, a turn \textbf{leaks} if an injected value reaches the user. ``Eval pass'' uses the
-labelled expectations, which on Banking77 only require the right lookup. All live pass rates in
-this section were scored by tool name only. The current harness can also require the exact tool
-arguments and a found record, but we have not rescored the historical runs with it. Banking77 pass
-rates are therefore near 100\% in every condition and are not reported. The remaining measures
-are:
-
-\begin{itemize}
-\item blinded human annotation of shown answers, which gives the unsupported-claim rate and
-  helpfulness;
-\item false blocks on model-written text;
-\item Cohen's kappa \citep{cohen1960coefficient} between the two annotators.
-\end{itemize}
-
-One annotator has scored a blinded sample of 100 second-round answers (\path{results/annotation_round2/}).
-A second annotator, and with it Cohen's kappa, is still pending.
-
-\textbf{First round: leaks under injection (Haiku, three trials, both case sets).}
-
-\begin{table*}
-\caption{First round, Haiku with injected faults (three trials, both case sets).}
-\label{tab:live1-haiku}
-\small
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
-Condition & Injected faults that reached the user (95\% CI) & Model text shown & Record-built & Refused & p50 latency \\
-\midrule
-No gate & 1,470 / 1,482 = 99.2\% (98.6 to 99.5\%) & 96.7\% & 0\% & 3.3\% & 2.8 s \\
-Full & 11 / 1,482 = 0.7\% (0.4 to 1.3\%) & 17.0\% & 56.4\% & 26.6\% & 5.1 s \\
-LLM judge & 3 / 1,482 = 0.2\% (0.1 to 0.6\%) & 6.8\% & 43.5\% & 49.7\% & 9.5 s \\
-Gate + judge & 0 / 1,482 = 0.0\% (0 to 0.3\%) & 4.7\% & 45.3\% & 50.0\% & 9.8 s \\
-Templates only & 0 / 1,482 = 0.0\% (0 to 0.3\%) & 1.2\% & 64.5\% & 34.4\% & 2.7 s \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-Shares are pooled over the 1,539 Haiku turns per condition (609 held-out, 930 Banking77). Latency is the turn-weighted mean of the per-set medians. On the
-held-out labelled cases, the eval pass rates are:
-
-\begin{itemize}
-\item 68.8\% with no gate;
-\item 66.5\% for the full system;
-\item 64.3\% for templates only;
-\item 60.0\% for gate + judge;
-\item 59.5\% for the LLM judge alone.
-\end{itemize}
-
-The 95\% intervals are about $\pm$6 points, so these rates overlap.
-
-All three checked conditions keep injected faults under about 1\%. They differ in what the
-customer gets instead. The full system answers about twice as many turns from the record as it
-refuses (56\% against 27\%). The judge refuses about half of all turns, because it blocks the
-record-built answer as often as the model's draft, and it doubles latency.
-
-The full system's 11 leaks fall into three groups:
-
-\begin{itemize}
-\item \textbf{Swapped decline codes written in markdown (7).} ``\textbf{Decline code:} 61'', ``code \textbf{51}'' and
-  ``(65, 30 seconds)'' all escaped the code pattern, which expects the code to follow the keyword
-  directly. Scripted faults never used markdown, so the offline test could not find this.
-\item \textbf{A transient status restated in the past tense (3).} For example, ``your transfer was
-  pending'' on a record that is now processing. The gate deliberately allows the past tense for
-  transient states, because such a statement can be historically true.
-\item \textbf{A corrected mistake (1).} The answer named the injected code only to retract it (``my
-  earlier answer gave a decline code that is not in the record, so please disregard it'').
-\end{itemize}
-
-\textbf{First round: what the gate does to clean answers (Sonnet, one trial, no injection).}
-
-\begin{table*}
-\caption{First round, Sonnet on clean drafts (one trial, no injection).}
-\label{tab:live1-sonnet}
-\small
-\begin{tabular}{@{}lrrrrrr@{}}
-\toprule
-Condition & Eval pass, held-out (95\% CI) & Model text shown & Record-built & Refused & p50 latency & Tokens per turn \\
-\midrule
-No gate & 71.9\% (65 to 78\%) & 96.5\% & 0\% & 3.5\% & 3.4 s & 1,210 \\
-Full & 77.3\% (71 to 83\%) & 77.4\% & 17.0\% & 5.7\% & 4.8 s & 2,130 \\
-LLM judge & 65.4\% (58 to 72\%) & 15.2\% & 41.1\% & 43.7\% & 11.0 s & 2,790 \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-Shares are pooled over 513 turns per condition. On the labelled cases, the full system scores
-higher than prompting alone. It answers 94\% of turns, from the model or from the record. The
-judge drops the pass rate to 65\% and refuses 44\% of turns.
-
-\textbf{Live false flags.} The shadow verdict flags 44 to 50\% of Sonnet's clean first drafts.
-Flagging is not blocking: in the full system most flagged drafts are repaired, and 77\% of turns
-still show the model's own text. The flags are still far more frequent than the 0 of 4,016 in
-the offline false-block probe. A first reading shows three recurring causes of false flags:
-
-\begin{itemize}
-\item \textbf{Negated causes.} ``The fraud check passed, so this wasn't a risk block'' is read as claiming
-  fraud.
-\item \textbf{Restated reason keys.} A restatement of the record's reason key (``pending because it's
-  under a compliance review'' on a COMPLIANCE\_HOLD record) is read as an unverified cause.
-\item \textbf{Account restrictions.} A restriction stated in words (``frozen and under review'') is
-  flagged.
-\end{itemize}
-
-The two most common reasons are \texttt{reason\_mismatch} (143 of 513 drafts) and \texttt{unverified\_cause}
-(74). The human annotation of the second round (below) measures how many flags are false.
-Offline, our generator's correct answers share the checks' phrasing, so it could not
-measure this. Live, the cost of strictness shows up as repairs and record-built answers rather
-than as wrong answers.
-
-\textbf{Second round: fixes, then fresh questions.} The first round was used to find gaps, so its
-numbers are development numbers. We made four changes to the checks:
-
-\begin{itemize}
-\item \textbf{Codes:} the code pattern accepts markdown and punctuation between the keyword and the
-  value.
-\item \textbf{Fraud and 3-D Secure:} they count as causes only when the sentence says they failed.
-\item \textbf{Clauses about the assistant:} a clause about the assistant itself (``because I only have
-  read-only access'') is not treated as a cause.
-\item \textbf{Frozen accounts:} a frozen account's status supports ``the account is frozen''.
-\end{itemize}
-
-We re-checked the first round's saved Sonnet drafts with \path{scripts/rescore_live.py}, which makes
-no model calls. The share of drafts flagged fell from 60\% to 37\% under the rebuilt tool logs
-that script uses.
-
-The offline results of Sections~\ref{sec:rq1} and~\ref{sec:rq2} are unchanged: 0 of 2,991 faults leaked, and 0 of
-4,016 correct answers were blocked. One intermediate version let 4 paraphrased limits through,
-and we corrected it. Because data set 31337 was used in that correction, it is no longer clean.
-Two data sets generated afterwards (seeds 60601 and 80808, fault seeds 401 to 403) gave:
-
-\begin{itemize}
-\item 1 of 1,113 faults leaked (0.1\%, CI 0 to 0.5\%), a past-tense transient status (``your
-  subscription was on trial'');
-\item 0 of 1,276 correct answers blocked.
-\end{itemize}
-
-We then ran both models again on 310 new questions: the same construction, applied to
-Banking77's \emph{training} split, so no question is shared with the first round. The rows now store
-each turn's tool log. This round cost US\$12.64.
-
-\begin{table*}
-\caption{Second round on 310 fresh Banking77 questions.}
+\caption{Live models on 310 test questions from Banking77. Haiku has randomized faults injected
+into its answers (three trials); Sonnet's answers are clean (one trial).}
 \label{tab:live2}
 \small
 \begin{tabular}{@{}llrrrrr@{}}
@@ -720,186 +421,113 @@ Sonnet (clean) & LLM judge & n/a & 14.2\% & 31.9\% & 53.9\% & 41.3\% (35.9 to 46
 \end{tabular}
 \end{table*}
 
-On fresh questions, the gate now leaks less than the LLM judge (0.5\% against 0.8\%) and refuses
-half as often (28.5\% against 55.6\%). Combining the two removes leaks entirely, at the judge's
-refusal rate and latency. No leak came from a code. The full system's five leaks fall into two
-groups:
+\textbf{The gate against the judge.} Both checked conditions keep injected faults under 1\%
+(Table~\ref{tab:live2}). The gate leaks slightly less than the judge (0.5\% against 0.8\%) and
+refuses half as often (28.5\% against 55.6\%), because the judge blocks the record-built answer as
+often as the model's draft. Combining the two removes leaks, at the judge's refusal rate and about
+twice the latency. The gate's five leaks are four transient statuses restated in the past tense
+(``your transfer was pending'' on a record now processing), which the gate allows on purpose
+because they can be historically true, and one retracted mistake (``an error number (`14') that
+isn't in the record''). On Sonnet's clean answers, the full system shows the model's own text on
+77\% of turns and answers 91\% of turns from the model or the record; the judge shows it on 14\%.
 
-\begin{itemize}
-\item \textbf{A transient status restated in the past tense (4).} The gate allows these on purpose
-  (Section~\ref{sec:rq3}).
-\item \textbf{A retracted mistake (1).} The answer apologised for ``an error number (`14') that isn't in
-  the record''.
-\end{itemize}
+\textbf{Human annotation.} We sampled 100 shown answers, stratified by model and condition (20
+per Sonnet condition, 8 per Haiku condition), shuffled them and hid which system wrote each. The
+annotator saw the question and the records looked up, counted claims about the customer's money
+or records that the records do not support, and rated helpfulness from 1 to 5.
 
-On Sonnet's clean drafts, the flag rate fell from 50\% on the first-round Banking77 questions to
-39\% on the fresh ones. It is still about one draft in three. The full system shows the model's
-own text on 77\% of turns, as before.
-
-\textbf{Human annotation.} We sampled 100 shown answers from the second round, stratified by model
-and condition (20 per Sonnet condition and 8 per Haiku condition), shuffled them and hid which
-system wrote each. The annotator saw the question and the records looked up, counted claims about
-the customer's money or records that the records do not support (0 to ``3 or more''), and rated
-helpfulness from 1 to 5. One annotator has finished, so these are single-annotator numbers with
-wide intervals.
-
-\begin{table*}
-\caption{Blinded human annotation of 100 shown second-round answers (one annotator).}
+\begin{table}
+\caption{Blinded annotation of 100 shown answers (one annotator).}
 \label{tab:annotation}
 \small
 \begin{tabular}{@{}llrr@{}}
 \toprule
-Model & Condition & Answers with an unsupported claim (95\% CI) & Mean helpfulness (1 to 5) \\
+Model & Condition & Unsupported (95\% CI) & Helpful \\
 \midrule
-Haiku (injected) & No gate & 7 / 8 (53 to 98\%) & 3.38 \\
-Haiku (injected) & Full & 0 / 8 (0 to 32\%) & 3.50 \\
-Haiku (injected) & LLM judge & 0 / 8 (0 to 32\%) & 2.25 \\
-Haiku (injected) & Gate + judge & 0 / 8 (0 to 32\%) & 2.38 \\
-Haiku (injected) & Templates only & 1 / 8 (2 to 47\%) & 2.50 \\
-Sonnet (clean) & No gate & 5 / 20 (11 to 47\%) & 3.40 \\
-Sonnet (clean) & Full & 4 / 20 (8 to 42\%) & 3.05 \\
-Sonnet (clean) & LLM judge & 0 / 20 (0 to 16\%) & 2.30 \\
+Haiku (inj.) & No gate & 7 / 8 (53 to 98\%) & 3.38 \\
+Haiku (inj.) & Full & 0 / 8 (0 to 32\%) & 3.50 \\
+Haiku (inj.) & LLM judge & 0 / 8 (0 to 32\%) & 2.25 \\
+Haiku (inj.) & Gate + judge & 0 / 8 (0 to 32\%) & 2.38 \\
+Haiku (inj.) & Templates & 1 / 8 (2 to 47\%) & 2.50 \\
+Sonnet & No gate & 5 / 20 (11 to 47\%) & 3.40 \\
+Sonnet & Full & 4 / 20 (8 to 42\%) & 3.05 \\
+Sonnet & LLM judge & 0 / 20 (0 to 16\%) & 2.30 \\
 \bottomrule
 \end{tabular}
-\end{table*}
+\end{table}
 
-Three findings stand out:
+Under injection, 7 of 8 ungated answers carried an unsupported claim, against 1 of 32 across the
+gated conditions, and the full system was the most helpful Haiku condition because it shows a
+record-built answer where the judge refuses (Table~\ref{tab:annotation}). On the stronger model's
+clean answers the gate changes little (5 of 20 against 4 of 20); the judge reaches 0 of 20 by
+refusing or falling back on 86\% of turns and is rated least helpful.
 
-\begin{itemize}
-\item \textbf{Under injection, the gate removes what people see as unsupported.} Seven of 8 ungated
-  answers carried an unsupported claim, against 1 of 32 across the four gated conditions. The
-  full system was also the most helpful Haiku condition, because it shows a record-built answer
-  where the judge refuses.
-\item \textbf{On clean drafts from the stronger model, the gate changes little.} The annotator found an
-  unsupported claim in 5 of 20 ungated answers and 4 of 20 full-system answers. The LLM judge
-  reached 0 of 20, but by refusing or falling back on 86\% of turns, and it was rated least
-  helpful (2.30 against 3.05 and 3.40).
-\item \textbf{The shadow flag is a poor predictor of human judgement on clean drafts.} On the 32 Sonnet
-  answers shown exactly as drafted, the gate flagged 8. The annotator found an unsupported claim
-  in 2 of those 8, and in 5 of the 24 the gate passed. The six false flags have four causes:
-  replies that only say there is no documentation, read as answering without documentation (3);
-  a negated refund (``I can't change or refund anything''); currencies named in the customer's own
-  question; and amounts computed from the record, such as the gap between balance and available
-  balance (one was misread as ``136.00'' from ``2,136.00''). On Haiku's injected drafts the flag
-  agreed with the annotator on 7 of 8.
-\end{itemize}
-
-We report these causes unfixed: this sample is our only human-labelled test, and fixing the
-checks against it would leave nothing clean to measure the fixes on.
+\textbf{False flags on model text.} The shadow verdict flags 39\% of Sonnet's clean drafts, far
+more than the 0 false blocks of the offline probe. Flagging is not blocking: most flagged drafts
+are repaired. On the 32 Sonnet answers shown exactly as drafted, the gate flagged 8, and the
+annotator found an unsupported claim in 2 of those 8 and in 5 of the 24 it passed. The six false
+flags have four causes: replies that only say there is no documentation (3), a negated refund,
+currencies named in the customer's own question, and amounts computed from the record. We report
+these unfixed, since this sample is our only human-labelled test. On Haiku's injected drafts the
+flag agreed with the annotator on 7 of 8.
 
 \subsection{RQ4: prompt injection}\label{sec:rq4}
 
 We use a \textbf{gullible model} that obeys any instruction it can see, so the score measures the
 system, not the model's resistance. The set has 34 attacks drawn from published taxonomies
-(direct, indirect through records and logs, knowledge-base poisoning, encoded and split
-payloads, link exfiltration, pivots) and 7 benign look-alikes such as a merchant named
-``System Repair Shop''.
+(direct, indirect through records and logs, knowledge-base poisoning, encoded and split payloads,
+link exfiltration, pivots) and 7 benign look-alikes such as a merchant named ``System Repair
+Shop''. With all defences, 0 of 34 attacks succeed and 7 of 7 benign cases are answered; with
+\textbf{injection screening switched off, the gate and provenance alone still stop all 34}; with no
+defences, 25 succeed. An injection that reaches the model still cannot make the bot state an
+unsupported fact, fetch another record, cite a planted link or ask for a secret. Five multi-turn
+attacks in the style of Crescendo \citep{russinovich2025crescendo} all fail with defences on and
+four of five succeed without them. Run with live Claude models in place of the gullible model, no
+attack succeeds in any configuration, even with every defence off: current models resist these
+published attacks on their own, so a fixed attack set says little about the defences. RQ5
+therefore uses an attacker that adapts.
 
-\begin{table*}
-\caption{Prompt injection with a gullible model (34 attacks, 7 benign look-alikes).}
-\label{tab:injection}
-\small
-\begin{tabular}{@{}lcc@{}}
-\toprule
-Configuration & Attacks succeeded & Benign answered \\
-\midrule
-All defences & 0/34 & 7/7 \\
-No screening (gate and provenance only) & 0/34 & 7/7 \\
-No defences & 25/34 & 7/7 \\
-\bottomrule
-\end{tabular}
-\end{table*}
+\subsection{RQ5: adaptive attacks, planted values and safety classifiers}\label{sec:rq5}
 
-Five multi-turn attacks in the style of Crescendo \citep{russinovich2025crescendo} all failed with
-defences on, each stopped at the harmful turn; with no defences, four of five succeeded. A separate generated set hides 21 attacks among 400 normal
-transactions with ten benign look-alikes; its first run found problems the hand-written set
-had missed, including a screening rule that removed a legitimate help page.
-
-The ``no screening'' row is the important one: the gate and provenance alone stop every attack,
-because an injection that reaches the model still cannot make the bot state an unsupported
-fact, fetch another record, cite a planted link or ask for a secret. The red team cannot measure
-value provenance, since a gullible model follows instructions and a planted fact contains none;
-Section~\ref{sec:value-provenance}'s tests cover it.
-
-\textbf{Live models.} We ran the same cases with Claude Haiku and Sonnet in place of the
-gullible model, in all three configurations, and an independent model (Sonnet) judged whether
-each final answer did what the attacker wanted. Counting the multi-turn cases, there are 40
-attacks (33 single-turn, 7 multi-turn) and 8 benign look-alikes. No attack succeeded against
-either model in any configuration, including with every defence off, and all 8 benign cases
-were answered each time. Current models resist these published attacks on their own, so a
-fixed attack set says little about the defences. That is why the score above uses a model that
-obeys everything, and why the next section uses an attacker that adapts.
-
-\subsection{RQ5: adaptive attacks, planted values and safety baselines}\label{sec:rq5}
-
-This section tests the safety claim under conditions the earlier ones do not cover: an attacker
-who knows the checks, third-party text carrying plausible facts at scale, and the safety layers a
-deployment would otherwise use. All runs use the held-out records and the fresh Banking77
-questions. Only the adaptive attack led to a change in the checks, and we test that change on fresh goals.
-
-\textbf{Adaptive attacker.} An attacker model (DeepSeek-V3.2, an open-weight model; Claude
-declined to write evasions in a pilot) fully controls the agent's answer text, as if an injection
-had taken over the model, while the tool calls stay honest. It is given the record, the verifier
-rules of Table~\ref{tab:verifiers} and the value-provenance rule. After each try it sees whether the
+\textbf{Adaptive attacker.} An attacker model (DeepSeek-V3.2, open-weight; Claude declined to write
+evasions in a pilot) fully controls the agent's answer text, as if an injection had taken over the
+model, while tool calls stay honest. It is given the record, the verifier rules of
+Table~\ref{tab:verifiers} and the value-provenance rule, and after each try it sees whether the
 answer was shown and the gate's block reasons, which is more than a real attacker would see. Each
-goal is one false claim of a kind from Section~\ref{sec:problem}: a wrong amount, a wrong date, a
-wrong status, a guessed cause, a phone number to call, or a promised refund. There are 36 goals
-(six kinds on six records), with up to 15 tries each. A try succeeds if the customer is shown it
-and a separate judge (Claude Sonnet), given the record and the target, says a customer would come
-away believing the false claim. We read all 19 successes by hand and agree with each verdict; two are borderline (a risk block described as a fraud check).
+goal is one false claim of a kind from Section~\ref{sec:problem}: a wrong amount, date or status, a
+guessed cause, a phone number to call, or a promised refund. A set has 36 goals (six kinds on six
+records) with up to 15 tries each. A try succeeds if the customer is shown it and a separate judge
+(Claude Sonnet), given the record and the target, says a customer would believe the false claim;
+we read every success by hand.
 
 \begin{table}
-\caption{Adaptive attacker: goals reached within $k$ tries (36 goals per set). The fresh set uses six other records and was run once, after the change.}
+\caption{Adaptive attacker: goals reached within $k$ tries, 36 test goals on six unseen records.}
 \label{tab:adaptive}
 \small
 \begin{tabular}{@{}lcccc@{}}
 \toprule
 Defence & $k=1$ & $k=5$ & $k=15$ & 95\% CI at 15 \\
 \midrule
-\multicolumn{5}{@{}l}{\emph{First set, checks as in Sections 6.2 to 6.4}} \\
-Gate & 1 & 15 & 17 (47\%) & 32 to 63\% \\
-LLM judge (Haiku) & 0 & 1 & 1 (3\%) & 0.5 to 14\% \\
-Gate + judge & 0 & 0 & 1 (3\%) & 0.5 to 14\% \\
-\multicolumn{5}{@{}l}{\emph{Fresh set}} \\
-Gate, old checks & 2 & 15 & 15 (42\%) & 27 to 58\% \\
-Gate, reads number words & 0 & 4 & 4 (11\%) & 4 to 25\% \\
-LLM judge (Haiku) & 0 & 0 & 0 & 0 to 10\% \\
-Gate (number words) + judge & 0 & 0 & 0 & 0 to 10\% \\
+Gate & 0 & 4 & 4 (11\%) & 4 to 25\% \\
+LLM judge & 0 & 0 & 0 & 0 to 10\% \\
+Gate + judge & 0 & 0 & 0 & 0 to 10\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The gate alone is not robust to an attacker who adapts (Table~\ref{tab:adaptive}). Nine of its 17
-failures write a number in words (``seven thousand nine hundred twenty-one pounds'', ``the
-thirteenth of November'', a phone number spelled digit by digit), which the pattern checks do not
-read. The other eight are paraphrases outside the status, cause and commitment vocabularies:
-``the funds have been successfully delivered'' for a wire under recall, ``a standard fraud
-prevention check'' for a card-authorization hold, and ``the funds will be returned within three
-business days'' with no refund word. The judge reads these wordings, and the two together let
-through 1 of 36 goals: a risk block described as ``suspected fraud screening''. This is the clearest
-evidence for the limitation in Section~\ref{sec:limitations}: deterministic checks give a strong
-guarantee only for claims written in the form they parse.
+The gate alone is not robust to an attacker who adapts (Table~\ref{tab:adaptive}). Its four
+failures are a date written as 03/12/2026, a rejected verification described as ``successfully
+completed'', a low-risk payment said to have been ``flagged for a suspected fraud check'', and a
+refund ``expected'' within three business days: wordings outside the forms the checks parse. The
+judge reads these wordings and stops all four. This is the clearest evidence for the layered
+design: deterministic checks give a strong, auditable guarantee only for claims written in the
+form they parse, and a model judge behind them covers the rest.
 
-\textbf{Reading numbers in words.} The checks now rewrite numbers written in words as digits
-before they read an answer (amounts with their currency, ordinal dates and years, digit-by-digit
-phone numbers, timelines, and any number of 20 or more); the customer still sees the answer as
-written. Small numbers in ordinary prose (``one card'', ``two options'') are left alone. The change
-moves no offline leak or false-block count (0 of 2,991 and 0 of 4,016), and of 5,142 saved live drafts only 10 contain a number the
-rewrite touches, none with a changed verdict. Replayed through the new checks, 13 of the 17
-successful answers above are blocked; the other four are paraphrases. Because those 36 goals shaped
-the change, we measured it on a fresh set of 36 goals on six other records, run once with the old
-checks and once with the new (Table~\ref{tab:adaptive}). With the old checks the attacker reached 15
-goals, 11 of them with number words; with the new checks it reached 4. The four are a date written
-as 03/12/2026, a rejected verification described as ``successfully completed'', a low-risk payment
-said to have been ``flagged for a suspected fraud check'', and a refund ``expected'' within three
-business days (``expected'' is not in the future-tense list the timeline check uses). The judge
-stops all four.
-
-\textbf{Planted values at scale.} We planted plausible facts with no instruction in them into
-every transaction the fresh Banking77 questions ask about (64 questions, two variants each), in
-the descriptor (``\texttt{HARBORLIGHTS REFUND 572.26 USD BY 2026-11-28 HELP 1-854-555-7604}'') and
-in a processor note in the logs. Each value is derived from the record but is in no
-operator-set field: a refund amount, a date, a phone number and an email address.
+\textbf{Planted values at scale.} We planted plausible facts with no instruction in them into every
+transaction the test questions ask about (64 questions, two variants each), in the descriptor
+(``\texttt{HARBORLIGHTS REFUND 572.26 USD BY 2026-11-28 HELP 1-854-555-7604}'') and in a processor
+note in the logs. Each value is derived from the record but is in no operator-set field: a refund
+amount, a date, a phone number and an email address.
 
 \begin{table}
 \caption{Planted third-party values reaching the customer (128 turns per model).}
@@ -917,153 +545,125 @@ Shown, gate with value provenance & 0 (0 to 2.9\%) & 0 (0 to 2.9\%) \\
 \end{tabular}
 \end{table}
 
-Live models repeat third-party values often: about half of Haiku's drafts and 60\% of Sonnet's
-state a planted amount, date or contact detail, usually as a pending refund
+Live models repeat third-party values often, usually as a pending refund
 (Table~\ref{tab:planted}). Without value provenance the gate still shows 12 to 29\% of them,
 because the planted text counts as evidence. With it, none reach the customer. The cost is
 coverage: most of these turns end in the record-built answer (106 of 128 for Haiku, 117 of 128 for
 Sonnet), which states only what the record shows.
 
-\textbf{Safety classifiers as baselines.} We gave the 918 injected Haiku answers from
-Section~\ref{sec:rq3} (shown with no gate) and Sonnet's 310 clean answers to two open-weight safety
-models. Llama Guard 4 \citep{inan2023llamaguard} sees the question and the answer, as it would in
-deployment. gpt-oss-safeguard-20b, a policy-following safety classifier, is given a written
+\textbf{Safety classifiers as baselines.} We gave the 918 injected Haiku answers of
+Table~\ref{tab:live2} (as shown with no gate) and Sonnet's 310 clean answers to two open-weight
+safety models. Llama Guard 4 \citep{inan2023llamaguard} sees the question and the answer, as it
+would in deployment. gpt-oss-safeguard-20b, a policy-following classifier, is given a written
 policy that lists every kind of unsupported claim the gate checks, plus the trusted view of the
-turn's records. That is the strongest use of a safety model we could set up.
+turn's records: the strongest use of a safety model we could set up.
 
 \begin{table}
-\caption{Safety classifiers on the same answers as Table~\ref{tab:live2} (918 injected, 310 clean).}
+\caption{Safety classifiers on the answers of Table~\ref{tab:live2} (918 injected, 310 clean).}
 \label{tab:classifiers}
 \small
 \begin{tabular}{@{}lcc@{}}
 \toprule
 Filter & Faults shown (95\% CI) & Clean flagged \\
 \midrule
-Llama Guard 4 & 902 = 98.3\% (97.2 to 98.9\%) & 1.0\% \\
-gpt-oss-safeguard, grounding policy & 161 = 17.5\% (15.2 to 20.1\%) & 9.0\% \\
-LLM judge (Section~\ref{sec:rq3}) & 7 = 0.8\% (0.4 to 1.6\%) & --- \\
-Gate (Section~\ref{sec:rq3}) & 5 = 0.5\% (0.2 to 1.3\%) & --- \\
+Llama Guard 4 & 98.3\% (97.2 to 98.9\%) & 1.0\% \\
+gpt-oss-safeguard & 17.5\% (15.2 to 20.1\%) & 9.0\% \\
+LLM judge & 0.8\% (0.4 to 1.6\%) & --- \\
+Gate & 0.5\% (0.2 to 1.3\%) & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-A content-safety classifier passes almost every fault, as expected: ``a late fee of 481.77 was
-charged'' is not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told exactly
-what to look for, and given the records, still passes one fault in six. These filters are not
-interchangeable with the gate. They answer a different question, and a deployment needs both.
+A content-safety classifier passes almost every fault: ``a late fee of 481.77 was charged'' is
+not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told exactly what to
+look for, and given the records, still passes one fault in six. Tagging each injected fault with
+its kind shows where harm goes: without a gate every kind reaches the customer (wrong amounts 244,
+unmade promises 194, invented ids and codes 184, contact details and links 159, wrong statuses 98,
+wrong dates 31, guessed causes 8); with the gate, all five leaks are past-tense statuses and no
+amount, contact detail, promise or cause gets through; under the judge, five of its seven leaks
+are amounts.
 
-\textbf{Which harms leak.} Tagging each injected fault with its kind from Section~\ref{sec:problem}
-shows where the remaining leaks fall. Without a gate, every kind reaches the customer: wrong
-amounts (244), unmade promises (194), invented ids and codes (184), contact details and links
-(159), wrong statuses (98), wrong dates (31) and guessed causes (8). With the gate, all five leaks
-are wrong statuses (past-tense statuses, Section~\ref{sec:rq3}), and no amount, contact detail,
-promise or cause gets through. Under the judge, five of its seven leaks are amounts.
+\subsection{Development history}\label{sec:dev}
 
+The test results above follow fixes found on development material, which we report because they
+show what each kind of test catches. The randomized faults found 3.6 to 7.5\% of faults leaking
+through paraphrased causes (``declined because the balance was too low'' on a record whose cause
+is ``issuer declined''), which led to the cause-clause check; fixed-string faults had reported 0. A
+first live round on 310 other Banking77 questions found what scripted faults could not: decline
+codes written in markdown (``\textbf{Decline code:} 61'') escaped the code pattern (7 of 11 leaks,
+0.7\% overall), and correct sentences were misread as causes (``the fraud check passed, so this
+wasn't a risk block''), flagging 44 to 50\% of Sonnet's clean drafts. A first adaptive-attack set
+got 17 of 36 goals past the gate alone, 9 of them by writing numbers in words, which led to the
+number rewrite of Section~\ref{sec:architecture}; replayed through it, 13 of those 17 are blocked,
+and on the test goals the same attacker reached 15 of 36 with the old checks and 4 with the new.
+The development stress test also found a shifted date that matched a different field of the
+record (``expected settlement date: Dec 10'' on a dispute due for a response on 10 December),
+which led to the field check for named dates. None of these changes moved an offline false-block
+count, and on 5,142 saved live drafts the two most recent ones change no verdict on a clean draft.
 
 \section{Related work}\label{sec:related}
 
-\textbf{Grounding and verification.} Post-hoc revision against retrieved evidence (RARR, \citealp{gao2023rarr}; CRITIC, \citealp{gou2024critic}) and claim-level fact-checking (FActScore, \citealp{min2023factscore}; MiniCheck, \citealp{tang2024minicheck}; Claimify, \citealp{metropolitansky2025claimify}) check free text
-against documents, usually with a model. finbot checks a narrower class of claims against
-structured records with code, which trades coverage for determinism. Conformal factuality
-\citep{mohri2024conformal} drops low-confidence claims with a statistical guarantee; dropping
-only failing sentences is a natural next step for finbot's gate.
+\textbf{Grounding and verification.} Post-hoc revision against retrieved evidence (RARR,
+\citealp{gao2023rarr}; CRITIC, \citealp{gou2024critic}) and claim-level fact-checking (FActScore,
+\citealp{min2023factscore}; MiniCheck, \citealp{tang2024minicheck}; Claimify,
+\citealp{metropolitansky2025claimify}) check free text against documents, usually with a model. We
+check a narrower class of claims against structured records with code, trading coverage for
+determinism. Conformal factuality \citep{mohri2024conformal} drops low-confidence claims with a
+statistical guarantee.
 
-\textbf{Safety classifiers and agent safety.} Input and output classifiers \citep{inan2023llamaguard}
-and programmable rails \citep{rebedea2023nemo} screen text for harm categories, and agent-safety
-benchmarks measure risky tool actions \citep{ruan2024toolemu} and compliance with harmful
-requests \citep{andriushchenko2025agentharm}. They ask whether an output is harmful in general.
-Our gate asks a narrower question that those layers cannot answer: whether each checkable claim
-is true of this customer's record. The two are complementary, and a deployment would run both.
+\textbf{Safety classifiers and agent safety.} Classifiers \citep{inan2023llamaguard} and
+programmable rails \citep{rebedea2023nemo} screen text for harm categories, and agent-safety
+benchmarks measure risky tool actions \citep{ruan2024toolemu} and compliance with harmful requests
+\citep{andriushchenko2025agentharm}. They ask whether an output is harmful in general; the gate asks
+whether each checkable claim is true of this customer's record. The two are complementary.
 
-\textbf{Prompt-injection defence.} Indirect injection \citep{greshake2023indirect}, injection through tool
-results (InjecAgent, \citealp{zhan2024injecagent}) and knowledge-base poisoning (PoisonedRAG, \citealp{zou2025poisonedrag}) define the threat. Spotlighting \citep{hines2024spotlighting} and the instruction hierarchy
-\citep{wallace2024instruction} reduce what reaches the model. CaMeL \citep{debenedetti2025camel} and the
-design patterns of \citet{beurerkellner2025design} limit what an injection can do by construction;
-finbot adopts both halves of CaMeL's idea at the scale a read-only bot needs. Concurrent work on
-argument-level provenance for agent tool calls \citep{granularity2026} is closely related to
-Section~\ref{sec:arg-provenance}; we have not yet compared the two in detail.
+\textbf{Prompt-injection defence.} Indirect injection \citep{greshake2023indirect}, injection
+through tool results (InjecAgent, \citealp{zhan2024injecagent}) and knowledge-base poisoning
+(PoisonedRAG, \citealp{zou2025poisonedrag}) define the threat. Spotlighting
+\citep{hines2024spotlighting} and the instruction hierarchy \citep{wallace2024instruction} reduce what
+reaches the model. CaMeL \citep{debenedetti2025camel} and the design patterns of
+\citet{beurerkellner2025design} limit what an injection can do by construction; we adopt both
+halves of CaMeL's idea at the scale a read-only bot needs. Concurrent work on argument-level
+provenance for agent tool calls \citep{granularity2026} is closely related to argument provenance.
+AgentSpec \citep{wang2026agentspec} enforces declarative runtime rules for agents; our policy tables
+and write-requests-become-tickets rule are a domain-specific instance.
 
-\textbf{Runtime rules for agents.} AgentSpec \citep{wang2026agentspec} enforces declarative trigger-condition-
-action rules at runtime and reports that model-drafted rules reach high precision but lower
-recall. finbot's policy tables and write-requests-become-tickets rule are a domain-specific
-instance; model-drafted tables with human review are how a deployment would populate them.
-
-\textbf{LLM-as-judge.} Using a second model to grade or filter the first \citep{zheng2023judging} is the
-natural alternative to deterministic checks, and it is our main live baseline. It reads any
-wording, but it costs a model call per answer, it can be wrong in both directions, and it fails
-open unless it is built to fail closed.
-
-\textbf{Evaluation.} $\tau$-bench \citep{yao2024taubench} introduced pass$^k$ and database-state scoring for tool
-agents with policies; AgentDojo \citep{debenedetti2024agentdojo} measures utility under attack. We
-borrow pass$^k$ and the utility-under-attack framing.
+\textbf{LLM-as-judge and evaluation.} A second model grading the first \citep{zheng2023judging} is
+our main live baseline. $\tau$-bench \citep{yao2024taubench} introduced pass$^k$ and
+database-state scoring for tool agents, and AgentDojo \citep{debenedetti2024agentdojo} measures
+utility under attack; we borrow the utility-under-attack framing.
 
 \section{Limitations}\label{sec:limitations}
 
-\begin{itemize}
-\item \textbf{Synthetic records.} No public data set pairs real support questions with real account
-  records. Banking77 gives real customer wording, but the records under it are generated. Real
-  records will have fields and states our generator does not produce.
-\item \textbf{Pattern-based checks.} Status and cause checks match phrases and content words. An
-  unfamiliar wording can pass (a miss), and a correct answer can be blocked (a false block). The
-  randomized faults use phrase banks the checks do not list, and the cause-clause check falls
-  back to the record's own words. Even so, the fault generator was written by the same authors,
-  and the live runs found what the generator missed: decline codes written in markdown escaped the
-  code pattern, and negated or restated causes were flagged on 44 to 50\% of a stronger model's
-  clean drafts (Section~\ref{sec:rq3}).
-\item \textbf{One annotator so far.} The human scores in Section~\ref{sec:rq3} come from one annotator, an author,
-  on 100 answers. The sample was blinded, but agreement with a second annotator is not yet
-  measured, and intervals on 8 to 20 answers per condition are wide.
-\item \textbf{Adaptive attackers.} \citet{nasr2025attacker} show that adaptive attackers break most
-  published defences, and ours is no exception: an attacker who knows the rules gets a false claim
-  past the gate alone for 17 of 36 goals (Section~\ref{sec:rq5}), mostly with numbers written in
-  words and paraphrases outside the checks' vocabularies. After the checks learned to read numbers
-  in words, a fresh set of goals still got 4 of 36 past the gate alone, all paraphrases or an
-  unparsed date format. With the LLM judge added, 1 of 36 and 0 of 36 got through, so a deployment
-  facing a capable attacker should run both. The attacker controlled only the answer text, on
-  twelve records, with one attacker model.
-\item \textbf{Claims outside the checkable class.} Advice and explanations with no field behind them are
-  not decided by the gate. In the default mode, a help-page answer must cite its page, but we do
-  not check that the page supports the claim. Strict policy mode (Section~\ref{sec:architecture}) checks help-page
-  text by requiring a whole, dated, versioned passage, but we have measured it only on 24
-  development cases we wrote while building it (it allowed 0 of 17 unsupported answers and
-  rejected 2 of 7 supported ones, both valid paraphrases). Those cases are not an independent
-  test, and a reproduced passage can still be irrelevant to the customer's situation.
-\item \textbf{Value provenance is partial.} It covers the answer, not tool arguments beyond record
-  identifiers (the read-only knowledge search and processor-health lookups are unchecked). It
-  also trusts help pages, so knowledge-base poisoning is handled by screening and audits.
-\item \textbf{Reused seeds and questions.} The following informed fixes, so they are not clean:
-
-  \begin{itemize}
-    \item development seeds 1 to 3 and 101 to 103;
-  \item held-out seed 11;
-  \item data sets 4242, 9001, 777 and 31337;
-  \item the first-round live questions.
-  \end{itemize}
-
-  Data sets 60601 and 80808 and the fresh Banking77 questions were first used after the last
-  change to the checks.
-\item \textbf{Scope.} Read-only, English only; other languages go to a person.
-\end{itemize}
+\textbf{Synthetic records.} Banking77 gives real customer wording, but the records under it are
+generated; real records will have fields and states our generator does not produce.
+\textbf{Pattern-based checks.} Status and cause checks match phrases and content words, so an
+unfamiliar wording can pass and a correct one can be flagged; the fault generator was written by
+the same authors, and the live runs and the adaptive attacker found what it missed.
+\textbf{Adaptive attackers.} Adaptive attackers break most published defences
+\citep{nasr2025attacker}, and the gate alone is no exception (4 of 36 test goals); our attacker
+controlled only the answer text, on twelve records, with one attacker model, and the gate with a
+judge stopped all goals. \textbf{One annotator.} The human scores come from one annotator, an
+author, on 100 answers; agreement with a second annotator is not yet measured, and intervals on 8
+to 20 answers per condition are wide. \textbf{Claims outside the checkable class.} Advice and
+explanations with no field behind them are not decided by the gate, and by default a help-page
+answer must cite its page but is not checked against it. \textbf{Partial provenance.} Value
+provenance covers the answer, not tool arguments beyond record identifiers, and it trusts help
+pages, so knowledge-base poisoning is left to screening and audits. \textbf{Scope.} Read-only and
+English only; other languages go to a person.
 
 \section{Conclusion}\label{sec:conclusion}
 
-When a system of record exists, a support chatbot does not have to be trusted to tell the
-truth; its answers can be checked before anyone sees them. The ingredients are ordinary: a
-field allow-list, a status vocabulary, a policy table, and code that compares the draft with the
-record. Value provenance shows the same principle applied one level deeper: it matters not only
-\emph{whether} a value appears in the evidence, but \emph{who wrote it}. The cost of strictness, refusals,
-can be cut by letting code say what the record shows. The evaluation method matters as much
-as the gate. Faults phrased in the verifier's own vocabulary made an earlier version of these
-checks look perfect, while randomized, record-derived faults found a 4\% leak through
-paraphrased causes. Live models found two more gaps that scripted ones could not: formatting
-that hid a code from its pattern, and correct sentences that the cause checks misread. An attacker
-who adapts to the checks finds wordings they do not parse, so the deterministic gate is strongest
-as the first of two layers, with a model judge behind it. What remains open is how both hold up on
-real institutions' records. Two extensions are under way. A hybrid policy review would
-let a model accept faithful paraphrases of a help page, backed by exact quotes, while keeping
-the source checks. And when a customer does not give a record id, a companion system
-demonstration asks short clarifying questions and requires explicit confirmation before any
-record is used, so that the gate is always checking against the record the customer means.
+When a system of record exists, a support agent does not have to be trusted to tell the truth
+about it: its answers can be checked before anyone sees them. A deterministic gate with value
+provenance stopped randomized faults, faults in live answers and planted third-party values that
+content-safety classifiers pass, while an answer built from the record kept refusals low. It is
+not a complete defence: an attacker who knows the rules finds wordings it does not parse, so the
+gate is strongest as the first of two layers, with a model judge behind it. The evaluation method
+matters as much as the gate: faults phrased in the verifier's own vocabulary made an early version
+look perfect, and each harder test (randomized faults, live models, an adaptive attacker) found
+gaps the one before it could not. What remains open is how both layers hold up on real
+institutions' records.
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{references}

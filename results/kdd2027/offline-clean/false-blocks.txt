@@ -1,0 +1,28 @@
+$FRESH/fresh_60601: 0 of 646 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 294
+  subscriptions     0 of 16
+  transfers         0 of 112
+$FRESH/fresh_80808: 0 of 630 correct answers stopped
+  accounts          0 of 32
+  bnpl              0 of 16
+  disputes          0 of 32
+  insurance         0 of 16
+  issuing           0 of 32
+  kyc               0 of 32
+  lending           0 of 32
+  mortgages         0 of 16
+  onboarding        0 of 16
+  payments          0 of 278
+  subscriptions     0 of 16
+  transfers         0 of 112
+
+correct answers stopped by the gate: 0 of 1276

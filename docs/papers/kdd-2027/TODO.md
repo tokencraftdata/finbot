@@ -35,12 +35,15 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
 - [x] Stress-test leak of 1 of 2,991 on current `main` ("Expected settlement date: Dec 10" on a
       dispute whose respond-by date is 12-10): fixed by `date_binding_check`; offline numbers re-run
       and Sections 6.2 and 6.3 updated (refusals fell from 327 to 97 with later code).
-- [ ] Story review (2026-12-01): (1) contributions list omits the RQ5 safety results, and Scope says
+- [x] Story review (2026-12-01, restructured the same day): (1) contributions list omits the RQ5 safety results, and Scope says
       "we do not claim robustness to adaptive attackers" while RQ5 tests it; (2) Section 6 reads as a
       development log (rounds, fixes, intermediate versions): lead with the final system on clean sets,
       fold the history into one paragraph; (3) say in the intro that the gate is the first of two
       layers (gate + judge: 0 of 36 adaptive goals); (4) rename the system for anonymity.
-- [ ] Trim: the main text now runs onto page 11. Fit it to the page limit once confirmed.
+- [x] Trim: restructure brought the main text to about 6.5 pages (references start on page 7).
+- [ ] If the limit is 8 pages + references, there is room for a pipeline figure and the second
+      annotator's kappa.
+- [ ] Before submission: the anonymized repository must also not say "finbot" (package name, paths).
 
 ## Evaluation
 
