@@ -14,7 +14,7 @@
 
 \begin{document}
 
-\title{Not Allowed to Guess: Record-Grounded Verification and Value Provenance for Fintech Support Chatbots}
+\title{Not Allowed to Guess: Record-Grounded Safety Gates for LLM Agents in Financial Support}
 
 \author{Sandip Nandi}
 \affiliation{\institution{Independent Researcher}\country{USA}}
@@ -27,13 +27,18 @@
 \renewcommand{\shortauthors}{Nandi et al.}
 
 \begin{abstract}
-A support chatbot for a financial product must not tell a customer something about their money
-that the records do not support. Retrieval-augmented generation lowers this risk but does not
-remove it, because the model still writes the final sentence. We study \textbf{record-grounded
-verification}: the model drafts, and deterministic code decides what may be said by checking
-every amount, currency, date, status, cause, reason code, record id, link and contact detail
-in the draft against this turn's tool results. Failing drafts get one guided repair, then an
-answer built by code from the record, and only then a refusal. We make three contributions.
+An LLM agent that answers customers about their money can do harm without saying anything
+toxic: a wrong amount, a decision announced before it is made, a guessed cause, advice to retry
+a hard decline, or a phone number that sends the customer to a fraudster. Content-safety
+filters do not catch these statements, because each is harmless in general and wrong only
+against this customer's record. Retrieval-augmented generation lowers the risk but does not
+remove it, because the model still writes the final sentence. We treat the model as untrusted
+for facts and enforce one narrow, checkable safety property in code: \textbf{no customer-visible
+claim about a record that the record does not support}. The model drafts, and a deterministic
+\textbf{gate} checks every amount, currency, date, status, cause, reason code, record id, link and
+contact detail in the draft against this turn's tool results. Every decision and its reasons go
+to a tamper-evident audit log. Failing drafts get one guided repair, then an answer built by code
+from the record, and only then a refusal. We make three contributions.
 (1) A \textbf{declarative domain format} under which one verifier core covers twelve fintech record
 types with no per-domain checking code. (2) \textbf{Value provenance}: tool-result fields are split
 into operator-set and third-party text, so text a merchant or processor wrote can never count
@@ -42,17 +47,19 @@ the planted text contains no instruction. (3) An \textbf{evaluation method} for 
 systems that does not share the verifier's assumptions. Faults are derived at random from each
 record and phrased from banks the checks do not list, and repairs repeat the mistake half the
 time. We also run ablations of each verifier, a false-block probe over every correct answer we
-can generate, and live-model runs on real customer wording (Banking77) placed on checkable
-synthetic records, scored by blinded annotation. Offline, 0 of 2,991 randomized faults reached
+can generate, prompt injection against a model that obeys every instruction, and live-model
+runs on real customer wording (Banking77) placed on checkable synthetic records, scored by
+blinded annotation. Offline, 0 of 2,991 randomized faults reached
 the user (95\% CI 0 to 0.13\%) across six data sets, one of them generated only after the checks were frozen.
 0 of 4,016 correct answers were blocked, and removing the cause checks lets 3.3 to 6.2\% of
-faults through. Two live Claude models answered real customer questions. A first round found
+faults through. With injection screening switched off, the gate and provenance alone stopped
+all 34 injection attacks. Two live Claude models answered real customer questions. A first round found
 two gaps: decline codes written in markdown, and correct sentences misread as causes. After
 fixing them, on 310 questions never used before, the gate let 5 of 918 injected faults through
 (0.5\%), against 100\% with prompting alone and 0.8\% for an LLM judge. The gate refused half as
 many turns as the judge. It still flags 39\% of a stronger model's clean drafts, but most of
-those are repaired rather than refused. We report the limits of
-pattern-based checking plainly.
+those are repaired rather than refused. We do not claim a general defence against unsafe model
+behaviour, and we report the limits of pattern-based checking plainly.
 \end{abstract}
 
 \begin{CCSXML}
@@ -72,7 +79,7 @@ pattern-based checking plainly.
 \ccsdesc[300]{Security and privacy~Software and application security}
 \ccsdesc[300]{Applied computing~Electronic commerce}
 
-\keywords{hallucination, verification, retrieval-augmented generation, financial chatbots, prompt injection, provenance}
+\keywords{LLM agents, AI safety, guardrails, hallucination, verification, financial chatbots, prompt injection, provenance}
 
 \maketitle
 
@@ -80,44 +87,76 @@ pattern-based checking plainly.
 
 \section{Introduction}\label{sec:intro}
 
-Public failures of customer-facing chatbots share a shape. An airline's bot described a refund
-policy that did not exist, and a tribunal held the airline to it (\emph{Moffatt v. Air Canada} \citeyear{moffatt2024}).
-A software company's support bot invented a one-device policy (2025). A city's business
-assistant told owners they could take workers' tips (2024). In each case the model produced a
-fluent, confident statement with nothing behind it. In consumer finance the stakes are
-regulatory as well as reputational: the US Consumer Financial Protection Bureau has said that
-consumer-finance law applies to what a chatbot tells people, and that inaccurate answers can be
-a violation \citep{cfpb2023chatbots}.
+LLM agents are moving from answering general questions to acting for one customer, with tools
+over that customer's data. In consumer finance this makes safety concrete. The harmful output is
+rarely offensive text. It is a fluent, confident statement about someone's money that is false
+for that person. Public failures of customer-facing chatbots share this shape. An airline's bot
+described a refund policy that did not exist, and a tribunal held the airline to it
+(\emph{Moffatt v. Air Canada} \citeyear{moffatt2024}). A software company's support bot invented
+a one-device policy (2025). A city's business assistant told owners they could take workers'
+tips (2024). In consumer finance the stakes are regulatory as well as reputational: the US
+Consumer Financial Protection Bureau has said that consumer-finance law applies to what a
+chatbot tells people, and that inaccurate answers can be a violation \citep{cfpb2023chatbots}.
+
+The usual safety layers are not built for this failure. Input and output classifiers such as
+Llama Guard \citep{inan2023llamaguard} and programmable rails such as NeMo Guardrails
+\citep{rebedea2023nemo} decide whether text falls in a harm category. ``Your refund of \$480.00
+will arrive by Friday'' falls in none; it is unsafe only if the record says otherwise.
+Agent-safety benchmarks \citep{ruan2024toolemu,andriushchenko2025agentharm} focus on harmful
+actions and harmful requests, but a support agent that takes no actions can still mislead a
+customer with what it says. A second model acting as a judge can read any wording, but it is
+itself a model: it can be wrong in both directions, and it fails open unless it is built to fail
+closed. Prompt-injection defences reduce what reaches the model, but an attacker does not need
+an instruction at all. A plausible amount, date or phone number planted in a field the attacker
+controls is enough (Section~\ref{sec:value-provenance}).
 
 Support questions in finance have a property that makes a stronger guarantee possible: most of
 them are about a \textbf{record}. ``Why did my transfer come back?'' has an answer in the transfer's
 status and return code. ``Is my claim approved?'' has an answer in the claim's status. Where a
-system of record exists, the answer can be checked against it before the customer sees it.
+system of record exists, the safety question ``may the customer be shown this answer?'' becomes
+``does the record support every checkable claim in it?'', and code can decide that before the
+customer sees the answer.
+
+We therefore treat the model as untrusted for facts and put one deterministic gate at the only
+place the agent's output leaves the system: the answer. This follows designs that limit what an
+injection can do by construction rather than trying to detect it
+\citep{debenedetti2025camel,beurerkellner2025design}. The model may write any string; the gate
+decides what the customer sees. One check then covers three sources of unsafe statements: the
+model's own mistakes, instructions injected by the user or a third party, and values a third
+party planted in the data. Because the gate is code, its decisions are reproducible, and every
+turn is written with the verifier that blocked it and its reasons to a hash-chained audit log
+that an operator or regulator can check.
 
 This paper makes three contributions:
 
 \begin{enumerate}
-\item \textbf{A verify-before-speak pipeline with a declarative domain format.} Every factual element
+\item \textbf{A verify-before-speak gate with a declarative domain format.} Every factual element
   of a draft answer is compared with this turn's tool results. A bounded repair loop and a
   record-built fallback keep strictness from turning into refusals. One verifier core serves
   twelve fintech record types with no per-domain checking code (Sections~\ref{sec:architecture} and~\ref{sec:domains}).
 \item \textbf{Value provenance.} Tool-result fields are split into operator-set and third-party text,
   so text an attacker can write never counts as evidence for a stated fact (Section~\ref{sec:provenance}).
-\item \textbf{An evaluation method that does not grade the verifier on its own vocabulary}
-  (Section~\ref{sec:evaluation}). It has five parts:
+\item \textbf{An evaluation method that does not grade the gate on its own vocabulary}
+  (Section~\ref{sec:evaluation}). It has six parts:
 
   \begin{itemize}
     \item randomized faults derived from each record, phrased from banks the checks do not list;
   \item repairs that repeat the mistake;
   \item ablations of every verifier;
-  \item a false-block probe over every correct answer we can generate;
+  \item a false-block probe over every correct answer we can generate, so that safety is never
+    bought with silent over-refusal;
+  \item prompt injection against a model that obeys every instruction it sees;
   \item live models on real customer wording, scored by blinded annotation and compared against
-    an LLM-as-judge baseline.
+    prompting alone and an LLM-as-judge baseline.
   \end{itemize}
 
   Every rate is reported with a 95\% interval.
 \end{enumerate}
 
+\textbf{Scope.} We address one safety property, unsupported claims about records, for a
+read-only agent whose requests to change anything become tickets for a person. We do not claim
+robustness to adaptive attackers, coverage of claims with no record field behind them, or a
+general solution to unsafe model behaviour; Section~\ref{sec:limitations} states these limits.
 All data are synthetic. The policy tables are examples, not any institution's rules.
 
 \section{Problem and threat model}\label{sec:problem}
@@ -797,6 +836,13 @@ against documents, usually with a model. finbot checks a narrower class of claim
 structured records with code, which trades coverage for determinism. Conformal factuality
 \citep{mohri2024conformal} drops low-confidence claims with a statistical guarantee; dropping
 only failing sentences is a natural next step for finbot's gate.
+
+\textbf{Safety classifiers and agent safety.} Input and output classifiers \citep{inan2023llamaguard}
+and programmable rails \citep{rebedea2023nemo} screen text for harm categories, and agent-safety
+benchmarks measure risky tool actions \citep{ruan2024toolemu} and compliance with harmful
+requests \citep{andriushchenko2025agentharm}. They ask whether an output is harmful in general.
+Our gate asks a narrower question that those layers cannot answer: whether each checkable claim
+is true of this customer's record. The two are complementary, and a deployment would run both.
 
 \textbf{Prompt-injection defence.} Indirect injection \citep{greshake2023indirect}, injection through tool
 results (InjecAgent, \citealp{zhan2024injecagent}) and knowledge-base poisoning (PoisonedRAG, \citealp{zou2025poisonedrag}) define the threat. Spotlighting \citep{hines2024spotlighting} and the instruction hierarchy
