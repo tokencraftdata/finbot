@@ -26,8 +26,11 @@ financial support; the contributions are unchanged. `safety-experiments.md` list
 that would back the safety claim (adaptive attacker, planted values at scale, safety-layer
 baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks).
 
-- [ ] Run the must-have experiments in `safety-experiments.md` (1, 2, 3) and add them to Section 6.
-- [ ] Once they exist, update the Limitations ("Adaptive attackers") and the Conclusion to match.
+- [x] Run the safety experiments and add them to Section 6 (done 2026-12-01; see
+      `results/kdd2027/safety/README.md`).
+- [ ] Decide whether to normalize numbers written in words in the checks (9 of the gate's 17
+      adaptive-attack failures). If so, re-test on a fresh set of goals, not the same 36.
+- [ ] Trim: the main text now runs onto page 11. Fit it to the page limit once confirmed.
 
 ## Evaluation
 

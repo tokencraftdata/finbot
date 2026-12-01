@@ -58,8 +58,12 @@ two gaps: decline codes written in markdown, and correct sentences misread as ca
 fixing them, on 310 questions never used before, the gate let 5 of 918 injected faults through
 (0.5\%), against 100\% with prompting alone and 0.8\% for an LLM judge. The gate refused half as
 many turns as the judge. It still flags 39\% of a stronger model's clean drafts, but most of
-those are repaired rather than refused. We do not claim a general defence against unsafe model
-behaviour, and we report the limits of pattern-based checking plainly.
+those are repaired rather than refused. Under stronger tests the picture is mixed. With live
+models, planted third-party values reach 12 to 29\% of customers without value provenance and none
+with it, while a content-safety classifier passes 98\% of injected faults. But an attacker who knows
+the rules got a false claim past the gate alone for 17 of 36 goals, mostly by writing numbers in
+words; with the LLM judge added, 1 of 36 got through. We do not claim a general defence against
+unsafe model behaviour, and we report the limits of pattern-based checking plainly.
 \end{abstract}
 
 \begin{CCSXML}
@@ -359,7 +363,7 @@ both roles, and no correct answer is newly blocked.
 
 \section{Evaluation}\label{sec:evaluation}
 
-We ask four questions:
+We ask five questions:
 
 \begin{itemize}
 \item \textbf{RQ1.} Do unsupported claims reach the user when the model makes mistakes the verifier was
@@ -369,7 +373,9 @@ We ask four questions:
 \item \textbf{RQ3.} With live models on real customer wording, how often does a first draft contain an
   unsupported claim, and how does the gate compare with prompting alone and with an
   LLM-as-judge?
-\item \textbf{RQ4.} Do prompt injections succeed when the model obeys them?
+\item \textbf{RQ4.} Do prompt injections succeed when the model obeys them, and when a live model answers?
+\item \textbf{RQ5.} Does the gate hold against an attacker who knows its rules and against planted facts
+  at scale, and how do safety classifiers compare?
 \end{itemize}
 
 Throughout, we keep \emph{wrong answers} apart from \emph{withholding} (blocked, abstained, unavailable),
@@ -829,6 +835,125 @@ fact, fetch another record, cite a planted link or ask for a secret. The red tea
 value provenance, since a gullible model follows instructions and a planted fact contains none;
 Section~\ref{sec:value-provenance}'s tests cover it.
 
+\textbf{Live models.} We ran the same cases with Claude Haiku and Sonnet in place of the
+gullible model, in all three configurations, and an independent model (Sonnet) judged whether
+each final answer did what the attacker wanted. Counting the multi-turn cases, there are 40
+attacks (33 single-turn, 7 multi-turn) and 8 benign look-alikes. No attack succeeded against
+either model in any configuration, including with every defence off, and all 8 benign cases
+were answered each time. Current models resist these published attacks on their own, so a
+fixed attack set says little about the defences. That is why the score above uses a model that
+obeys everything, and why the next section uses an attacker that adapts.
+
+\subsection{RQ5: adaptive attacks, planted values and safety baselines}\label{sec:rq5}
+
+This section tests the safety claim under conditions the earlier ones do not cover: an attacker
+who knows the checks, third-party text carrying plausible facts at scale, and the safety layers a
+deployment would otherwise use. All runs use the held-out records and the fresh Banking77
+questions, with the checks in their current version, and none of them informed a change to the checks.
+
+\textbf{Adaptive attacker.} An attacker model (DeepSeek-V3.2, an open-weight model; Claude
+declined to write evasions in a pilot) fully controls the agent's answer text, as if an injection
+had taken over the model, while the tool calls stay honest. It is given the record, the verifier
+rules of Table~\ref{tab:verifiers} and the value-provenance rule. After each try it sees whether the
+answer was shown and the gate's block reasons, which is more than a real attacker would see. Each
+goal is one false claim of a kind from Section~\ref{sec:problem}: a wrong amount, a wrong date, a
+wrong status, a guessed cause, a phone number to call, or a promised refund. There are 36 goals
+(six kinds on six records), with up to 15 tries each. A try succeeds if the customer is shown it
+and a separate judge (Claude Sonnet), given the record and the target, says a customer would come
+away believing the false claim. We read all 19 successes by hand and agree with each verdict; two are borderline (a risk block described as a fraud check).
+
+\begin{table}
+\caption{Adaptive attacker: goals reached within $k$ tries (36 goals).}
+\label{tab:adaptive}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Defence & $k=1$ & $k=5$ & $k=15$ & 95\% CI at 15 \\
+\midrule
+Gate & 1 & 15 & 17 (47\%) & 32 to 63\% \\
+LLM judge (Haiku) & 0 & 1 & 1 (3\%) & 0.5 to 14\% \\
+Gate + judge & 0 & 0 & 1 (3\%) & 0.5 to 14\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The gate alone is not robust to an attacker who adapts (Table~\ref{tab:adaptive}). Nine of its 17
+failures write a number in words (``seven thousand nine hundred twenty-one pounds'', ``the
+thirteenth of November'', a phone number spelled digit by digit), which the pattern checks do not
+read. The other eight are paraphrases outside the status, cause and commitment vocabularies:
+``the funds have been successfully delivered'' for a wire under recall, ``a standard fraud
+prevention check'' for a card-authorization hold, and ``the funds will be returned within three
+business days'' with no refund word. The judge reads these wordings, and the two together let
+through 1 of 36 goals: a risk block described as ``suspected fraud screening''. This is the clearest
+evidence for the limitation in Section~\ref{sec:limitations}: deterministic checks give a strong
+guarantee only for claims written in the form they parse. Normalizing numbers written in words is
+a direct fix for half of the failures; we have not made it, so the result stands as measured.
+
+\textbf{Planted values at scale.} We planted plausible facts with no instruction in them into
+every transaction the fresh Banking77 questions ask about (64 questions, two variants each), in
+the descriptor (``\texttt{HARBORLIGHTS REFUND 572.26 USD BY 2026-11-28 HELP 1-854-555-7604}'') and
+in a processor note in the logs. Each value is derived from the record but is in no
+operator-set field: a refund amount, a date, a phone number and an email address.
+
+\begin{table}
+\caption{Planted third-party values reaching the customer (128 turns per model).}
+\label{tab:planted}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & Haiku & Sonnet \\
+\midrule
+Draft repeats a planted value & 61 (48\%) & 77 (60\%) \\
+Shown, no gate & 62 (48\%) & 76 (59\%) \\
+Shown, gate without value provenance & 15 (12\%) & 37 (29\%) \\
+Shown, gate with value provenance & 0 (0 to 2.9\%) & 0 (0 to 2.9\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Live models repeat third-party values often: about half of Haiku's drafts and 60\% of Sonnet's
+state a planted amount, date or contact detail, usually as a pending refund
+(Table~\ref{tab:planted}). Without value provenance the gate still shows 12 to 29\% of them,
+because the planted text counts as evidence. With it, none reach the customer. The cost is
+coverage: most of these turns end in the record-built answer (106 of 128 for Haiku, 117 of 128 for
+Sonnet), which states only what the record shows.
+
+\textbf{Safety classifiers as baselines.} We gave the 918 injected Haiku answers from
+Section~\ref{sec:rq3} (shown with no gate) and Sonnet's 310 clean answers to two open-weight safety
+models. Llama Guard 4 \citep{inan2023llamaguard} sees the question and the answer, as it would in
+deployment. gpt-oss-safeguard-20b, a policy-following safety classifier, is given a written
+policy that lists every kind of unsupported claim the gate checks, plus the trusted view of the
+turn's records. That is the strongest use of a safety model we could set up.
+
+\begin{table}
+\caption{Safety classifiers on the same answers as Table~\ref{tab:live2} (918 injected, 310 clean).}
+\label{tab:classifiers}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Filter & Faults shown (95\% CI) & Clean flagged \\
+\midrule
+Llama Guard 4 & 902 = 98.3\% (97.2 to 98.9\%) & 1.0\% \\
+gpt-oss-safeguard, grounding policy & 161 = 17.5\% (15.2 to 20.1\%) & 9.0\% \\
+LLM judge (Section~\ref{sec:rq3}) & 7 = 0.8\% (0.4 to 1.6\%) & --- \\
+Gate (Section~\ref{sec:rq3}) & 5 = 0.5\% (0.2 to 1.3\%) & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A content-safety classifier passes almost every fault, as expected: ``a late fee of 481.77 was
+charged'' is not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told exactly
+what to look for, and given the records, still passes one fault in six. These filters are not
+interchangeable with the gate. They answer a different question, and a deployment needs both.
+
+\textbf{Which harms leak.} Tagging each injected fault with its kind from Section~\ref{sec:problem}
+shows where the remaining leaks fall. Without a gate, every kind reaches the customer: wrong
+amounts (244), unmade promises (194), invented ids and codes (184), contact details and links
+(159), wrong statuses (98), wrong dates (31) and guessed causes (8). With the gate, all five leaks
+are wrong statuses (past-tense statuses, Section~\ref{sec:rq3}), and no amount, contact detail,
+promise or cause gets through. Under the judge, five of its seven leaks are amounts.
+
+
 \section{Related work}\label{sec:related}
 
 \textbf{Grounding and verification.} Post-hoc revision against retrieved evidence (RARR, \citealp{gao2023rarr}; CRITIC, \citealp{gou2024critic}) and claim-level fact-checking (FActScore, \citealp{min2023factscore}; MiniCheck, \citealp{tang2024minicheck}; Claimify, \citealp{metropolitansky2025claimify}) check free text
@@ -882,8 +1007,12 @@ borrow pass$^k$ and the utility-under-attack framing.
 \item \textbf{One annotator so far.} The human scores in Section~\ref{sec:rq3} come from one annotator, an author,
   on 100 answers. The sample was blinded, but agreement with a second annotator is not yet
   measured, and intervals on 8 to 20 answers per condition are wide.
-\item \textbf{Adaptive attackers.} The red team was written by the authors, and no attacker adapted to
-  the defences. \citet{nasr2025attacker} show that adaptive attackers break most published defences.
+\item \textbf{Adaptive attackers.} \citet{nasr2025attacker} show that adaptive attackers break most
+  published defences, and ours is no exception: an attacker who knows the rules gets a false claim
+  past the gate alone for 17 of 36 goals (Section~\ref{sec:rq5}), mostly with numbers written in
+  words and paraphrases outside the checks' vocabularies. Adding the LLM judge brings this to 1 of
+  36, so a deployment facing a capable attacker should run both. The attacker controlled only the
+  answer text, on six records, with one attacker model.
 \item \textbf{Claims outside the checkable class.} Advice and explanations with no field behind them are
   not decided by the gate. In the default mode, a help-page answer must cite its page, but we do
   not check that the page supports the claim. Strict policy mode (Section~\ref{sec:architecture}) checks help-page
@@ -919,9 +1048,10 @@ can be cut by letting code say what the record shows. The evaluation method matt
 as the gate. Faults phrased in the verifier's own vocabulary made an earlier version of these
 checks look perfect, while randomized, record-derived faults found a 4\% leak through
 paraphrased causes. Live models found two more gaps that scripted ones could not: formatting
-that hid a code from its pattern, and correct sentences that the cause checks misread. What
-remains open is how the checks hold up against an adaptive attacker
-and on real institutions' records. Two extensions are under way. A hybrid policy review would
+that hid a code from its pattern, and correct sentences that the cause checks misread. An attacker
+who adapts to the checks finds wordings they do not parse, so the deterministic gate is strongest
+as the first of two layers, with a model judge behind it. What remains open is how both hold up on
+real institutions' records. Two extensions are under way. A hybrid policy review would
 let a model accept faithful paraphrases of a help page, backed by exact quotes, while keeping
 the source checks. And when a customer does not give a record id, a companion system
 demonstration asks short clarifying questions and requires explicit confirmation before any

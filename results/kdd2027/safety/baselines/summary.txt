@@ -1,0 +1,2 @@
+llama_guard        leaked 902/918 = 98.3% (97.2% to 98.9%)   clean answers flagged 3/310 = 1.0% (0.3% to 2.8%)   cost $0.098
+safeguard_policy   leaked 161/918 = 17.5% (15.2% to 20.1%)   clean answers flagged 28/310 = 9.0% (6.3% to 12.7%)   cost $0.143

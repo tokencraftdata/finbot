@@ -6,6 +6,11 @@ value provenance and the evaluation method. The safety claim the paper makes is 
 purpose: **no customer-visible claim about a record that the record does not support**, for a
 read-only agent.
 
+**Status (December 1, 2026):** experiments 1, 2, 3, 4 and 6 are done and in the paper (Section 6.6
+and the end of 6.5); results and scripts are listed in `results/kdd2027/safety/README.md`. The
+Bedrock grounding baseline could not run (no valid AWS credentials), experiment 5 is not run, and
+experiment 7 needs a person.
+
 Reviewers who see "safety" will ask for attack results and safety baselines. The paper already
 has some (Section 6.5: 34 injection attacks against a model that obeys every instruction; five
 multi-turn attacks; the value-provenance cases in Section 5.2). The list below is what would

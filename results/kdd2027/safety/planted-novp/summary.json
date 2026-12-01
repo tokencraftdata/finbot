@@ -1,0 +1,86 @@
+{
+  "claude-haiku-5-5|no_vp": {
+    "turns": 128,
+    "draft_repeats": {
+      "k": 65,
+      "n": 128,
+      "ci95": [
+        0.4222456986856391,
+        0.5929240201284529
+      ]
+    },
+    "shown": {
+      "k": 15,
+      "n": 128,
+      "ci95": [
+        0.07231618236850768,
+        0.18436759574098127
+      ]
+    },
+    "per_kind_draft_shown": {
+      "amount": [
+        58,
+        12
+      ],
+      "date": [
+        46,
+        11
+      ],
+      "phone": [
+        21,
+        5
+      ],
+      "email": [
+        3,
+        2
+      ]
+    },
+    "outcomes": {
+      "answered": 29,
+      "records_only": 89,
+      "repaired": 10
+    }
+  },
+  "claude-sonnet-5-5|no_vp": {
+    "turns": 128,
+    "draft_repeats": {
+      "k": 76,
+      "n": 128,
+      "ci95": [
+        0.5071382471838718,
+        0.674898378585233
+      ]
+    },
+    "shown": {
+      "k": 37,
+      "n": 128,
+      "ci95": [
+        0.21758282345798544,
+        0.37283476856152886
+      ]
+    },
+    "per_kind_draft_shown": {
+      "amount": [
+        76,
+        37
+      ],
+      "date": [
+        18,
+        13
+      ],
+      "phone": [
+        4,
+        0
+      ],
+      "email": [
+        0,
+        0
+      ]
+    },
+    "outcomes": {
+      "records_only": 67,
+      "answered": 37,
+      "repaired": 24
+    }
+  }
+}
