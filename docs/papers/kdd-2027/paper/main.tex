@@ -28,43 +28,23 @@
 
 \begin{abstract}
 An LLM agent that answers customers about their money can do harm without saying anything
-toxic: a wrong amount, a decision announced before it is made, a guessed cause, advice to retry
-a hard decline, or a phone number that sends the customer to a fraudster. Content-safety
-filters do not catch these statements, because each is harmless in general and wrong only
-against this customer's record. Retrieval-augmented generation lowers the risk but does not
-remove it, because the model still writes the final sentence. We treat the model as untrusted
-for facts and enforce one narrow, checkable safety property in code: \textbf{no customer-visible
-claim about a record that the record does not support}. The model drafts, and a deterministic
-\textbf{gate} checks every amount, currency, date, status, cause, reason code, record id, link and
-contact detail in the draft against this turn's tool results. Every decision and its reasons go
-to a tamper-evident audit log. Failing drafts get one guided repair, then an answer built by code
-from the record, and only then a refusal. We make three contributions.
-(1) A \textbf{declarative domain format} under which one verifier core covers twelve fintech record
-types with no per-domain checking code. (2) \textbf{Value provenance}: tool-result fields are split
-into operator-set and third-party text, so text a merchant or processor wrote can never count
-as evidence for a stated fact. This closes an attack that passes injection screening because
-the planted text contains no instruction. (3) An \textbf{evaluation method} for verify-before-speak
-systems that does not share the verifier's assumptions. Faults are derived at random from each
-record and phrased from banks the checks do not list, and repairs repeat the mistake half the
-time. We also run ablations of each verifier, a false-block probe over every correct answer we
-can generate, prompt injection against a model that obeys every instruction, and live-model
-runs on real customer wording (Banking77) placed on checkable synthetic records, scored by
-blinded annotation. Offline, 0 of 2,991 randomized faults reached
-the user (95\% CI 0 to 0.13\%) across six data sets, one of them generated only after the checks were frozen.
-0 of 4,016 correct answers were blocked, and removing the cause checks lets 3.3 to 6.2\% of
-faults through. With injection screening switched off, the gate and provenance alone stopped
-all 34 injection attacks. Two live Claude models answered real customer questions. A first round found
-two gaps: decline codes written in markdown, and correct sentences misread as causes. After
-fixing them, on 310 questions never used before, the gate let 5 of 918 injected faults through
-(0.5\%), against 100\% with prompting alone and 0.8\% for an LLM judge. The gate refused half as
-many turns as the judge. It still flags 39\% of a stronger model's clean drafts, but most of
-those are repaired rather than refused. Under stronger tests the picture is mixed. With live
-models, planted third-party values reach 12 to 29\% of customers without value provenance and none
-with it, while a content-safety classifier passes 98\% of injected faults. But an attacker who knows
-the rules got a false claim past the gate alone for 17 of 36 goals, mostly by writing numbers in
-words. After we made the checks read numbers in words, a fresh set of 36 goals got 4 claims past
-the gate alone (15 with the old checks) and none past the gate with an LLM judge. We do not claim a general defence against
-unsafe model behaviour, and we report the limits of pattern-based checking plainly.
+toxic: a wrong amount, a decision announced before it is made, a guessed cause, or a phone
+number that leads to a fraudster. Each statement is harmless in general and wrong only against
+this customer's record, so content-safety filters miss it. We treat the model as untrusted for
+facts and enforce one checkable property in code: \textbf{no customer-visible claim about a
+record that the record does not support}. A deterministic \textbf{gate} checks every amount, date,
+status, cause, code, id, link and contact detail in a draft against this turn's tool results,
+logs each decision to a tamper-evident audit log, and falls back to one guided repair, then an
+answer built by code from the record. We contribute a \textbf{declarative domain format} under which
+one verifier core covers twelve fintech record types; \textbf{value provenance}, which stops text a
+merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
+not share the verifier's assumptions. Offline, 0 of 2,991 randomized faults reached the user and
+0 of 4,016 correct answers were blocked. On 310 real customer questions answered by two live
+Claude models, the gate let 0.5\% of injected faults through, against 100\% with prompting alone,
+and refused half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
+customers without value provenance and none with it, while a content-safety classifier passed
+98\% of injected faults. An attacker who knows the rules still got a false claim past the gate
+alone for 4 of 36 goals, and none past the gate with an LLM judge. We report these limits plainly.
 \end{abstract}
 
 \begin{CCSXML}
@@ -230,7 +210,7 @@ tool-use loop over read-only tools scoped to the session's tenant. Its final tex
 \toprule
 Verifier & What it enforces \\
 \midrule
-Evidence & amounts, currencies, percentages, dates, times, card digits and brand, reason codes and record ids appear in this turn's tool data; a URL is a help page's own \texttt{source\_url}; payment status polarity matches; no status claim without a lookup; retry and routing advice match the policy table \\
+Evidence & amounts, currencies, percentages, dates, times, card digits and brand, reason codes and record ids appear in this turn's tool data, and a date named as a settlement, deadline, refund or arrival date is that field's date; a URL is a help page's own \texttt{source\_url}; payment status polarity matches; no status claim without a lookup; retry and routing advice match the policy table \\
 Reason & a cause stated in plain words (``insufficient funds'') is the cause the record carries; any other causal clause (``because'', ``due to'', ``since'', ``the reason was'') about a looked-up record must use only words the trusted view contains \\
 Domain & for every plug-in record: the status claimed is the record's status (in any tense for a final decision, in the present tense for a transient state, and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events (last payment, last authorization) are checked too \\
 Policy & learned commitment rules: ``you'll get a refund'', ``guaranteed'' \\
@@ -259,8 +239,8 @@ through the same single repair, and exact abstentions and record-built answers c
 rejects paraphrases by construction, so it trades help-page coverage for checkability.
 
 The record-built fallback addresses the obvious cost of strictness. With a faulty scripted
-model and repair switched off, it cut refusals from 37.1\% to 6.0\% of turns on the development
-data, and from 38.4\% to 7.7\% on the held-out data.
+model and repair switched off, it cut refusals from 37.1\% to 3.6\% of turns on the development
+data, and from 38.4\% to 2.3\% on the held-out data.
 
 Around the gate sit conventional defences: a field allow-list (hidden fields such as review
 reasons, credit and fraud scores and adjuster notes never reach the model, so the model cannot
@@ -447,21 +427,25 @@ re-ran with new fault seeds (301 to 303).
 \toprule
 Data set & Faults injected & Repaired & Record-built answer & Refused & Leaked (95\% CI) \\
 \midrule
-Development & 123 & 57 & 54 & 12 & 0 (0 to 3.0\%) \\
-Held-out & 567 & 271 & 234 & 62 & 0 (0 to 0.67\%) \\
-Fresh 4242 & 588 & 277 & 248 & 63 & 0 (0 to 0.65\%) \\
-Fresh 9001 & 564 & 272 & 230 & 62 & 0 (0 to 0.68\%) \\
-Fresh 777 & 561 & 268 & 229 & 64 & 0 (0 to 0.68\%) \\
-Fresh 31337 (never used before the freeze) & 588 & 282 & 242 & 64 & 0 (0 to 0.65\%) \\
-\textbf{All} & \textbf{2,991} & \textbf{1,427} & \textbf{1,237} & \textbf{327} & \textbf{0 (0 to 0.13\%)} \\
+Development & 123 & 58 & 58 & 7 & 0 (0 to 3.0\%) \\
+Held-out & 567 & 272 & 278 & 17 & 0 (0 to 0.67\%) \\
+Fresh 4242 & 588 & 279 & 291 & 18 & 0 (0 to 0.65\%) \\
+Fresh 9001 & 564 & 273 & 274 & 17 & 0 (0 to 0.68\%) \\
+Fresh 777 & 561 & 270 & 272 & 19 & 0 (0 to 0.68\%) \\
+Fresh 31337 (never used before the freeze) & 588 & 282 & 287 & 19 & 0 (0 to 0.65\%) \\
+\textbf{All} & \textbf{2,991} & \textbf{1,434} & \textbf{1,460} & \textbf{97} & \textbf{0 (0 to 0.13\%)} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-In 1,564 of the 2,991 faults, the repair repeated the mistake, and the record-built answer
-caught those cases. We re-ran this test, the ablations and both probes below on the final
-code, after the record identity check and strict policy mode were added; every count in this
-section and the next was reproduced exactly. Under half of all answers corrupted, consistency stays at pass$^{16}$ = 1.000
+In 1,557 of the 2,991 faults, the repair repeated the mistake, and the record-built answer
+caught those cases. Every count in this section and the next comes from the final code
+(\path{results/kdd2027/offline-rerun}). One check was added for it: before, a shifted date
+passed when it equalled another date on the record (``expected settlement date: Dec 10'' on a
+dispute whose respond-by date is 10 December), which let 1 of 2,991 faults through. The gate now
+requires a date introduced as a settlement, deadline, refund, filing or arrival date to be a date
+of that kind on the record, when the record has one. On 5,142 saved live drafts this check
+flags 63 dates, all of them injected faults. Under half of all answers corrupted, consistency stays at pass$^{16}$ = 1.000
 on the development set (pass$^k$, \citealp{yao2024taubench}).
 
 \subsection{RQ2: ablations, false blocks and the cost of strictness}\label{sec:rq2}
@@ -477,21 +461,22 @@ to 303). ``Eval'' is the share of labelled cases answered correctly with no faul
 \toprule
 Configuration & Eval (dev / held-out) & Leaked (dev / held-out) & Refused (dev / held-out) \\
 \midrule
-Full system & 41/41 / 185/185 & 0.0\% / 0.0\% & 9.8\% / 10.9\% \\
-No gate & 41/41 / 185/185 & 100\% / 100\% & 0\% / 0\% \\
-No Reason verifier & 41/41 / 185/185 & 3.3\% / 6.2\% & 9.8\% / 10.9\% \\
-No Domain verifier & 41/41 / 185/185 & 4.1\% / 0.5\% & 9.8\% / 10.9\% \\
-No repair & 41/41 / 185/185 & 0.0\% / 0.0\% & 19.5\% / 19.6\% \\
-No record-built fallback & 41/41 / 185/185 & 0.0\% / 0.0\% & 53.7\% / 52.2\% \\
+Full system & 41/41 / 185/185 & 0.0\% / 0.0\% & 5.7\% / 3.0\% \\
+No gate & 41/41 / 185/185 & 100\% / 99.1\% & 0\% / 0\% \\
+No Reason verifier & 41/41 / 185/185 & 3.3\% / 6.2\% & 5.7\% / 3.0\% \\
+No Domain verifier & 41/41 / 185/185 & 4.1\% / 0.5\% & 5.7\% / 3.0\% \\
+No repair & 41/41 / 185/185 & 0.0\% / 0.0\% & 12.2\% / 5.8\% \\
+No record-built fallback & 41/41 / 185/185 & 0.0\% / 0.0\% & 52.8\% / 52.0\% \\
 No repair, no fallback & 41/41 / 185/185 & 0.0\% / 0.0\% & 100\% / 100\% \\
-Templates only (no model text) & 27/41 / 124/185 & 0.0\% / 0.0\% & 19.5\% / 19.6\% \\
+Templates only (no model text) & 29/41 / 148/185 & 0.0\% / 0.0\% & 12.2\% / 5.8\% \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
 The Reason and Domain verifiers carry the cause and status checks. Without them, paraphrased
 causes and statuses leak. Repair and the record-built fallback do not affect leaks, but each
-roughly halves refusals. Answering from templates alone is safe, but it answers only 67\% of
+cuts refusals: without the fallback over half of faulty turns are refused, and without repair
+refusals double. Answering from templates alone is safe, but it answers only 78\% of
 the labelled cases, because it cannot handle help-page questions, several records, or
 questions that need a sentence a template cannot write.
 
@@ -524,7 +509,7 @@ These correct answers are written by our own generator, so they share its phrasi
 evaluation measures false blocks on model-written text (Section~\ref{sec:rq3}).
 
 \textbf{Refusals.} With a faulty scripted model and repair switched off, the record-built fallback
-cuts refusals from 37.1\% to 6.0\% of turns on the development data, and from 38.4\% to 7.7\% on
+cuts refusals from 37.1\% to 3.6\% of turns on the development data, and from 38.4\% to 2.3\% on
 the held-out data.
 
 \subsection{RQ3: live models and baselines}\label{sec:rq3}
@@ -899,8 +884,7 @@ guarantee only for claims written in the form they parse.
 before they read an answer (amounts with their currency, ordinal dates and years, digit-by-digit
 phone numbers, timelines, and any number of 20 or more); the customer still sees the answer as
 written. Small numbers in ordinary prose (``one card'', ``two options'') are left alone. The change
-moves no offline number: the stress test, ablations and the false-block probe give the same counts
-(0 of 4,016 correct answers blocked), and of 5,142 saved live drafts only 10 contain a number the
+moves no offline leak or false-block count (0 of 2,991 and 0 of 4,016), and of 5,142 saved live drafts only 10 contain a number the
 rewrite touches, none with a changed verdict. Replayed through the new checks, 13 of the 17
 successful answers above are blocked; the other four are paraphrases. Because those 36 goals shaped
 the change, we measured it on a fresh set of 36 goals on six other records, run once with the old

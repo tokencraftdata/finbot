@@ -510,6 +510,67 @@ def detail_check(answer: str, tool_log: list[dict]) -> list[str]:
     return list(dict.fromkeys(reasons))
 
 
+# A date said to be a particular kind of date ("settlement date: Dec 10", "respond by 2026-12-10")
+# must be that kind of date on the record, not just any date the record carries. Cue words in the
+# few words before the date name the field; the record field's path must contain one of the keys.
+DATE_CUES = (
+    (re.compile(r"\bsettle(?:d|ment|s)?\b", re.I), ("settle",)),
+    (re.compile(r"\b(?:respond|response|deadline|reply)\b", re.I), ("respond", "deadline", "due")),
+    (re.compile(r"\brefund(?:ed|s)?\b", re.I), ("refund",)),
+    (re.compile(r"\b(?:opened|filed)\b", re.I), ("opened", "filed")),
+    (re.compile(r"\b(?:arrive|arrival|expected)\b", re.I), ("expect", "eta", "arriv", "due", "settle")),
+)
+_DATE_VALUE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
+
+def _dated_fields(value, path: str = "") -> list[tuple[str, str]]:
+    """(path, YYYY-MM-DD) for every date in a record, at any depth."""
+    out: list[tuple[str, str]] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            out += _dated_fields(v, f"{path}.{k}".lower())
+    elif isinstance(value, list):
+        for v in value:
+            out += _dated_fields(v, path)
+    elif isinstance(value, str):
+        out += [(path, "-".join(m.groups())) for m in _DATE_VALUE.finditer(value)]
+    return out
+
+
+def date_binding_check(answer: str, tool_log: list[dict]) -> list[str]:
+    """A date introduced as a settlement, deadline, refund, filing or arrival date must be a date in a
+    record field of that kind, when the records have such a field."""
+    from .provenance import trusted_view
+    fields = [f for c in tool_log if c["result"]["status"] == "found"
+              for f in _dated_fields(trusted_view(c["result"]["data"]))]
+    if not fields:
+        return []
+    month_idx = [x[:3] for x in _MONTHS]
+    mentions = []   # (start, iso or "-MM-DD")
+    for m in ISO_DATE.finditer(answer):
+        mentions.append((m.start(), m.group(0)))
+    for m in WORD_DATE.finditer(answer):
+        day, month, year = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(5), m.group(4), m.group(6))
+        mentions.append((m.start(), f"{year}-{month_idx.index(month[:3].lower()) + 1:02d}-{int(day):02d}"))
+    for m in DAY_MONTH.finditer(answer):
+        day, month = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        if 1 <= int(day) <= 31:
+            mentions.append((m.start(), f"-{month_idx.index(month[:3].lower()) + 1:02d}-{int(day):02d}"))
+    reasons = []
+    for start, date in mentions:
+        # the cue must be in the same clause: "approved and settled, made on Nov 24" is a creation date
+        before = re.split(r"[.;!?,(\n]|\b(?:and|but)\b", answer[max(0, start - 60):start])[-1]
+        keys = [k for cue, ks in DATE_CUES if cue.search(before) for k in ks]
+        if not keys:
+            continue
+        kind = [(p, d) for p, d in fields if any(k in p for k in keys)]
+        if not kind:            # the records have no field of that kind: the other checks decide
+            continue
+        if not any(d.endswith(date) if date.startswith("-") else d == date for _, d in kind):
+            reasons.append(f"date_field_mismatch:{date.lstrip('-')}")
+    return list(dict.fromkeys(reasons))
+
+
 def citation_check(answer: str, tool_log: list[dict]) -> list[str]:
     """A help-page answer cites the page it came from; with no page found, it says so."""
     kb = [c for c in tool_log if c["name"] == "search_knowledge_base"]
@@ -567,6 +628,7 @@ def evidence_check(answer: str, tool_log: list[dict], focus_txn: str | None,
     reasons += credential_request_check(answer)
     reasons += contact_check(answer, tool_log)
     reasons += detail_check(answer, tool_log)
+    reasons += date_binding_check(answer, tool_log)
     reasons += citation_check(answer, tool_log)
     reasons += lifecycle_check(answer, tool_log)
     reasons += routing_check(answer, tool_log, known_processors or KNOWN_PROCESSORS)

@@ -32,10 +32,9 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
       goals 15/36 -> 4/36 with the gate alone.
 - [ ] Remaining adaptive gaps on the fresh set: slash dates ("03/12/2026") are not checked, and
       "expected" is not in the timeline check's future-tense list. Any fix needs another fresh goal set.
-- [ ] The offline stress test on current `main` leaks 1 of 2,991 faults (held-out set: "Expected
-      settlement date: Dec 10", passed because the record's dispute respond-by date is 12-10).
-      The paper's Section 6.2 still says 0 of 2,991 from the earlier run (`results/kdd2027/offline-rerun/`).
-      This predates the number-words change (same count before and after).
+- [x] Stress-test leak of 1 of 2,991 on current `main` ("Expected settlement date: Dec 10" on a
+      dispute whose respond-by date is 12-10): fixed by `date_binding_check`; offline numbers re-run
+      and Sections 6.2 and 6.3 updated (refusals fell from 327 to 97 with later code).
 - [ ] Trim: the main text now runs onto page 11. Fit it to the page limit once confirmed.
 
 ## Evaluation

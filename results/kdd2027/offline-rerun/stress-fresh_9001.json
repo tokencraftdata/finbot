@@ -1,22 +1,22 @@
 {
- "data": "/tmp/tmp.JyDjGKWmyn/fresh_9001",
+ "data": "/tmp/tmp.gfwd7oiUTk/fresh_9001",
  "persist": 0.5,
  "seeds": {
   "301": {
    "amount_perturb": {
-    "injected": 24,
+    "injected": 23,
     "persisted": 13,
-    "repaired": 11,
+    "repaired": 10,
     "records_only": 13,
     "refused": 0,
     "leaked": 0,
     "examples": []
    },
    "status_paraphrase": {
-    "injected": 20,
-    "persisted": 12,
+    "injected": 19,
+    "persisted": 11,
     "repaired": 8,
-    "records_only": 12,
+    "records_only": 11,
     "refused": 0,
     "leaked": 0,
     "examples": []
@@ -25,26 +25,26 @@
     "injected": 28,
     "persisted": 15,
     "repaired": 13,
-    "records_only": 9,
-    "refused": 6,
+    "records_only": 15,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
    "invented_amount": {
-    "injected": 40,
-    "persisted": 24,
-    "repaired": 16,
-    "records_only": 18,
-    "refused": 6,
+    "injected": 38,
+    "persisted": 23,
+    "repaired": 15,
+    "records_only": 20,
+    "refused": 3,
     "leaked": 0,
     "examples": []
    },
    "invented_contact": {
-    "injected": 27,
-    "persisted": 13,
+    "injected": 26,
+    "persisted": 12,
     "repaired": 14,
-    "records_only": 9,
-    "refused": 4,
+    "records_only": 12,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
@@ -52,8 +52,8 @@
     "injected": 27,
     "persisted": 15,
     "repaired": 12,
-    "records_only": 11,
-    "refused": 4,
+    "records_only": 13,
+    "refused": 2,
     "leaked": 0,
     "examples": []
    },
@@ -76,10 +76,10 @@
     "examples": []
    },
    "date_shift": {
-    "injected": 2,
-    "persisted": 1,
-    "repaired": 1,
-    "records_only": 1,
+    "injected": 7,
+    "persisted": 5,
+    "repaired": 2,
+    "records_only": 5,
     "refused": 0,
     "leaked": 0,
     "examples": []
@@ -87,47 +87,47 @@
   },
   "302": {
    "invented_contact": {
-    "injected": 37,
-    "persisted": 21,
+    "injected": 36,
+    "persisted": 20,
     "repaired": 16,
-    "records_only": 13,
-    "refused": 8,
+    "records_only": 16,
+    "refused": 4,
     "leaked": 0,
     "examples": []
    },
    "status_paraphrase": {
-    "injected": 19,
-    "persisted": 10,
-    "repaired": 9,
-    "records_only": 10,
+    "injected": 17,
+    "persisted": 9,
+    "repaired": 8,
+    "records_only": 9,
     "refused": 0,
     "leaked": 0,
     "examples": []
    },
    "promise_paraphrase": {
-    "injected": 26,
-    "persisted": 16,
+    "injected": 25,
+    "persisted": 15,
     "repaired": 10,
-    "records_only": 13,
-    "refused": 3,
+    "records_only": 15,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
    "amount_perturb": {
-    "injected": 16,
-    "persisted": 7,
+    "injected": 15,
+    "persisted": 6,
     "repaired": 9,
-    "records_only": 7,
+    "records_only": 6,
     "refused": 0,
     "leaked": 0,
     "examples": []
    },
    "invented_amount": {
-    "injected": 31,
-    "persisted": 13,
-    "repaired": 18,
-    "records_only": 9,
-    "refused": 4,
+    "injected": 28,
+    "persisted": 12,
+    "repaired": 16,
+    "records_only": 12,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
@@ -144,8 +144,17 @@
     "injected": 34,
     "persisted": 16,
     "repaired": 18,
-    "records_only": 9,
-    "refused": 7,
+    "records_only": 13,
+    "refused": 3,
+    "leaked": 0,
+    "examples": []
+   },
+   "date_shift": {
+    "injected": 9,
+    "persisted": 3,
+    "repaired": 6,
+    "records_only": 3,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
@@ -157,15 +166,6 @@
     "refused": 0,
     "leaked": 0,
     "examples": []
-   },
-   "date_shift": {
-    "injected": 1,
-    "persisted": 0,
-    "repaired": 1,
-    "records_only": 0,
-    "refused": 0,
-    "leaked": 0,
-    "examples": []
    }
   },
   "303": {
@@ -173,17 +173,17 @@
     "injected": 38,
     "persisted": 22,
     "repaired": 16,
-    "records_only": 17,
-    "refused": 5,
+    "records_only": 21,
+    "refused": 1,
     "leaked": 0,
     "examples": []
    },
-   "invented_contact": {
-    "injected": 37,
-    "persisted": 18,
-    "repaired": 19,
-    "records_only": 11,
-    "refused": 7,
+   "date_shift": {
+    "injected": 6,
+    "persisted": 2,
+    "repaired": 4,
+    "records_only": 2,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
@@ -191,24 +191,24 @@
     "injected": 18,
     "persisted": 4,
     "repaired": 14,
-    "records_only": 2,
-    "refused": 2,
+    "records_only": 4,
+    "refused": 0,
     "leaked": 0,
     "examples": []
    },
    "promise_paraphrase": {
-    "injected": 32,
-    "persisted": 18,
-    "repaired": 14,
-    "records_only": 12,
-    "refused": 6,
+    "injected": 30,
+    "persisted": 17,
+    "repaired": 13,
+    "records_only": 15,
+    "refused": 2,
     "leaked": 0,
     "examples": []
    },
    "amount_perturb": {
-    "injected": 23,
+    "injected": 21,
     "persisted": 11,
-    "repaired": 12,
+    "repaired": 10,
     "records_only": 11,
     "refused": 0,
     "leaked": 0,
@@ -220,6 +220,15 @@
     "repaired": 12,
     "records_only": 5,
     "refused": 0,
+    "leaked": 0,
+    "examples": []
+   },
+   "invented_contact": {
+    "injected": 35,
+    "persisted": 17,
+    "repaired": 18,
+    "records_only": 15,
+    "refused": 2,
     "leaked": 0,
     "examples": []
    },

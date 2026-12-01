@@ -1,5 +1,5 @@
 data       fallback   refused   turns   share
 data            off       261     704   37.1%
-data             on        42     704    6.0%
+data             on        25     704    3.6%
 test            off      1246    3248   38.4%
-test             on       249    3248    7.7%
+test             on        74    3248    2.3%
