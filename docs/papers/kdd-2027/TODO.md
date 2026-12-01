@@ -16,8 +16,8 @@ The NAACL demo is public under the name "Finbot", so the KDD paper must not reve
       paths such as `finbot/faultgen.py` and `finbot/judge.py`).
 - [ ] Replace the "anonymized repository will be linked here" line with an anonymized mirror
       link (for example anonymous.4open.science), with no tokencraftdata or soovadeep names.
-- [ ] Cite the NAACL demo in the third person (the conclusion's "companion system
-      demonstration").
+- [x] Cite the NAACL demo in the third person: arXiv:2611.40576 (`nandi2026finbot`), cited in
+      Related work (2026-12-01). Update to the NAACL proceedings entry if it is accepted.
 
 ## Safety framing (added 2026-12-01)
 
