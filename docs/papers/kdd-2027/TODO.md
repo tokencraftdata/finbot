@@ -19,6 +19,16 @@ The NAACL demo is public under the name "Finbot", so the KDD paper must not reve
 - [ ] Cite the NAACL demo in the third person (the conclusion's "companion system
       demonstration").
 
+## Safety framing (added 2026-12-01)
+
+The title, abstract and introduction now frame the paper around the safety of LLM agents in
+financial support; the contributions are unchanged. `safety-experiments.md` lists the experiments
+that would back the safety claim (adaptive attacker, planted values at scale, safety-layer
+baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks).
+
+- [ ] Run the must-have experiments in `safety-experiments.md` (1, 2, 3) and add them to Section 6.
+- [ ] Once they exist, update the Limitations ("Adaptive attackers") and the Conclusion to match.
+
 ## Evaluation
 
 - [ ] Second annotator on at least 50 of the 100 blinded second-round answers
