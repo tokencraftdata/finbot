@@ -17,7 +17,8 @@ def test_past_trial_without_history_is_flagged():
 
 def test_past_trial_with_history_passes():
     data = {**ACTIVE, "last_invoice": {"status": "paid", "note": "first invoice after trialing ended"}}
-    assert not any(r.startswith("past_status_unsupported") for r in domain_check("Your subscription was on trial.", _log(data)))
+    reasons = domain_check("Your subscription was on trial.", _log(data))
+    assert not any(r.startswith("past_status_unsupported") for r in reasons)
 
 
 def test_current_status_in_past_tense_passes():

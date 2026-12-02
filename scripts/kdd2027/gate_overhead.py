@@ -15,9 +15,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 os.environ.setdefault("FINBOT_LLM_PROVIDER", "fake")
 
 from finbot import auditlog  # noqa: E402
-from finbot.evalstats import percentile  # noqa: E402
 from finbot.app import build  # noqa: E402
 from finbot.config import Settings  # noqa: E402
+from finbot.evalstats import percentile  # noqa: E402
 from finbot.numberwords import to_digits  # noqa: E402
 
 

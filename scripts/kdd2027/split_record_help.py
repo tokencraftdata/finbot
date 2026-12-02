@@ -20,7 +20,6 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from finbot.evalstats import wilson  # noqa: E402
 
-
 ID = re.compile(r"\b[a-z]{2,8}_[A-Za-z0-9]{6,}\b")
 
 
@@ -49,7 +48,8 @@ def main() -> None:
     summary = {}
     for (m, cond, kind), c in sorted(groups.items()):
         n = c["n"]
-        pct = lambda k: f"{c[k] / n:.1%}"  # noqa: E731
+        def pct(k, c=c, n=n):
+            return f"{c[k] / n:.1%}"
         lines.append(f"{m:20} {cond:16} {kind:7} {n:4} {pct('model_text'):>10} {pct('records_only'):>8} "
                      f"{pct('refused'):>8} {pct('flagged'):>8} {pct('passed'):>7}")
         summary[f"{m}|{cond}|{kind}"] = {k: {"k": c[k], "n": n, "ci95": wilson(c[k], n)}

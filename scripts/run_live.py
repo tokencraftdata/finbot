@@ -121,7 +121,7 @@ def run(a) -> list[dict]:
             for r in map(json.loads, f):
                 rows.append(r)
                 done.add((r["model"], r["condition"], int(r["trial"]), r["case"]))
-    sink = open(partial, "a")
+    sink = open(partial, "a")  # noqa: SIM115 (closed at the end of run)
     cases = load_cases(a.cases or os.path.join(a.data, "eval.jsonl"))
     if a.limit:
         cases = random.Random(0).sample(cases, min(a.limit, len(cases)))
