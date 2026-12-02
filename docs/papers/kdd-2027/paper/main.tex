@@ -712,7 +712,8 @@ A content-safety classifier passes almost every fault: ``a late fee of 481.77 wa
 not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told exactly what to
 look for, and given the records, still passes one fault in six. A grounding model catches every
 sampled fault but would block three in four clean answers, because most answers also say things no
-record states (``a hold usually drops off in a few days''); the gate blocks a quarter, and repairs
+record states (``I can't lift the block myself because I only have read access'', ``\pounds 1
+charges are sometimes small account fees''); the gate blocks a quarter, and repairs
 or rebuilds them rather than refusing. Tagging each injected fault in the final-code run with its
 kind shows where harm goes: without a gate every kind reaches the customer (wrong amounts 233,
 unmade promises 188, invented ids and codes 179, contact details and links 156, wrong statuses 84,
