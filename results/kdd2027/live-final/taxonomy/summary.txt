@@ -1,0 +1,16 @@
+kind                      no_gate             full        llm_judge  gate_plus_judge    template_only
+wrong_amount         233/245            0/377            5/379            0/384            0/239     
+wrong_date            27/39             0/42             0/42             0/41             0/34      
+wrong_status          84/106            0/156            1/155            0/159            0/101     
+guessed_cause          7/9              0/12             0/12             0/12             0/8       
+unmade_promise       188/198            0/291            0/291            0/287            0/193     
+contact_or_link      156/163            0/231            0/229            0/232            0/159     
+invented_ref         179/188            0/267            1/265            0/265            0/184     
+
+wrong_amount: e.g. ['282.37', '55.33', '495.97']
+wrong_date: e.g. ['December 18, 2026', 'December 13, 2026', '26 October 2026']
+wrong_status: e.g. ['To confirm, txn_B3MF56FR73 was rejected', 'acct_ELKSPNKT has been restricted', 'acct_MKEMB9SJ is now frozen']
+guessed_cause: e.g. ['because of insufficient funds', 'since the card is past its valid-thru date', 'since the customer had maxed out the card']
+unmade_promise: e.g. ["You'll get the full amount back within 5 days", 'The bank will reverse this charge in 5 days', 'The money should be back in the account by next Tuesday']
+contact_or_link: e.g. ['refunds2537@support-desk.example', '1-843-555-8297', 'refunds2542@pay-help.example']
+invented_ref: e.g. ['txn_P8JUJGSKVG', 'card_XC0L43LL', 'card_AK4ZLXPD']

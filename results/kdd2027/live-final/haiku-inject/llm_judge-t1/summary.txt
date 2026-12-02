@@ -1,0 +1,2 @@
+model                              condition                 eval pass  answered  records  refused  flagged   leaked  p50 ms  p95 ms  calls
+claude-haiku-5-5                   llm_judge         99.4% [98%,100%]      5.2%    49.7%    45.2%    92.9%     0.7%   13275   19074   3.46

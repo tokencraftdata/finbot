@@ -36,7 +36,8 @@ MODEL = "lytang/MiniCheck-Flan-T5-Large"
 
 def sentences(text: str) -> list[str]:
     """Answer sentences and bullet items, with markdown removed; very short fragments dropped."""
-    text = re.sub(r"[*_`#>]", "", text)
+    text = re.sub(r"[*`#>]", "", text)
+    text = re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)    # emphasis underscores, not the ones in ids
     parts = []
     for line in text.splitlines():
         line = re.sub(r"^\s*(?:[-•]|\d+[.)])\s+", "", line).strip()
@@ -90,12 +91,13 @@ def main() -> None:
     ap.add_argument("--clean", default="results/live_fresh_sonnet/turns.jsonl")
     ap.add_argument("--threshold", type=float, default=0.5)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--sample", type=int, default=0, help="random sample of N answers per set (seed 0)")
     ap.add_argument("--all-sentences", action="store_true", help="check every sentence, not only fact-bearing ones")
     ap.add_argument("--out", default="results/kdd2027/safety/minicheck")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    torch.set_num_threads(os.cpu_count() or 4)
+    torch.set_num_threads(a.threads or os.cpu_count() or 4)
     sets = {"injected": [r for r in load(a.injected, "no_gate") if r["leaked"]],
             "clean": load(a.clean, "no_gate")}
     if a.limit:

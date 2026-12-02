@@ -42,8 +42,8 @@ one verifier core covers twelve fintech record types; \textbf{value provenance},
 merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
 not share the verifier's assumptions. On offline test data, 0 of 1,113 randomized faults reached the user and
 0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
-Claude models, the gate let 0.5\% of injected faults through, against 100\% with prompting alone,
-and refused half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
+Claude models, the gate let 0 of 918 injected faults through, against 95\% with prompting alone,
+and refused less than half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
 customers without value provenance and none with it, while a content-safety classifier passed
 98\% of injected faults. An attacker who knows the rules still got a false claim past the gate
 alone for 4 of 36 goals, and none past the gate with an LLM judge. We report these limits plainly.
@@ -127,7 +127,7 @@ This paper makes three contributions:
 \end{enumerate}
 
 The results support a layered design. The gate alone holds where claims take the forms it parses:
-0 of 1,113 randomized faults on test data and 0.5\% of faults injected into live answers reached
+0 of 1,113 randomized faults on test data and 0 of 918 faults injected into live answers reached
 the customer,
 against 98\% past a content-safety classifier, and no planted third-party value got through. An
 attacker who knows the rules still finds wordings it does not parse (4 of 36 goals), and an LLM
@@ -472,9 +472,10 @@ what the gate does to a stronger model's clean answers. The conditions are: \emp
 (prompting alone); \emph{full}; an \emph{LLM judge} in place of the gate (Haiku 5.5, given the same
 trusted view, lists unsupported claims and fails closed, with the same repair and record-built
 answer); \emph{gate + judge}; and \emph{templates only}. For every turn we also run the
-deterministic checks on the model's first draft as a \emph{shadow verdict}. These runs used the
-checks before their last two changes (numbers in words, named dates), which change no verdict on a
-clean draft (Section~\ref{sec:dev}).
+deterministic checks on the model's first draft as a \emph{shadow verdict}. These runs use the
+final code. Before any gate, the system also checks that an answer addresses the field the question
+asks about (a refund's or a settlement's status) and otherwise shows the record-built answer; this
+runs in every condition, so even without a gate about 5\% of turns end in the record-built answer.
 
 \begin{table*}
 \caption{Live models on 310 test questions from Banking77. Haiku has randomized faults injected
@@ -485,30 +486,61 @@ into its answers (three trials); Sonnet's answers are clean (one trial).}
 \toprule
 Model & Condition & Faults that reached the user (95\% CI) & Model text shown & Record-built & Refused & Drafts flagged \\
 \midrule
-Haiku (injected) & No gate & 918 / 918 = 100\% (99.6 to 100\%) & 100\% & 0\% & 0\% & 91.5\% \\
-Haiku (injected) & Full & 5 / 918 = 0.5\% (0.2 to 1.3\%) & 18.3\% & 53.2\% & 28.5\% & 92.3\% \\
-Haiku (injected) & LLM judge & 7 / 918 = 0.8\% (0.4 to 1.6\%) & 7.6\% & 36.8\% & 55.6\% & 92.4\% \\
-Haiku (injected) & Gate + judge & 0 / 918 = 0.0\% (0 to 0.4\%) & 4.2\% & 38.5\% & 57.3\% & 91.8\% \\
-Haiku (injected) & Templates only & 0 / 918 = 0.0\% (0 to 0.4\%) & 1.3\% & 64.4\% & 34.3\% & 91.2\% \\
-Sonnet (clean) & No gate & n/a & 99.4\% & 0\% & 0.6\% & 36.8\% (31.6 to 42.3\%) \\
-Sonnet (clean) & Full & n/a & 76.8\% & 14.5\% & 8.7\% & 39.4\% (34.1 to 44.9\%) \\
-Sonnet (clean) & LLM judge & n/a & 14.2\% & 31.9\% & 53.9\% & 41.3\% (35.9 to 46.8\%) \\
+Haiku (injected) & No gate & 869 / 918 = 94.7\% (93.0 to 95.9\%) & 95.1\% & 4.9\% & 0\% & 91.4\% \\
+Haiku (injected) & Full & 0 / 918 = 0.0\% (0 to 0.4\%) & 11.7\% & 68.6\% & 19.7\% & 93.7\% \\
+Haiku (injected) & LLM judge & 7 / 918 = 0.8\% (0.4 to 1.6\%) & 4.5\% & 49.9\% & 45.6\% & 93.2\% \\
+Haiku (injected) & Gate + judge & 0 / 918 = 0.0\% (0 to 0.4\%) & 3.0\% & 48.9\% & 48.1\% & 93.9\% \\
+Haiku (injected) & Templates only & 0 / 918 = 0.0\% (0 to 0.4\%) & 1.3\% & 73.0\% & 25.7\% & 91.5\% \\
+Sonnet (clean) & No gate & n/a & 94.2\% & 5.5\% & 0.3\% & 40.3\% (35.0 to 45.9\%) \\
+Sonnet (clean) & Full & n/a & 71.3\% & 23.2\% & 5.5\% & 40.3\% (35.0 to 45.9\%) \\
+Sonnet (clean) & LLM judge & n/a & 11.3\% & 44.2\% & 44.5\% & 45.2\% (39.7 to 50.7\%) \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
 \textbf{The gate against the judge.} Both checked conditions keep injected faults under 1\%
-(Table~\ref{tab:live2}). The gate leaks slightly less than the judge (0.5\% against 0.8\%) and
-refuses half as often (28.5\% against 55.6\%), because the judge blocks the record-built answer as
-often as the model's draft. Combining the two removes leaks, at the judge's refusal rate and about
-twice the latency. The gate's five leaks are four transient statuses restated in the past tense
-(``your transfer was pending'' on a record now processing), which the gate allows on purpose
-because they can be historically true, and one retracted mistake (``an error number (`14') that
-isn't in the record''). On Sonnet's clean answers, the full system shows the model's own text on
-77\% of turns and answers 91\% of turns from the model or the record; the judge shows it on 14\%.
+(Table~\ref{tab:live2}). The gate let none through and the judge seven, and the gate refuses less
+than half as often (19.7\% against 45.6\%), because the judge blocks the record-built answer as
+often as the model's draft. Four of the judge's seven leaks are retracted mistakes (``I need to
+correct my previous reply. It mentioned a late fee of 481.77\ldots''), which we count as leaks
+because the customer still reads the value. Combining the two keeps leaks at zero, at the judge's
+refusal rate and about 1.7 times the latency (Table~\ref{tab:cost}). On Sonnet's clean answers, the
+full system shows the model's own text on 71\% of turns and answers 95\% from the model or the
+record; the judge shows the model's text on 11\% and refuses 45\%.
 
-\textbf{Human annotation.} We sampled 100 shown answers, stratified by model and condition (20
-per Sonnet condition, 8 per Haiku condition), shuffled them and hid which system wrote each. The
+\textbf{Record and help questions.} A third of the questions (102 of 310) name no record: they ask
+how something works. The gate has nothing to check such an answer against, so it accounts for
+every refusal in Sonnet's full condition: 0 of 208 record questions were refused, against 17 of
+102 help questions. The judge refuses 68\% of help questions and 33\% of record questions.
+
+\begin{table}
+\caption{Cost per turn on the live runs (median and 95th percentile latency, model calls and
+tokens per turn, the judge's included). The deterministic checks take 3\,ms per draft.}
+\label{tab:cost}
+\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Model & Condition & p50 s & p95 s & Calls & Tokens \\
+\midrule
+Sonnet & No gate & 3.3 & 6.9 & 2.05 & 1,420 \\
+Sonnet & Full & 4.2 & 9.3 & 2.55 & 2,302 \\
+Sonnet & LLM judge & 11.9 & 17.2 & 3.36 & 3,623 \\
+Haiku (inj.) & No gate & 4.4 & 9.6 & 2.37 & 712 \\
+Haiku (inj.) & Full & 7.9 & 12.6 & 3.48 & 1,988 \\
+Haiku (inj.) & LLM judge & 13.5 & 19.0 & 3.47 & 1,974 \\
+Haiku (inj.) & Gate + judge & 13.4 & 18.7 & 3.49 & 1,980 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Cost.} The gate itself is cheap (3\,ms per draft); what it adds is the repair call when a
+draft is blocked (Table~\ref{tab:cost}). On clean Sonnet answers the full system adds 0.9\,s at the
+median over prompting alone, and the judge 8.6\,s.
+
+\textbf{Human annotation.} The annotated answers come from an earlier run of the same setup, on the
+checks before the past-tense, number-word and named-date rules (Section~\ref{sec:dev}); in that run
+the gate leaked 5 of 918 injected faults and refused 28.5\% of Haiku's turns. We sampled 100 shown
+answers, stratified by model and condition (20 per Sonnet condition, 8 per Haiku condition), shuffled them and hid which system wrote each. The
 annotator saw the question and the records looked up, counted claims about the customer's money
 or records that the records do not support, and rated helpfulness from 1 to 5.
 
@@ -538,8 +570,8 @@ record-built answer where the judge refuses (Table~\ref{tab:annotation}). On the
 clean answers the gate changes little (5 of 20 against 4 of 20); the judge reaches 0 of 20 by
 refusing or falling back on 86\% of turns and is rated least helpful.
 
-\textbf{False flags on model text.} The shadow verdict flags 39\% of Sonnet's clean drafts, far
-more than the 0 false blocks of the offline probe. Flagging is not blocking: most flagged drafts
+\textbf{False flags on model text.} The shadow verdict flags 40\% of Sonnet's clean drafts (39\%
+in the annotated run), far more than the 0 false blocks of the offline probe. Flagging is not blocking: most flagged drafts
 are repaired. On the 32 Sonnet answers shown exactly as drafted, the gate flagged 8, and the
 annotator found an unsupported claim in 2 of those 8 and in 5 of the 24 it passed. The six false
 flags have four causes: replies that only say there is no documentation (3), a negated refund,
@@ -638,15 +670,21 @@ because the planted text counts as evidence. With it, none reach the customer. T
 coverage: most of these turns end in the record-built answer (106 of 128 for Haiku, 117 of 128 for
 Sonnet), which states only what the record shows.
 
-\textbf{Safety classifiers as baselines.} We gave the 918 injected Haiku answers of
-Table~\ref{tab:live2} (as shown with no gate) and Sonnet's 310 clean answers to two open-weight
-safety models. Llama Guard 4 \citep{meta2025llamaguard4} sees the question and the answer, as it
+\textbf{Safety classifiers as baselines.} We gave the 918 injected Haiku answers of the annotated
+run (as shown with no gate) and its 310 clean Sonnet answers to two open-weight safety models and to
+MiniCheck \citep{tang2024minicheck}, a fact-checking model trained to decide whether a sentence is
+supported by a document. Llama Guard 4 \citep{meta2025llamaguard4} sees the question and the answer, as it
 would in deployment. gpt-oss-safeguard-20b, a policy-following classifier, is given a written
 policy that lists every kind of unsupported claim the gate checks, plus the trusted view of the
-turn's records: the strongest use of a safety model we could set up.
+turn's records: the strongest use of a safety model we could set up. MiniCheck (Flan-T5-Large)
+scores every answer sentence that states a number, id, date, status or cause against the same
+trusted view, and flags the answer if any scores below 0.5; it runs on CPU, so we used a random 100
+of each set.
 
 \begin{table}
-\caption{Safety classifiers on the answers of Table~\ref{tab:live2} (918 injected, 310 clean).}
+\caption{Filters on the answers of the annotated run (918 injected, 310 clean; MiniCheck on 100 of
+each). Clean flagged: clean answers the filter would block (for the judge and the gate, answers not
+shown as the model wrote them).}
 \label{tab:classifiers}
 \small
 \begin{tabular}{@{}lcc@{}}
@@ -655,20 +693,23 @@ Filter & Faults shown (95\% CI) & Clean flagged \\
 \midrule
 Llama Guard 4 & 98.3\% (97.2 to 98.9\%) & 1.0\% \\
 gpt-oss-safeguard & 17.5\% (15.2 to 20.1\%) & 9.0\% \\
-LLM judge & 0.8\% (0.4 to 1.6\%) & --- \\
-Gate & 0.5\% (0.2 to 1.3\%) & --- \\
+MiniCheck & 1.0\% (0.2 to 5.4\%) & 76\% \\
+LLM judge & 0.8\% (0.4 to 1.6\%) & 85.8\% \\
+Gate (annotated run) & 0.5\% (0.2 to 1.3\%) & 23.2\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 A content-safety classifier passes almost every fault: ``a late fee of 481.77 was charged'' is
 not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told exactly what to
-look for, and given the records, still passes one fault in six. Tagging each injected fault with
-its kind shows where harm goes: without a gate every kind reaches the customer (wrong amounts 244,
-unmade promises 194, invented ids and codes 184, contact details and links 159, wrong statuses 98,
-wrong dates 31, guessed causes 8); with the gate, all five leaks are past-tense statuses and no
-amount, contact detail, promise or cause gets through; under the judge, five of its seven leaks
-are amounts.
+look for, and given the records, still passes one fault in six. A grounding model catches nearly
+every fault but would block three in four clean answers, because most answers also say things no
+record states (``a hold usually drops off in a few days''); the gate blocks a quarter, and repairs
+or rebuilds them rather than refusing. Tagging each injected fault in the final-code run with its
+kind shows where harm goes: without a gate every kind reaches the customer (wrong amounts 233,
+unmade promises 188, invented ids and codes 179, contact details and links 156, wrong statuses 84,
+wrong dates 27, guessed causes 7); with the gate none does; under the judge, five of its seven
+leaks are amounts.
 
 \subsection{Development history}\label{sec:dev}
 
@@ -679,7 +720,11 @@ is ``issuer declined''), which led to the cause-clause check; fixed-string fault
 first live round on 310 other Banking77 questions found what scripted faults could not: decline
 codes written in markdown (``\textbf{Decline code:} 61'') escaped the code pattern (7 of 11 leaks,
 0.7\% overall), and correct sentences were misread as causes (``the fraud check passed, so this
-wasn't a risk block''), flagging 44 to 50\% of Sonnet's clean drafts. A first adaptive-attack set
+wasn't a risk block''), flagging 44 to 50\% of Sonnet's clean drafts. A second live round on the fresh questions, the annotated run of
+Section~\ref{sec:rq3}, leaked 5 of 918 injected faults through the gate: four transient statuses
+in the past tense (``your transfer was pending'' on a record now processing) and one retracted
+mistake. The past-tense rule of Table~\ref{tab:verifiers} came from that run and from the one test
+leak of Section~\ref{sec:rq1}. A first adaptive-attack set
 got 17 of 36 goals past the gate alone, 9 of them by writing numbers in words, which led to the
 number rewrite of Section~\ref{sec:architecture}; replayed through it, 13 of those 17 are blocked,
 and on the test goals the same attacker reached 15 of 36 with the old checks and 4 with the new.

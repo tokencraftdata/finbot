@@ -1,0 +1,3 @@
+claude-sonnet-5-5  full             n=  310 leaked -                      text 71.3% records 23.2% refused 5.5% flagged 40.3% p50 4177 p95 9254 calls 2.55 tokens 2302
+claude-sonnet-5-5  llm_judge        n=  310 leaked -                      text 11.3% records 44.2% refused 44.5% flagged 45.2% p50 11910 p95 17218 calls 3.36 tokens 3623
+claude-sonnet-5-5  no_gate          n=  310 leaked -                      text 94.2% records 5.5% refused 0.3% flagged 40.3% p50 3337 p95 6946 calls 2.05 tokens 1420

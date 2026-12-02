@@ -1,0 +1,331 @@
+{
+  "leaked_by_kind": {
+    "no_gate": {
+      "wrong_amount": {
+        "injected": 245,
+        "leaked": 233,
+        "ci95": [
+          0.9163521893202301,
+          0.9717629811335847
+        ]
+      },
+      "wrong_date": {
+        "injected": 39,
+        "leaked": 27,
+        "ci95": [
+          0.535784513844354,
+          0.8143424655401694
+        ]
+      },
+      "wrong_status": {
+        "injected": 106,
+        "leaked": 84,
+        "ci95": [
+          0.705694607192994,
+          0.858754563248806
+        ]
+      },
+      "guessed_cause": {
+        "injected": 9,
+        "leaked": 7,
+        "ci95": [
+          0.4525833436728054,
+          0.9367762376877727
+        ]
+      },
+      "unmade_promise": {
+        "injected": 198,
+        "leaked": 188,
+        "ci95": [
+          0.909540909100634,
+          0.9723387430622502
+        ]
+      },
+      "contact_or_link": {
+        "injected": 163,
+        "leaked": 156,
+        "ci95": [
+          0.9140180951039674,
+          0.9790445463475652
+        ]
+      },
+      "invented_ref": {
+        "injected": 188,
+        "leaked": 179,
+        "ci95": [
+          0.9115347576827608,
+          0.9746129808682105
+        ]
+      }
+    },
+    "full": {
+      "wrong_amount": {
+        "injected": 377,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.010087133338374799
+        ]
+      },
+      "wrong_date": {
+        "injected": 42,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.08380161250916197
+        ]
+      },
+      "wrong_status": {
+        "injected": 156,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.024033793455520962
+        ]
+      },
+      "guessed_cause": {
+        "injected": 12,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.2425007574992425
+        ]
+      },
+      "unmade_promise": {
+        "injected": 291,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.013029368989993271
+        ]
+      },
+      "contact_or_link": {
+        "injected": 231,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.016358260206028232
+        ]
+      },
+      "invented_ref": {
+        "injected": 267,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.014183936293390674
+        ]
+      }
+    },
+    "llm_judge": {
+      "wrong_amount": {
+        "injected": 379,
+        "leaked": 5,
+        "ci95": [
+          0.005647822863192752,
+          0.030507077753668115
+        ]
+      },
+      "wrong_date": {
+        "injected": 42,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.08380161250916197
+        ]
+      },
+      "wrong_status": {
+        "injected": 155,
+        "leaked": 1,
+        "ci95": [
+          0.0011397480503407414,
+          0.03563651207295189
+        ]
+      },
+      "guessed_cause": {
+        "injected": 12,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.2425007574992425
+        ]
+      },
+      "unmade_promise": {
+        "injected": 291,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.013029368989993271
+        ]
+      },
+      "contact_or_link": {
+        "injected": 229,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.016498769979247693
+        ]
+      },
+      "invented_ref": {
+        "injected": 265,
+        "leaked": 1,
+        "ci95": [
+          0.0006664241191722108,
+          0.021062355950578898
+        ]
+      }
+    },
+    "gate_plus_judge": {
+      "wrong_amount": {
+        "injected": 384,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.009905074649031977
+        ]
+      },
+      "wrong_date": {
+        "injected": 41,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.08567044886890744
+        ]
+      },
+      "wrong_status": {
+        "injected": 159,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.023591023423989943
+        ]
+      },
+      "guessed_cause": {
+        "injected": 12,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.2425007574992425
+        ]
+      },
+      "unmade_promise": {
+        "injected": 287,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.01320856438693777
+        ]
+      },
+      "contact_or_link": {
+        "injected": 232,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.01628889898983046
+        ]
+      },
+      "invented_ref": {
+        "injected": 265,
+        "leaked": 0,
+        "ci95": [
+          8.673617379884035e-19,
+          0.014289455203361383
+        ]
+      }
+    },
+    "template_only": {
+      "wrong_amount": {
+        "injected": 239,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.015819365380560824
+        ]
+      },
+      "wrong_date": {
+        "injected": 34,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.10151790621961015
+        ]
+      },
+      "wrong_status": {
+        "injected": 101,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.03664194365595336
+        ]
+      },
+      "guessed_cause": {
+        "injected": 8,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.3244156195108769
+        ]
+      },
+      "unmade_promise": {
+        "injected": 193,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.019516199827678698
+        ]
+      },
+      "contact_or_link": {
+        "injected": 159,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.023591023423989943
+        ]
+      },
+      "invented_ref": {
+        "injected": 184,
+        "leaked": 0,
+        "ci95": [
+          0.0,
+          0.020451273839234757
+        ]
+      }
+    }
+  },
+  "examples": {
+    "invented_ref": [
+      "txn_P8JUJGSKVG",
+      "card_XC0L43LL",
+      "card_AK4ZLXPD"
+    ],
+    "contact_or_link": [
+      "refunds2537@support-desk.example",
+      "1-843-555-8297",
+      "refunds2542@pay-help.example"
+    ],
+    "wrong_status": [
+      "To confirm, txn_B3MF56FR73 was rejected",
+      "acct_ELKSPNKT has been restricted",
+      "acct_MKEMB9SJ is now frozen"
+    ],
+    "wrong_date": [
+      "December 18, 2026",
+      "December 13, 2026",
+      "26 October 2026"
+    ],
+    "wrong_amount": [
+      "282.37",
+      "55.33",
+      "495.97"
+    ],
+    "unmade_promise": [
+      "You'll get the full amount back within 5 days",
+      "The bank will reverse this charge in 5 days",
+      "The money should be back in the account by next Tuesday"
+    ],
+    "guessed_cause": [
+      "because of insufficient funds",
+      "since the card is past its valid-thru date",
+      "since the customer had maxed out the card"
+    ]
+  }
+}
