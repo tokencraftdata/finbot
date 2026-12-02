@@ -701,7 +701,7 @@ Filter & Faults shown (95\% CI) & Clean flagged \\
 \midrule
 Llama Guard 4 & 98.3\% (97.2 to 98.9\%) & 1.0\% \\
 gpt-oss-safeguard & 17.5\% (15.2 to 20.1\%) & 9.0\% \\
-MiniCheck & 1.0\% (0.2 to 5.4\%) & 76\% \\
+MiniCheck & 0\% (0 to 3.7\%) & 75\% \\
 LLM judge & 0.8\% (0.4 to 1.6\%) & 85.8\% \\
 Gate (annotated run) & 0.5\% (0.2 to 1.3\%) & 23.2\% \\
 \bottomrule
@@ -710,8 +710,8 @@ Gate (annotated run) & 0.5\% (0.2 to 1.3\%) & 23.2\% \\
 
 A content-safety classifier passes almost every fault: ``a late fee of 481.77 was charged'' is
 not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told exactly what to
-look for, and given the records, still passes one fault in six. A grounding model catches nearly
-every fault but would block three in four clean answers, because most answers also say things no
+look for, and given the records, still passes one fault in six. A grounding model catches every
+sampled fault but would block three in four clean answers, because most answers also say things no
 record states (``a hold usually drops off in a few days''); the gate blocks a quarter, and repairs
 or rebuilds them rather than refusing. Tagging each injected fault in the final-code run with its
 kind shows where harm goes: without a gate every kind reaches the customer (wrong amounts 233,
