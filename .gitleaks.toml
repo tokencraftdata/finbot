@@ -1,0 +1,9 @@
+# Extends gitleaks' default rules. The synthetic payment logs (data/*/logs.jsonl, and the live-run
+# results that quote them) carry made-up idempotency keys such as "idem_ZZRB5EXUEL", which the
+# generic-api-key rule reports. They are not secrets. Approved by the repo owner (2026-12-02).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "synthetic idempotency keys from scripts/generate_synthetic.py"
+regexes = ['''^idem_[A-Z0-9]{10}$''']
