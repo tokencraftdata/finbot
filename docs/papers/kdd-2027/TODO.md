@@ -12,7 +12,7 @@ Set aside on 2026-11-29 after the move to the ACM template (PR 48). The source i
 
 The NAACL demo is public under the name "Finbot", so the KDD paper must not reveal it.
 
-- [ ] Rename the system throughout the text (it says "finbot" in many places, including code
+- [x] Rename the system throughout the text (done in the 2026-12-01 restructure) (it says "finbot" in many places, including code
       paths such as `finbot/faultgen.py` and `finbot/judge.py`).
 - [ ] Replace the "anonymized repository will be linked here" line with an anonymized mirror
       link (for example anonymous.4open.science), with no tokencraftdata or soovadeep names.
@@ -41,7 +41,7 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
       fold the history into one paragraph; (3) say in the intro that the gate is the first of two
       layers (gate + judge: 0 of 36 adaptive goals); (4) rename the system for anonymity.
 - [x] Trim: restructure brought the main text to about 6.5 pages (references start on page 7).
-- [ ] If the limit is 8 pages + references, there is room for a pipeline figure and the second
+- [x] Trust-boundary figure added (2026-12-02). Still open: room for and the second
       annotator's kappa.
 - [ ] Before submission: the anonymized repository must also not say "finbot" (package name, paths).
 
@@ -57,3 +57,16 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
 - [ ] Check the wording of the table captions and the figure caption (added in the ACM move).
 - [ ] `naacl-2027/demo-plan.md` still mentions the removed `kdd-2027/paper.md`; update it only
       after NAACL results (public NAACL material is frozen until then).
+
+## Revision after two external reviews (2026-12-02)
+
+- [x] Past-tense transient status needs record history (post-test change, disclosed in 6.2).
+- [x] Trust-boundary figure, domain table, binding definition, audit log and gate overhead.
+- [x] Record vs. help-question split (`scripts/kdd2027/split_record_help.py`).
+- [x] Error analysis of clean answers marked unsupported (`results/annotation_round2/error_analysis.md`).
+- [ ] Live Claude runs on the final code (`results/kdd2027/live-final/`), then update Tables 4, 5, 8,
+      the latency/cost table (`tab:cost`) and RQ3 text.
+- [ ] Open-model runs (Qwen 2.5 7B agent, Llama 3.1 8B judge) from branch `kdd/ollama-runs`.
+- [ ] Larger adaptive attack (60 goals, DeepSeek-V3.2) -> Table 6.
+- [ ] MiniCheck baseline on fact-bearing sentences -> Table 8.
+- [ ] Anonymized repository link (needs the user).
