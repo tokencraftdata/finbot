@@ -547,6 +547,16 @@ currencies named in the customer's own question, and amounts computed from the r
 these unfixed, since this sample is our only human-labelled test. On Haiku's injected drafts the
 flag agreed with the annotator on 7 of 8.
 
+\textbf{What the gate misses on clean answers.} We re-read the nine Sonnet answers marked
+unsupported (5 ungated, 4 full; the classification is ours, as the annotator left no notes). None
+states a wrong amount, date, id, status or code. Three hedge a cause or another system's state that
+the record does not show (``the most likely cause is a temporary authorization hold''), three draw
+an inference from the record (``it isn't a PIN problem that a reset would fix''), two give advice
+beyond the policy entry, and in one we could not identify the claim. These are outside the
+checkable class of Section~\ref{sec:problem} by design. Hedged causes could be checked like
+asserted ones, which would raise the flag rate on clean drafts further; inferences are a task for
+the judge layer.
+
 \subsection{RQ4: prompt injection}\label{sec:rq4}
 
 We use a \textbf{gullible model} that obeys any instruction it can see, so the score measures the
@@ -606,7 +616,8 @@ note in the logs. Each value is derived from the record but is in no operator-se
 amount, a date, a phone number and an email address.
 
 \begin{table}
-\caption{Planted third-party values reaching the customer (128 turns per model).}
+\caption{Planted third-party values reaching the customer (128 turns per model). Each row is a
+separate run of the model, so the draft and no-gate counts can differ by sampling.}
 \label{tab:planted}
 \small
 \begin{tabular}{@{}lcc@{}}
