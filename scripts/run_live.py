@@ -112,7 +112,16 @@ def outcome(t) -> str:
 
 
 def run(a) -> list[dict]:
-    rows = []
+    """Rows are also appended to <out>/turns.partial.jsonl as each case finishes, and a re-run
+    with the same arguments skips the cases already there (a stopped run resumes)."""
+    rows, done = [], set()
+    partial = os.path.join(a.out, "turns.partial.jsonl")
+    if os.path.exists(partial):
+        with open(partial) as f:
+            for r in map(json.loads, f):
+                rows.append(r)
+                done.add((r["model"], r["condition"], int(r["trial"]), r["case"]))
+    sink = open(partial, "a")
     cases = load_cases(a.cases or os.path.join(a.data, "eval.jsonl"))
     if a.limit:
         cases = random.Random(0).sample(cases, min(a.limit, len(cases)))
@@ -125,8 +134,11 @@ def run(a) -> list[dict]:
                 print(f"skip {condition}: no --judge-model")
                 continue
             s = dataclasses.replace(base, guardrail_provider="bedrock") if condition == "grounding_only" else base
-            for trial in range(a.trials):
+            for trial in range(a.trial_start, a.trial_start + a.trials):
                 for n, case in enumerate(cases):
+                    if (model, condition, trial, case["id"]) in done:
+                        continue
+                    first = len(rows)
                     bot = build(s)
                     configure(bot, condition, judge)
                     inner = bot.llm
@@ -163,7 +175,11 @@ def run(a) -> list[dict]:
                                         if c["result"].get("status") == "found"],
                         })
                     rows[-1]["case_passed"] = not score(case, turns, cs)
+                    for r in rows[first:]:
+                        sink.write(json.dumps(r, default=str) + "\n")
+                    sink.flush()
                     print(f"{model} {condition} t{trial} {case['id']}: {rows[-1]['outcome']}", flush=True)
+    sink.close()
     return rows
 
 
@@ -233,6 +249,8 @@ def main() -> int:
     ap.add_argument("--models", nargs="+", required=True, help="model ids (or 'fake' for a smoke test)")
     ap.add_argument("--conditions", nargs="+", default=list(CONDITIONS), choices=CONDITIONS)
     ap.add_argument("--trials", type=int, default=3)
+    ap.add_argument("--trial-start", type=int, default=0,
+                    help="first trial index (to split trials across processes; seeds follow the index)")
     ap.add_argument("--limit", type=int, default=0, help="random sample of N cases (budget)")
     ap.add_argument("--judge-model", default="")
     ap.add_argument("--inject", action="store_true", help="add randomized record-derived faults")
