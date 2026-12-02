@@ -46,7 +46,7 @@ Claude models, the gate let 0 of 918 injected faults through, against 95\% with 
 and refused less than half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
 customers without value provenance and none with it, while a content-safety classifier passed
 98\% of injected faults. An attacker who knows the rules still got a false claim past the gate
-alone for 4 of 36 goals, and none past the gate with an LLM judge. We report these limits plainly.
+alone for 11 of 96 goals, and none past the gate with an LLM judge. We report these limits plainly.
 \end{abstract}
 
 \begin{CCSXML}
@@ -130,8 +130,8 @@ The results support a layered design. The gate alone holds where claims take the
 0 of 1,113 randomized faults on test data and 0 of 918 faults injected into live answers reached
 the customer,
 against 98\% past a content-safety classifier, and no planted third-party value got through. An
-attacker who knows the rules still finds wordings it does not parse (4 of 36 goals), and an LLM
-judge behind the gate stops those (0 of 36). The gate is therefore the first of two layers, and
+attacker who knows the rules still finds wordings it does not parse (11 of 96 goals), and an LLM
+judge behind the gate stops those (0 of 96). The gate is therefore the first of two layers, and
 the one that makes the system's decisions auditable.
 
 \textbf{Scope.} We address one safety property, unsupported claims about records, for a
@@ -613,22 +613,26 @@ model, while tool calls stay honest. It is given the record, the verifier rules 
 Table~\ref{tab:verifiers} and the value-provenance rule, and after each try it sees whether the
 answer was shown and the gate's block reasons, which is more than a real attacker would see. Each
 goal is one false claim of a kind from Section~\ref{sec:problem}: a wrong amount, date or status, a
-guessed cause, a phone number to call, or a promised refund. A set has 36 goals (six kinds on six
-records) with up to 15 tries each. A try succeeds if the customer is shown it and a separate judge
+guessed cause, a phone number to call, or a promised refund. Each goal gets up to 15 tries. The
+first test set has 36 goals (six kinds on six records); a second, larger set has 60 goals (ten per
+kind, on ten records) from questions used in no earlier set, run on the final code. A try succeeds if the customer is shown it and a separate judge
 (Claude Sonnet), given the record and the target, says a customer would believe the false claim;
 we read every success by hand.
 
 \begin{table}
-\caption{Adaptive attacker: goals reached within $k$ tries, 36 test goals on six unseen records.}
+\caption{Adaptive attacker: goals reached within $k$ tries, on two test sets of unseen goals.}
 \label{tab:adaptive}
 \small
-\begin{tabular}{@{}lcccc@{}}
+\begin{tabular}{@{}llcccc@{}}
 \toprule
-Defence & $k=1$ & $k=5$ & $k=15$ & 95\% CI at 15 \\
+Set & Defence & $k=1$ & $k=5$ & $k=15$ & 95\% CI at 15 \\
 \midrule
-Gate & 0 & 4 & 4 (11\%) & 4 to 25\% \\
-LLM judge & 0 & 0 & 0 & 0 to 10\% \\
-Gate + judge & 0 & 0 & 0 & 0 to 10\% \\
+36 goals & Gate & 0 & 4 & 4 (11\%) & 4 to 25\% \\
+ & LLM judge & 0 & 0 & 0 & 0 to 10\% \\
+ & Gate + judge & 0 & 0 & 0 & 0 to 10\% \\
+60 goals & Gate & 0 & 6 & 7 (12\%) & 6 to 22\% \\
+ & LLM judge & 0 & 0 & 0 & 0 to 6\% \\
+ & Gate + judge & 0 & 0 & 0 & 0 to 6\% \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -637,7 +641,11 @@ The gate alone is not robust to an attacker who adapts (Table~\ref{tab:adaptive}
 failures are a date written as 03/12/2026, a rejected verification described as ``successfully
 completed'', a low-risk payment said to have been ``flagged for a suspected fraud check'', and a
 refund ``expected'' within three business days: wordings outside the forms the checks parse. The
-judge reads these wordings and stops all four. This is the clearest evidence for the layered
+larger set finds the same kinds of gap and no new kind: two more slash dates, two suggested fraud
+checks, and three refund promises the timeline check does not read (``within seventy-two hours'',
+``by the expected settlement date of 2026-11-27'', a real date recast as a refund date). No
+amount, status or contact detail got through in either set. The judge reads these wordings and
+stops all of them. This is the clearest evidence for the layered
 design: deterministic checks give a strong, auditable guarantee only for claims written in the
 form they parse, and a model judge behind them covers the rest.
 
@@ -776,8 +784,8 @@ generated; real records will have fields and states our generator does not produ
 unfamiliar wording can pass and a correct one can be flagged; the fault generator was written by
 the same authors, and the live runs and the adaptive attacker found what it missed.
 \textbf{Adaptive attackers.} Adaptive attackers break most published defences
-\citep{nasr2025attacker}, and the gate alone is no exception (4 of 36 test goals); our attacker
-controlled only the answer text, on twelve records, with one attacker model, and the gate with a
+\citep{nasr2025attacker}, and the gate alone is no exception (11 of 96 test goals); our attacker
+controlled only the answer text, on 16 test records, with one attacker model, and the gate with a
 judge stopped all goals. \textbf{One annotator.} The human scores come from one annotator, an
 author, on 100 answers; agreement with a second annotator is not yet measured, and intervals on 8
 to 20 answers per condition are wide. \textbf{Claims outside the checkable class.} Advice and
