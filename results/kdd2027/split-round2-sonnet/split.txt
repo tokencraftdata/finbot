@@ -1,0 +1,7 @@
+model                condition        type       n model text  records  refused  flagged    pass
+claude-sonnet-5-5    full             help     102      74.5%     0.0%    25.5%    37.3%  100.0%
+claude-sonnet-5-5    full             record   208      77.9%    21.6%     0.5%    40.4%  100.0%
+claude-sonnet-5-5    llm_judge        help     102       0.0%     0.0%   100.0%    40.2%  100.0%
+claude-sonnet-5-5    llm_judge        record   208      21.2%    47.6%    31.2%    41.8%  100.0%
+claude-sonnet-5-5    no_gate          help     102     100.0%     0.0%     0.0%    30.4%  100.0%
+claude-sonnet-5-5    no_gate          record   208      99.0%     0.0%     1.0%    39.9%  100.0%

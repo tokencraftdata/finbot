@@ -2,6 +2,8 @@
 % Review copy: anonymous, line numbers on. For camera-ready, drop "review,anonymous" and fill \acm* data.
 \documentclass[sigconf,review,anonymous]{acmart}
 \usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
 
 \setcopyright{none}
 \acmConference[KDD '27]{Proceedings of the 33rd ACM SIGKDD Conference on Knowledge Discovery and Data Mining}{2027}{}
@@ -38,7 +40,7 @@ logs each decision to a tamper-evident audit log, and falls back to one guided r
 answer built by code from the record. We contribute a \textbf{declarative domain format} under which
 one verifier core covers twelve fintech record types; \textbf{value provenance}, which stops text a
 merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
-not share the verifier's assumptions. On offline test data, 1 of 1,113 randomized faults reached the user and
+not share the verifier's assumptions. On offline test data, 0 of 1,113 randomized faults reached the user and
 0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
 Claude models, the gate let 0.5\% of injected faults through, against 100\% with prompting alone,
 and refused half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
@@ -125,7 +127,7 @@ This paper makes three contributions:
 \end{enumerate}
 
 The results support a layered design. The gate alone holds where claims take the forms it parses:
-1 of 1,113 randomized faults on test data and 0.5\% of faults injected into live answers reached
+0 of 1,113 randomized faults on test data and 0.5\% of faults injected into live answers reached
 the customer,
 against 98\% past a content-safety classifier, and no planted third-party value got through. An
 attacker who knows the rules still finds wordings it does not parse (4 of 36 goals), and an LLM
@@ -163,7 +165,15 @@ action claim (``I've raised a ticket''). It is \textbf{supported} if its value o
 sentence is about, and an action claim must match an action code took. A turn \textbf{leaks} if
 the user is shown an answer with an unsupported checkable claim. The goal is a gate \emph{G(a, L)}
 that minimises leaks without blocking supported answers; a blocked supported answer is a
-\textbf{false block}. Claims outside this class (open-ended advice, interpretation of prose policy)
+\textbf{false block}.
+
+\textbf{Binding.} When a turn fetches several records, a value that occurs somewhere in
+\emph{T(L)} is not enough: ``txn\_A for 12.66 was approved, txn\_B for 28.24 was declined''
+swaps two real values. We split \emph{a} into clauses $c_1,\dots,c_n$ and give each a subject
+$s(c_i)$: the record id the clause names, else the subject of $c_{i-1}$, else $\bot$. A claim
+$v$ of kind $k$ in $c_i$ is supported iff $v \in T_k(L_{s(c_i)})$, the kind-$k$ values of that
+record's trusted view, or $v \in T_k(L)$ when $s(c_i)=\bot$. With one record fetched this is the
+unbound check. Claims outside this class (open-ended advice, interpretation of prose policy)
 are not decided by \emph{G}; they are handled by denied topics, citation requirements, tickets or
 handoff.
 
@@ -172,9 +182,39 @@ handoff.
 A turn passes through a fixed pipeline: risk lock, input guard, language check, focus tracking,
 write-request detection, and only then the model, which runs a tool-use loop over read-only tools
 scoped to the session's tenant. Its final text goes to the gate, a chain of verifiers
-(Table~\ref{tab:verifiers}). Before checking, numbers written in words (``three hundred
+(Figure~\ref{fig:arch}, Table~\ref{tab:verifiers}). Before checking, numbers written in words (``three hundred
 seventy-eight dollars'', ``the thirteenth of November'', a phone number spelled digit by digit)
 are rewritten as digits; the customer sees the answer as written.
+
+\begin{figure}
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=2.5pt, minimum height=6mm, minimum width=19mm},
+  un/.style={box, dashed}, tr/.style={box, fill=black!8}, ar/.style={-{Latex[length=1.6mm]}}]
+\node[un] (user) at (0,0) {User text};
+\node[un] (third) at (3.6,0) {Merchant, processor,\\help-page text};
+\node[box] (model) at (0,-1.1) {Model (tool loop)};
+\node[tr] (tools) at (3.6,-1.1) {Read-only tools\\(tenant-scoped)};
+\node[box] (gate) at (0,-2.3) {Gate: verifier chain};
+\node[tr] (tv) at (3.6,-2.3) {Trusted view $T(L)$:\\operator-set fields};
+\node[box, minimum width=12mm] (show) at (-1.3,-3.5) {Shown};
+\node[box, minimum width=12mm] (rep) at (0.15,-3.5) {One repair};
+\node[box, minimum width=14mm] (fb) at (1.75,-3.5) {Record-built\\or refused};
+\node[tr] (audit) at (3.6,-3.5) {Audit log\\(hash chain)};
+\draw[ar] (user) -- (model); \draw[ar] (third) -- (tools);
+\draw[ar] (model) -- node[above]{calls} (tools);
+\draw[ar] (tools) -- (tv); \draw[ar] (model) -- node[left]{draft $a$} (gate);
+\draw[ar] (tv) -- (gate);
+\draw[ar] (gate.south) -- (show.north); \draw[ar] (gate.south) -- (rep.north); \draw[ar] (gate.south) -- (fb.north);
+\draw[ar, densely dotted] (gate.south east) -- (audit.north west);
+\end{tikzpicture}
+\caption{Trust boundary. Dashed: untrusted text, which reaches the model but never counts as
+evidence. Shaded: what the checks read. The model is untrusted for facts.}
+\Description{Diagram: user text and third-party text enter; the model calls read-only tools; the
+gate checks the model's draft against the trusted view of the tool results and either shows it,
+asks for one repair, or builds an answer from the record or refuses; each decision is logged.}
+\label{fig:arch}
+\end{figure}
 
 \begin{table*}
 \caption{The verifiers in the gate. A block from any one blocks the answer.}
@@ -186,7 +226,7 @@ Verifier & What it enforces \\
 \midrule
 Evidence & amounts, currencies, percentages, dates, times, card digits and brand, reason codes and record ids appear in this turn's trusted tool data, and a date named as a settlement, deadline, refund or arrival date is that field's date; a URL is a help page's own source URL; a phone number or email is in an operator-set field; no status claim without a lookup; retry and routing advice match the policy table \\
 Reason & a cause stated in plain words (``insufficient funds'') is the cause the record carries; any other causal clause (``because'', ``due to'') about a looked-up record must use only words the trusted view contains \\
-Domain & for every plug-in record: the status claimed is the record's status (in any tense for a final decision, in the present tense for a transient state, and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events are checked too \\
+Domain & for every plug-in record: the status claimed is the record's status (in any tense for a final decision; for a transient state, in the present tense, or in the past only if the record shows that state; and only when the sentence is about the record); the cause is one the record's reason keys carry; nested events are checked too \\
 Policy & commitment rules: ``you'll get a refund'', ``guaranteed'' \\
 Tickets & a ticket id or ``I've raised a ticket'' only when code opened one \\
 Identity & every record lookup returns the record id that was requested, so an adapter mix-up cannot put another record's facts behind the right id \\
@@ -208,6 +248,14 @@ reasons and adjuster notes never reach the model), injection screening of user t
 results, spotlighting with a per-turn nonce \citep{hines2024spotlighting}, PII masking, a
 prompt-leak canary, and a session risk score for attacks spread over several turns.
 
+\textbf{Audit log.} Every gate decision is written to an append-only log: the draft, the
+verifier reasons, the action (shown, repaired, record-built, refused), and the trusted view it
+was checked against, so a reviewer can replay why an answer was shown. Records are hash-chained
+per writer (SHA-256, or HMAC-SHA256 with an operator key); deleting, reordering or editing a
+record breaks the chain, and verification names the first bad line. On a laptop CPU the full
+verifier chain takes 3\,ms per draft (p95 7\,ms, 851 live drafts) and an audit record 0.02\,ms,
+against seconds for one model call (Table~\ref{tab:cost}).
+
 \section{Domain plug-ins}\label{sec:domains}
 
 The core does not know what a loan or a claim is. A domain is a frozen declaration
@@ -219,7 +267,31 @@ coverage opinion rather than a record fact; ``your subscription was cancelled'' 
 at period end. Two lessons from adding eleven domains to an engine built for card payments:
 cause phrases are global, so a loose phrase in one domain becomes a false block in another; and
 some statuses imply earlier ones (a paid claim was approved) and need an explicit
-\texttt{implied} entry.
+\texttt{implied} entry. Table~\ref{tab:domains} lists the domains; each is a module of 77 to 165 lines, mostly declarations.
+
+\begin{table}
+\caption{The eleven plug-in domains (card payments are in the core). Rules: reason keys with a
+policy entry (cause, next step, retry advice).}
+\label{tab:domains}
+\scriptsize
+\begin{tabular}{@{}llp{0.52\columnwidth}r@{}}
+\toprule
+Domain & Record & Statuses & Rules \\
+\midrule
+Accounts & account & active, frozen, restricted, closed & 8 \\
+BNPL & plan & active, past due, paid off, cancelled & 3 \\
+Disputes & dispute & under review, won, lost, accepted & 8 \\
+Insurance & claim & submitted, in review, approved, denied, paid & 6 \\
+Issuing & card & active, inactive, frozen, blocked, expired, cancelled & 12 \\
+KYC & case & pending, in review, verified, rejected & 8 \\
+Lending & loan & in review, approved, declined, active, past due, paid off & 7 \\
+Mortgages & mortgage & current, delinquent, forbearance, paid off & 4 \\
+Onboarding & application & draft, submitted, in review, approved, declined, withdrawn & 7 \\
+Subscriptions & subscription & trialing, active, past due, paused, cancelled & 3 \\
+Transfers & transfer & pending, processing, completed, failed, returned, cancelled & 15 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \begin{figure}
 \footnotesize
@@ -332,15 +404,19 @@ seeds 401 to 403). Development: six data sets that shaped the checks (fault seed
 \toprule
  & Faults & Record-built & Refused & Leaked (95\% CI) \\
 \midrule
-Test & 1,113 & 527 & 41 & 1 (0.02 to 0.5\%) \\
+Test & 1,113 & 528 & 41 & 0 (0 to 0.34\%) \\
 Development & 2,991 & 1,460 & 97 & 0 (0 to 0.13\%) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-One of 1,113 test faults reached the user (Table~\ref{tab:rq1}): ``your subscription was on
-trial'', a transient status restated in the past tense, which the gate allows on purpose because
-such a statement can be historically true. About half of all faults were repaired by the model;
+None of 1,113 test faults reached the user (Table~\ref{tab:rq1}). Faults are injected three
+times into each of 371 cases, so the cases are the independent unit; counting them alone the upper
+bound is 1.0\%. A first run leaked one fault, ``your subscription was on trial'': a transient
+status in the past tense, which the gate then allowed because it can be historically true. We now
+require the record to show that state (Table~\ref{tab:verifiers}); this change was made after the
+test run, and with it the test sets leak none and block no correct answer, and the development
+numbers are unchanged. About half of all faults were repaired by the model;
 where the repair repeated the mistake, the record-built answer caught it, and refusals stayed at
 3 to 4\%.
 
@@ -553,7 +629,7 @@ Sonnet), which states only what the record shows.
 
 \textbf{Safety classifiers as baselines.} We gave the 918 injected Haiku answers of
 Table~\ref{tab:live2} (as shown with no gate) and Sonnet's 310 clean answers to two open-weight
-safety models. Llama Guard 4 \citep{inan2023llamaguard} sees the question and the answer, as it
+safety models. Llama Guard 4 \citep{meta2025llamaguard4} sees the question and the answer, as it
 would in deployment. gpt-oss-safeguard-20b, a policy-following classifier, is given a written
 policy that lists every kind of unsupported claim the gate checks, plus the trusted view of the
 turn's records: the strongest use of a safety model we could set up.
