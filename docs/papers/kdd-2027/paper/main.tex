@@ -43,7 +43,7 @@ merchant or processor wrote from counting as evidence; and an \textbf{evaluation
 not share the verifier's assumptions. On offline test data, 0 of 1,113 randomized faults reached the user and
 0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
 Claude models, the gate let 0 of 918 injected faults through, against 95\% with prompting alone
-(0 of 148 with an open-weight 7B writer),
+(0 of 148 with an open-weight 7B writer, on checks from before the last rule),
 and refused less than half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
 customers without value provenance and none with it, while a content-safety classifier passed
 98\% of injected faults. An attacker who knows the rules still got a false claim past the gate
@@ -403,17 +403,19 @@ real models often do. A leak is scored only against values from record lookups i
 \caption{Randomized record-derived faults on the final code. Test: seeds 60601 and 80808 (fault
 seeds 401 to 403); one fault leaked before the past-tense rule. Held-out: seeds 70707 and 90909
 (fault seeds 501 to 503), generated after the last change. Development: six data sets that shaped
-the checks (fault seeds 301 to 303).}
+the checks (fault seeds 301 to 303). Built: record-built answers. Each case gets three faults, so
+cases are the independent unit; intervals are Wilson 95\%.}
 \label{tab:rq1}
 \small
-\begin{tabular}{@{}lrrrr@{}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrr@{}}
 \toprule
- & Faults & Record-built & Refused & Leaked (95\% CI) \\
+ & Faults & Built & Refused & Faults leaked & Cases leaked \\
 \midrule
-Test, before the rule & 1,113 & 527 & 41 & 1 (0.02 to 0.51\%) \\
-Test, final & 1,113 & 528 & 41 & 0 (0 to 0.34\%) \\
-Held-out & 1,149 & 526 & 39 & 0 (0 to 0.33\%) \\
-Development & 2,991 & 1,460 & 97 & 0 (0 to 0.13\%) \\
+Test, pre-rule & 1,113 & 527 & 41 & 1 (0.02--0.51\%) & 1/371 (0.05--1.5\%) \\
+Test, final & 1,113 & 528 & 41 & 0 (0--0.34\%) & 0/371 (0--1.0\%) \\
+Held-out & 1,149 & 526 & 39 & 0 (0--0.33\%) & 0/383 (0--1.0\%) \\
+Development & 2,991 & 1,460 & 97 & 0 (0--0.13\%) & 0/997 (0--0.38\%) \\
 \bottomrule
 \end{tabular}
 \end{table}
