@@ -35,6 +35,11 @@ _PRESENT = _SUBJECT + r"(?:is|are|remains|stays)\s+(?:(?:still|now|currently|alr
            r"({words})\b|" + _SUBJECT + r"(?:has|have)\s+(?:now\s+)?been\s+({words})\b"
 _ANY_TENSE = _SUBJECT + r"(?:is|was|are|were|got|has been|have been|had been)\s+" \
              r"(?:(?:still|now|currently|already|fully|officially)\s+)?({words})\b"
+# A transient status in the past tense ("your subscription was on trial") can be historically true,
+# but only the record's history can say so: it passes when it is the current status or when the
+# record shows that state somewhere else (an event, a dated field, a reason key). Records with no
+# such trace give the answer nothing to stand on. Changed after the test runs (reviewer request).
+_PAST = _SUBJECT + r"(?:was|were|had been|got)\s+(?:(?:still|already|fully|officially)\s+)?({words})\b"
 # "until it is verified", "once the transfer is completed": a condition, not a claim.
 _CONDITION = re.compile(r"\b(until|once|when|whether|if|unless|after|before|while|as soon as)\b[^,;.]{0,40}$", re.I)
 _KEY_FIELDS = {"reason_key", "return_code", "error", "restriction", "decision_reasons", "decline_code", "code",
@@ -100,6 +105,30 @@ def _claimed(domain: Domain, sentence: str) -> set[str]:
             continue
         out.add(_OUTCOME_VERBS[re.sub(r"\s+", " ", m.group(1).lower())])
     return out
+
+
+def _claimed_past(domain: Domain, sentence: str) -> set[str]:
+    """Transient statuses the sentence gives the record in the past tense."""
+    vocab = dict(domain.statuses)
+    picked = [w for w in vocab if vocab[w] not in FINAL and vocab[w] not in GENERIC_FINAL]
+    if not picked:
+        return set()
+    alternation = "|".join(sorted((re.escape(w) for w in picked), key=len, reverse=True))
+    pattern = re.compile(_PAST.format(words=alternation, prefix=domain.prefix, noun=re.escape(domain.noun)), re.I)
+    out = set()
+    for m in pattern.finditer(sentence):
+        if _CONDITION.search(sentence[:m.start()]) or \
+                not _affirmed(pattern, sentence[max(0, m.start() - 40):m.end()]):
+            continue
+        out.add(vocab[next(g for g in m.groups() if g).lower()])
+    return out
+
+
+def _in_history(domain: Domain, status: str, data: dict) -> bool:
+    """Whether the record shows `status` anywhere other than its current status field."""
+    rest = json.dumps({k: v for k, v in data.items() if k != "status"}).lower().replace("_", " ")
+    words = {w for w, s in domain.statuses.items() if s == status} | {status, status.replace("_", " ")}
+    return any(re.search(rf"\b{re.escape(w.lower())}\b", rest) for w in words)
 
 
 def _all_phrases() -> dict[str, list[re.Pattern[str]]]:
@@ -199,6 +228,9 @@ def domain_check(answer: str, tool_log: list[dict]) -> list[str]:
                 continue
             for claimed in sorted(_claimed(domain, s) - allowed):
                 reasons.append(f"status_mismatch:{domain.noun}:record={actual},claimed={claimed}")
+            for claimed in sorted(_claimed_past(domain, s) - allowed):
+                if not _in_history(domain, claimed, data):
+                    reasons.append(f"past_status_unsupported:{domain.noun}:record={actual},claimed={claimed}")
     blob = " ".join(json.dumps(c["result"]["data"]) for c in tool_log if c["result"]["status"] == "found")
     keys = _keys([data for _, data in records])
     causes = _all_causes()

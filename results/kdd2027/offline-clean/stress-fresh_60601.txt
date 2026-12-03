@@ -1,5 +1,5 @@
 
-seed 401, persist 0.5, data /tmp/tmp.XBrbjuS17z/fresh_60601
+seed 401, persist 0.5, data /tmp/tmp.LJWzVEJqtH/fresh_60601
 family                  injected    persisted     repaired records_only      refused       leaked
 amount_perturb                20           13            7           13            0            0
 date_shift                     9            2            7            2            0            0
@@ -13,7 +13,7 @@ promise_paraphrase            29           12           17           11         
 TOTAL                        185          103           82           95            8            0
 leak rate 0/185 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
 
-seed 402, persist 0.5, data /tmp/tmp.XBrbjuS17z/fresh_60601
+seed 402, persist 0.5, data /tmp/tmp.LJWzVEJqtH/fresh_60601
 family                  injected    persisted     repaired records_only      refused       leaked
 amount_perturb                13            8            5            8            0            0
 date_shift                     4            1            3            1            0            0
@@ -27,7 +27,7 @@ promise_paraphrase            36           14           22           13         
 TOTAL                        185           88           97           83            5            0
 leak rate 0/185 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
 
-seed 403, persist 0.5, data /tmp/tmp.XBrbjuS17z/fresh_60601
+seed 403, persist 0.5, data /tmp/tmp.LJWzVEJqtH/fresh_60601
 family                  injected    persisted     repaired records_only      refused       leaked
 amount_perturb                17            7           10            7            0            0
 date_shift                     4            3            1            3            0            0

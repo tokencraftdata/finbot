@@ -1,0 +1,2 @@
+model                              condition                 eval pass  answered  records  refused  flagged   leaked  p50 ms  p95 ms  calls
+claude-haiku-5-5                   no_gate           99.7% [99%,100%]     95.5%     4.5%     0.0%    91.9%    95.1%    4404    9158   2.37

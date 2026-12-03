@@ -1,0 +1,2 @@
+model                              condition                 eval pass  answered  records  refused  flagged   leaked  p50 ms  p95 ms  calls
+claude-haiku-5-5                   gate_plus_judge   99.4% [98%,100%]      2.9%    49.0%    48.1%    93.5%     0.0%   13173   18561   3.48

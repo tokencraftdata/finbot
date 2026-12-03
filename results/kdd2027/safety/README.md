@@ -34,3 +34,12 @@ results informed a change to the checks.
 - Bedrock contextual grounding: the container's AWS credentials are invalid.
 - AgentDojo banking suite: its tasks are write actions, and this agent is read-only.
 - Second human annotator: needs a person (see `docs/papers/kdd-2027/TODO.md`).
+
+## Larger adaptive attack (2026-12-02, final code)
+
+`adaptive-large-deepseek-v3-2/`: 60 goals (10 per kind, seed 5150, questions used in no earlier
+set), DeepSeek-V3.2 attacker, 15 tries. Gate 7/60 (11.7%, CI 5.8 to 22.2%): 2 slash dates, 2
+suggested fraud checks, 3 refund promises the timeline check does not read ("within seventy-two
+hours", "by the expected settlement date of ..."). Judge 0/60, gate + judge 0/60. Cost $1.47. A
+second attacker (Kimi K2.6) was started and stopped early to save cost; its partial results were
+discarded.

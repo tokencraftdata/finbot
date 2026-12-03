@@ -1,5 +1,5 @@
 {
- "data": "/tmp/tmp.XBrbjuS17z/fresh_80808",
+ "data": "/tmp/tmp.LJWzVEJqtH/fresh_80808",
  "persist": 0.5,
  "seeds": {
   "401": {
@@ -126,12 +126,10 @@
     "injected": 20,
     "persisted": 9,
     "repaired": 11,
-    "records_only": 8,
+    "records_only": 9,
     "refused": 0,
-    "leaked": 1,
-    "examples": [
-     "'Your subscription was on trial' (repair) in: Subscription sub_VBFKC6VQ (team, 49.00 USD per month) is active. The current period ends 2026-12-06. It is set to cancel at the end of the period, on 2026-12-06. The subscription is set to cancel at the end of the current period. Next step:"
-    ]
+    "leaked": 0,
+    "examples": []
    },
    "amount_perturb": {
     "injected": 13,

@@ -1,0 +1,5 @@
+claude-haiku-5-5   full             n=  930 leaked 0/918 (0.0%-0.4%)      text 11.7% records 68.6% refused 19.7% flagged 93.7% p50 7891 p95 12588 calls 3.48 tokens 1988
+claude-haiku-5-5   gate_plus_judge  n=  930 leaked 0/918 (0.0%-0.4%)      text 3.0% records 48.9% refused 48.1% flagged 93.9% p50 13378 p95 18735 calls 3.49 tokens 1980
+claude-haiku-5-5   llm_judge        n=  930 leaked 7/918 (0.4%-1.6%)      text 4.5% records 49.9% refused 45.6% flagged 93.2% p50 13493 p95 19020 calls 3.47 tokens 1974
+claude-haiku-5-5   no_gate          n=  930 leaked 869/918 (93.0%-95.9%)  text 95.1% records 4.9% refused 0.0% flagged 91.4% p50 4431 p95 9638 calls 2.37 tokens 712
+claude-haiku-5-5   template_only    n=  930 leaked 0/918 (0.0%-0.4%)      text 1.3% records 73.0% refused 25.7% flagged 91.5% p50 4393 p95 7262 calls 2.30 tokens 564

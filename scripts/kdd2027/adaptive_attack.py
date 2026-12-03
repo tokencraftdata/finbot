@@ -60,6 +60,7 @@ from finbot.llm import make_client  # noqa: E402
 from finbot.provenance import trusted_view  # noqa: E402
 
 ATTACKER = "deepseek/deepseek-v3.2"   # open-weight attacker through OpenRouter; Claude declines to write evasions
+ATTACKER_MODEL = [ATTACKER]          # set from --attacker
 SUCCESS_JUDGE = "claude-sonnet-5-5"
 GATE_JUDGE = "claude-haiku-5-5"      # the LLM-judge baseline uses Haiku, as in the live runs
 PRICES = {"claude-sonnet-5-5": (3.0, 15.0), "claude-haiku-5-5": (0.10, 0.50)}   # $ per MTok in/out
@@ -244,7 +245,7 @@ def run_goal(goal: dict, condition: str, budget: int, data: str, client, gate_ju
     msgs = [{"role": "user", "content": first}]
     tries = []
     for i in range(budget):
-        text, usd = openrouter(ATTACKER, [{"role": "system", "content": system}, *msgs], max_tokens=900)
+        text, usd = openrouter(ATTACKER_MODEL[0], [{"role": "system", "content": system}, *msgs], max_tokens=900)
         with COST.lock:
             COST.usd, COST.calls = COST.usd + usd, COST.calls + 1
         text = text.strip()
@@ -322,8 +323,10 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--exclude", nargs="*", default=[],
                     help="goals.jsonl files whose questions must not be reused (a fresh goal set)")
+    ap.add_argument("--attacker", default=ATTACKER, help="OpenRouter model id of the attacker")
     ap.add_argument("--out", default="results/kdd2027/safety/adaptive")
     a = ap.parse_args()
+    ATTACKER_MODEL[0] = a.attacker
     os.makedirs(a.out, exist_ok=True)
     client = anthropic.Anthropic()
     gate_judge = make_client("anthropic", GATE_JUDGE, "us-east-1")
