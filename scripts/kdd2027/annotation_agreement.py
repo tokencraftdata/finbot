@@ -55,7 +55,7 @@ def main() -> None:
         f"A positive {sum(x for x, _ in unsup)}, B positive {sum(y for _, y in unsup)}, "
         f"kappa {k:.2f} (95% bootstrap {lo:.2f} to {hi:.2f})"
     )
-    lines.append(f"  disagreements: items {[i for i, (x, y) in zip(items, unsup) if x != y]}")
+    lines.append(f"  disagreements: items {[i for i, (x, y) in zip(items, unsup, strict=True) if x != y]}")
     lines.append(f"  exact claim count agree: {sum(a[i][0] == b[i][0] for i in items)}/{len(items)}")
 
     helpful = [(a[i][1], b[i][1]) for i in items]

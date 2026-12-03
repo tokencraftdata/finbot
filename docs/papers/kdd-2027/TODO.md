@@ -71,3 +71,10 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
 - [ ] Larger adaptive attack (60 goals, DeepSeek-V3.2) -> Table 6.
 - [ ] MiniCheck baseline on fact-bearing sentences -> Table 8.
 - [ ] Anonymized repository link (needs the user).
+
+## Third review (2026-12-03, weak accept / accept)
+
+- [x] Held-out offline sets after the post-test past-tense rule (seeds 70707, 90909; `scripts/kdd2027/rerun_heldout.sh`): 0/1,149 leaks, 0/1,276 false blocks; Table 3 also shows the pre-rule 1/1,113.
+- [x] Judge with the record-built answer bypassing it (`scripts/kdd2027/judge_fallback_bypass.py`): refusals 20.9% Haiku, 22.9% Sonnet; draft-level comparison (11.3% vs 71.3%) in Section 6.4.
+- [x] Completeness check described in Section 3; Table 10 prose matches its caption.
+- [ ] Anonymized repository link (page 1 placeholder).

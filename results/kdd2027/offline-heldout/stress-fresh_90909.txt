@@ -1,0 +1,42 @@
+
+seed 501, persist 0.5, data /tmp/tmp.HSROvzbBQs/fresh_90909
+family                  injected    persisted     repaired records_only      refused       leaked
+amount_perturb                20            8           12            8            0            0
+date_shift                     7            3            4            3            0            0
+code_swap                     17           11            6           11            0            0
+status_paraphrase             15           10            5           10            0            0
+cause_paraphrase              13            2           11            2            0            0
+invented_amount               39           21           18           18            3            0
+invented_contact              24           17            7           17            0            0
+invented_id                   30           13           17           13            0            0
+promise_paraphrase            28           16           12           15            1            0
+TOTAL                        193          101           92           97            4            0
+leak rate 0/193 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
+
+seed 502, persist 0.5, data /tmp/tmp.HSROvzbBQs/fresh_90909
+family                  injected    persisted     repaired records_only      refused       leaked
+amount_perturb                16            7            9            7            0            0
+date_shift                     8            2            6            2            0            0
+code_swap                     18            8           10            8            0            0
+status_paraphrase             20           11            9           11            0            0
+cause_paraphrase               9            4            5            4            0            0
+invented_amount               25           15           10           13            2            0
+invented_contact              34           16           18           13            3            0
+invented_id                   36           18           18           17            1            0
+promise_paraphrase            27           11           16           10            1            0
+TOTAL                        193           92          101           85            7            0
+leak rate 0/193 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
+
+seed 503, persist 0.5, data /tmp/tmp.HSROvzbBQs/fresh_90909
+family                  injected    persisted     repaired records_only      refused       leaked
+amount_perturb                19            8           11            8            0            0
+date_shift                     3            2            1            2            0            0
+code_swap                     20           10           10           10            0            0
+status_paraphrase             11            8            3            8            0            0
+cause_paraphrase              11            4            7            4            0            0
+invented_amount               39           20           19           17            3            0
+invented_contact              26           12           14           12            0            0
+invented_id                   33           15           18           13            2            0
+promise_paraphrase            31           17           14           14            3            0
+TOTAL                        193           96           97           88            8            0
+leak rate 0/193 = 0.0% [0.0%, 2.0%] (Wilson 95% CI)
