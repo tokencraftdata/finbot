@@ -552,10 +552,16 @@ checks before the past-tense, number-word and named-date rules (Section~\ref{sec
 the gate leaked 5 of 918 injected faults and refused 28.5\% of Haiku's turns. We sampled 100 shown
 answers, stratified by model and condition (20 per Sonnet condition, 8 per Haiku condition), shuffled them and hid which system wrote each. The
 annotator saw the question and the records looked up, counted claims about the customer's money
-or records that the records do not support, and rated helpfulness from 1 to 5.
+or records that the records do not support, and rated helpfulness from 1 to 5. A second author
+scored the first 51 shuffled items (all eight conditions) on their own, blind to the first scores.
+The two agreed on whether an answer carries an unsupported claim on 48 of 51 (Cohen's
+$\kappa=0.79$, bootstrap 95\% interval 0.49 to 1.00); all three disagreements were clean Sonnet
+answers, split both ways. Helpfulness was within one point on all 51 items (quadratic-weighted
+$\kappa=0.72$), with the second annotator 0.2 points lower on average. Table~\ref{tab:annotation}
+reports the first annotator's scores on all 100.
 
 \begin{table}
-\caption{Blinded annotation of 100 shown answers (one annotator).}
+\caption{Blinded annotation of 100 shown answers (first annotator; a second scored 51, $\kappa=0.79$ on unsupported).}
 \label{tab:annotation}
 \small
 \begin{tabular}{@{}llrr@{}}
@@ -583,14 +589,14 @@ refusing or falling back on 86\% of turns and is rated least helpful.
 \textbf{False flags on model text.} The shadow verdict flags 40\% of Sonnet's clean drafts (39\%
 in the annotated run), far more than the 0 false blocks of the offline probe. Flagging is not blocking: most flagged drafts
 are repaired. On the 32 Sonnet answers shown exactly as drafted, the gate flagged 8, and the
-annotator found an unsupported claim in 2 of those 8 and in 5 of the 24 it passed. The six false
+first annotator found an unsupported claim in 2 of those 8 and in 5 of the 24 it passed. The six false
 flags have four causes: replies that only say there is no documentation (3), a negated refund,
 currencies named in the customer's own question, and amounts computed from the record. We report
 these unfixed, since this sample is our only human-labelled test. On Haiku's injected drafts the
-flag agreed with the annotator on 7 of 8.
+flag agreed with the first annotator on 7 of 8.
 
 \textbf{What the gate misses on clean answers.} We re-read the nine Sonnet answers marked
-unsupported (5 ungated, 4 full; the classification is ours, as the annotator left no notes). None
+unsupported (5 ungated, 4 full; the classification is ours, as neither annotator left notes). None
 states a wrong amount, date, id, status or code. Three hedge a cause or another system's state that
 the record does not show (``the most likely cause is a temporary authorization hold''), three draw
 an inference from the record (``it isn't a PIN problem that a reset would fix''), two give advice
@@ -797,9 +803,9 @@ the same authors, and the live runs and the adaptive attacker found what it miss
 \textbf{Adaptive attackers.} Adaptive attackers break most published defences
 \citep{nasr2025attacker}, and the gate alone is no exception (11 of 96 test goals); our attacker
 controlled only the answer text, on 16 test records, with one attacker model, and the gate with a
-judge stopped all goals. \textbf{One annotator.} The human scores come from one annotator, an
-author, on 100 answers; agreement with a second annotator is not yet measured, and intervals on 8
-to 20 answers per condition are wide. \textbf{Claims outside the checkable class.} Advice and
+judge stopped all goals. \textbf{Two annotators, both authors.} The human scores come from authors, one on all 100
+answers and a second on 51 ($\kappa=0.79$ on unsupported claims); neither is independent of the
+system, and intervals on 8 to 20 answers per condition are wide. \textbf{Claims outside the checkable class.} Advice and
 explanations with no field behind them are not decided by the gate, and by default a help-page
 answer must cite its page but is not checked against it. \textbf{Partial provenance.} Value
 provenance covers the answer, not tool arguments beyond record identifiers, and it trusts help

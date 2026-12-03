@@ -41,14 +41,15 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
       fold the history into one paragraph; (3) say in the intro that the gate is the first of two
       layers (gate + judge: 0 of 36 adaptive goals); (4) rename the system for anonymity.
 - [x] Trim: restructure brought the main text to about 6.5 pages (references start on page 7).
-- [x] Trust-boundary figure added (2026-12-02). Still open: room for and the second
-      annotator's kappa.
+- [x] Trust-boundary figure added (2026-12-02). Second annotator's kappa added 2026-12-03.
 - [ ] Before submission: the anonymized repository must also not say "finbot" (package name, paths).
 
 ## Evaluation
 
-- [ ] Second annotator on at least 50 of the 100 blinded second-round answers
-      (`results/annotation_round2/`), then report Cohen's kappa in Section 6.4 and Limitations.
+- [x] Second annotator on 51 of the 100 blinded second-round answers (2026-12-03,
+      `results/annotation_round2/scores_rater_b.csv`, `agreement.txt`,
+      `scripts/kdd2027/annotation_agreement.py`): kappa 0.79 on unsupported, 0.72 quadratic on
+      helpfulness; reported in Section 6 and Limitations.
 
 ## References and text
 
