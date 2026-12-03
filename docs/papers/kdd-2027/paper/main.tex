@@ -40,8 +40,8 @@ logs each decision to a tamper-evident audit log, and falls back to one guided r
 answer built by code from the record. We contribute a \textbf{declarative domain format} under which
 one verifier core covers twelve fintech record types; \textbf{value provenance}, which stops text a
 merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
-not share the verifier's assumptions. On offline test data, 0 of 1,113 randomized faults reached the user and
-0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
+not share the verifier's assumptions. On held-out offline data generated after the last change, 0 of 1,149 randomized faults reached the
+user and 0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
 Claude models, the gate let 0 of 918 injected faults through, against 95\% with prompting alone
 (0 of 148 with an open-weight 7B writer, on checks from before the last rule),
 and refused less than half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
@@ -128,7 +128,7 @@ This paper makes three contributions:
 \end{enumerate}
 
 The results support a layered design. The gate alone holds where claims take the forms it parses:
-0 of 1,113 randomized faults on test data and 0 of 918 faults injected into live answers reached
+0 of 1,149 randomized faults on held-out offline data and 0 of 918 faults injected into live answers reached
 the customer,
 against 98\% past a content-safety classifier, and no planted third-party value got through. An
 attacker who knows the rules still finds wordings it does not parse (11 of 96 goals), and an LLM
@@ -384,8 +384,9 @@ other 51 intents (``exchange\_\allowbreak{}rate'', \ldots) have no record behind
 help page or say it does not know. A set has 310 questions, 208 with a record.
 
 \textbf{Development and test.} We built the checks against development material and report the
-final code on material first used after the last change it could have shaped: two offline data
-sets (seeds 60601 and 80808), 310 Banking77 questions from its \emph{training} split (none shared
+final code on material that did not shape the checks: two held-out offline data sets generated
+after the last change (seeds 70707 and 90909), two earlier offline test sets (seeds 60601 and 80808,
+whose first run prompted the past-tense rule; Section~\ref{sec:rq1}), 310 Banking77 questions from its \emph{training} split (none shared
 with the development questions), and fresh adaptive-attack goals on records the attacker had not
 seen. Development results, and what they changed, are summarised in Section~\ref{sec:dev}.
 
