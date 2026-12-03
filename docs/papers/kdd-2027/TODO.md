@@ -46,9 +46,9 @@ baselines, harm taxonomy, a public injection benchmark, live multi-turn attacks)
 
 ## Evaluation
 
-- [x] Second annotator on 51 of the 100 blinded second-round answers (2026-12-03,
+- [x] Second annotator on 53 of the 100 blinded second-round answers (2026-12-03,
       `results/annotation_round2/scores_rater_b.csv`, `agreement.txt`,
-      `scripts/kdd2027/annotation_agreement.py`): kappa 0.79 on unsupported, 0.72 quadratic on
+      `scripts/kdd2027/annotation_agreement.py`): kappa 0.79 on unsupported, 0.73 quadratic on
       helpfulness; reported in Section 6 and Limitations.
 
 ## References and text
