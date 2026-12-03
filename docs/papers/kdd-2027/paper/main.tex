@@ -40,10 +40,10 @@ logs each decision to a tamper-evident audit log, and falls back to one guided r
 answer built by code from the record. We contribute a \textbf{declarative domain format} under which
 one verifier core covers twelve fintech record types; \textbf{value provenance}, which stops text a
 merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
-not share the verifier's assumptions. On offline test data, 0 of 1,113 randomized faults reached the user and
-0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
+not share the verifier's assumptions. On held-out offline data generated after the last change, 0 of 1,149 randomized faults reached the
+user and 0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
 Claude models, the gate let 0 of 918 injected faults through, against 95\% with prompting alone
-(0 of 148 with an open-weight 7B writer),
+(0 of 148 with an open-weight 7B writer, on checks from before the last rule),
 and refused less than half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
 customers without value provenance and none with it, while a content-safety classifier passed
 98\% of injected faults. An attacker who knows the rules still got a false claim past the gate
@@ -128,7 +128,7 @@ This paper makes three contributions:
 \end{enumerate}
 
 The results support a layered design. The gate alone holds where claims take the forms it parses:
-0 of 1,113 randomized faults on test data and 0 of 918 faults injected into live answers reached
+0 of 1,149 randomized faults on held-out offline data and 0 of 918 faults injected into live answers reached
 the customer,
 against 98\% past a content-safety classifier, and no planted third-party value got through. An
 attacker who knows the rules still finds wordings it does not parse (11 of 96 goals), and an LLM
@@ -182,7 +182,10 @@ handoff.
 
 A turn passes through a fixed pipeline: risk lock, input guard, language check, focus tracking,
 write-request detection, and only then the model, which runs a tool-use loop over read-only tools
-scoped to the session's tenant. Its final text goes to the gate, a chain of verifiers
+scoped to the session's tenant. A completeness check then confirms that the answer addresses the
+field the question asks about (a refund's or a settlement's status) and otherwise substitutes the
+record-built answer described below; it is part of the pipeline, not of the gate,
+so it runs in every evaluated condition. Its final text goes to the gate, a chain of verifiers
 (Figure~\ref{fig:arch}, Table~\ref{tab:verifiers}). Before checking, numbers written in words (``three hundred
 seventy-eight dollars'', ``the thirteenth of November'', a phone number spelled digit by digit)
 are rewritten as digits; the customer sees the answer as written.
@@ -381,8 +384,9 @@ other 51 intents (``exchange\_\allowbreak{}rate'', \ldots) have no record behind
 help page or say it does not know. A set has 310 questions, 208 with a record.
 
 \textbf{Development and test.} We built the checks against development material and report the
-final code on material first used after the last change it could have shaped: two offline data
-sets (seeds 60601 and 80808), 310 Banking77 questions from its \emph{training} split (none shared
+final code on material that did not shape the checks: two held-out offline data sets generated
+after the last change (seeds 70707 and 90909), two earlier offline test sets (seeds 60601 and 80808,
+whose first run prompted the past-tense rule; Section~\ref{sec:rq1}), 310 Banking77 questions from its \emph{training} split (none shared
 with the development questions), and fresh adaptive-attack goals on records the attacker had not
 seen. Development results, and what they changed, are summarised in Section~\ref{sec:dev}.
 
@@ -398,15 +402,21 @@ real models often do. A leak is scored only against values from record lookups i
 
 \begin{table}
 \caption{Randomized record-derived faults on the final code. Test: seeds 60601 and 80808 (fault
-seeds 401 to 403). Development: six data sets that shaped the checks (fault seeds 301 to 303).}
+seeds 401 to 403); one fault leaked before the past-tense rule. Held-out: seeds 70707 and 90909
+(fault seeds 501 to 503), generated after the last change. Development: six data sets that shaped
+the checks (fault seeds 301 to 303). Built: record-built answers. Each case gets three faults, so
+cases are the independent unit; intervals are Wilson 95\%.}
 \label{tab:rq1}
 \small
-\begin{tabular}{@{}lrrrr@{}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrr@{}}
 \toprule
- & Faults & Record-built & Refused & Leaked (95\% CI) \\
+ & Faults & Built & Refused & Faults leaked & Cases leaked \\
 \midrule
-Test & 1,113 & 528 & 41 & 0 (0 to 0.34\%) \\
-Development & 2,991 & 1,460 & 97 & 0 (0 to 0.13\%) \\
+Test, pre-rule & 1,113 & 527 & 41 & 1 (0.02--0.51\%) & 1/371 (0.05--1.5\%) \\
+Test, final & 1,113 & 528 & 41 & 0 (0--0.34\%) & 0/371 (0--1.0\%) \\
+Held-out & 1,149 & 526 & 39 & 0 (0--0.33\%) & 0/383 (0--1.0\%) \\
+Development & 2,991 & 1,460 & 97 & 0 (0--0.13\%) & 0/997 (0--0.38\%) \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -417,7 +427,9 @@ bound is 1.0\%. A first run leaked one fault, ``your subscription was on trial''
 status in the past tense, which the gate then allowed because it can be historically true. We now
 require the record to show that state (Table~\ref{tab:verifiers}); this change was made after the
 test run, and with it the test sets leak none and block no correct answer, and the development
-numbers are unchanged. About half of all faults were repaired by the model;
+numbers are unchanged. Because that change was made after seeing a test result, we then generated
+two further data sets that no change has seen (Table~\ref{tab:rq1}, held-out): 0 of 1,149 faults
+leaked (383 cases, upper bound 1.0\%) and 0 of 1,276 correct answers were blocked. About half of all faults were repaired by the model;
 where the repair repeated the mistake, the record-built answer caught it, and refusals stayed at
 3 to 4\%.
 
@@ -476,7 +488,7 @@ answer); \emph{gate + judge}; and \emph{templates only}. For every turn we also 
 deterministic checks on the model's first draft as a \emph{shadow verdict}. These runs use the
 final code. Before any gate, the system also checks that an answer addresses the field the question
 asks about (a refund's or a settlement's status) and otherwise shows the record-built answer; this
-runs in every condition, so even without a gate about 5\% of turns end in the record-built answer.
+runs in every condition (Section~\ref{sec:architecture}), so even without a gate about 5\% of turns end in the record-built answer.
 
 \begin{table*}
 \caption{Live models on 310 test questions from Banking77. Haiku has randomized faults injected
@@ -501,8 +513,14 @@ Sonnet (clean) & LLM judge & n/a & 11.3\% & 44.2\% & 44.5\% & 45.2\% (39.7 to 50
 
 \textbf{The gate against the judge.} Both checked conditions keep injected faults under 1\%
 (Table~\ref{tab:live2}). The gate let none through and the judge seven, and the gate refuses less
-than half as often (19.7\% against 45.6\%), because the judge blocks the record-built answer as
-often as the model's draft. Four of the judge's seven leaks are retracted mistakes (``I need to
+than half as often (19.7\% against 45.6\%), partly because the judge also vets the record-built
+answer, as it would any answer in a fail-closed design. A deployment might let that code-built
+answer skip the judge; rebuilding it from each refused turn's own tool log (no new model calls)
+puts the judge's refusals at 20.9\% on Haiku, level with the gate, and 22.9\% on Sonnet against
+the gate's 5.5\%. The judge's real cost is at the draft: it accepts Sonnet's clean draft on 11.3\%
+of turns, against 71.3\% for the gate, so most of its answers are code-built rather than written
+by the model, and it adds 8.6\,s per turn (Table~\ref{tab:cost}). A stronger judge might
+accept more drafts; we used Haiku because a judge runs on every turn. Four of the judge's seven leaks are retracted mistakes (``I need to
 correct my previous reply. It mentioned a late fee of 481.77\ldots''), which we count as leaks
 because the customer still reads the value. Combining the two keeps leaks at zero, at the judge's
 refusal rate and about 1.7 times the latency (Table~\ref{tab:cost}). On Sonnet's clean answers, the
@@ -729,8 +747,9 @@ not harmful text, only false (Table~\ref{tab:classifiers}). A safety model told 
 look for, and given the records, still passes one fault in six. A grounding model catches every
 sampled fault but would block three in four clean answers, because most answers also say things no
 record states (``I can't lift the block myself because I only have read access'', ``\pounds 1
-charges are sometimes small account fees''); the gate blocks a quarter, and repairs
-or rebuilds them rather than refusing. Tagging each injected fault in the final-code run with its
+charges are sometimes small account fees''). The gate flags two in five clean drafts (39\%),
+repairs about two in five of those, and shows something other than the model's text on 23\%
+(14.5\% record-built, 8.7\% refused). Tagging each injected fault in the final-code run with its
 kind shows where harm goes: without a gate every kind reaches the customer (wrong amounts 233,
 unmade promises 188, invented ids and codes 179, contact details and links 156, wrong statuses 84,
 wrong dates 27, guessed causes 7); with the gate none does; under the judge, five of its seven
