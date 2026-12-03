@@ -1,0 +1,5 @@
+model                              condition                 eval pass  answered  records  refused  flagged   leaked  p50 ms  p95 ms  calls
+qwen2.5:7b                         full              98.0% [95%,100%]     24.0%    52.0%    24.0%    79.3%     0.0%   13023   24845   2.89
+qwen2.5:7b                         gate_plus_judge   96.0% [93%,99%]      2.0%     0.7%    97.3%    81.3%     0.0%   44553   61844   2.89
+qwen2.5:7b                         llm_judge         98.7% [97%,100%]      2.0%     0.7%    97.3%    80.0%     0.0%   44079   64764   2.89
+qwen2.5:7b                         no_gate           96.7% [93%,99%]     92.7%     7.3%     0.0%    70.7%    91.9%    5887   16083   1.80

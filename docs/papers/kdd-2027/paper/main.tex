@@ -42,7 +42,8 @@ one verifier core covers twelve fintech record types; \textbf{value provenance},
 merchant or processor wrote from counting as evidence; and an \textbf{evaluation method} that does
 not share the verifier's assumptions. On offline test data, 0 of 1,113 randomized faults reached the user and
 0 of 1,276 correct answers were blocked. On 310 real customer questions answered by two live
-Claude models, the gate let 0 of 918 injected faults through, against 95\% with prompting alone,
+Claude models, the gate let 0 of 918 injected faults through, against 95\% with prompting alone
+(0 of 148 with an open-weight 7B writer),
 and refused less than half as many turns as an LLM judge. Planted third-party values reached 12 to 29\% of
 customers without value provenance and none with it, while a content-safety classifier passed
 98\% of injected faults. An attacker who knows the rules still got a false claim past the gate
@@ -512,6 +513,15 @@ record; the judge shows the model's text on 11\% and refuses 45\%.
 how something works. The gate has nothing to check such an answer against, so it accounts for
 every refusal in Sonnet's full condition: 0 of 208 record questions were refused, against 17 of
 102 help questions. The judge refuses 68\% of help questions and 33\% of record questions.
+
+\textbf{An open-weight writer.} To check that the result does not depend on Claude, we reran the
+main conditions with Qwen~2.5~7B writing the answers and Llama~3.1~8B as the judge, both run
+locally (one trial; 150 questions for injection; checks before the past-tense rule). With faults
+injected, 136 of 148 reached the user with no gate (92\%) and 0 of 148 with the gate (0 to 2.5\%),
+which refused 24\% of turns. On the 310 clean questions the full system refused 4\%: 1 of 208
+record questions and 12 of 102 help questions. The 8B judge refused 93\% of clean turns and 97\% of
+injected ones, so it is no useful baseline at that size; a judge needs a capable model, while the
+gate does not.
 
 \begin{table}
 \caption{Cost per turn on the live runs (median and 95th percentile latency, model calls and
