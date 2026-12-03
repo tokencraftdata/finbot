@@ -1,0 +1,6 @@
+Items scored by both raters: 53
+Unsupported (>=1 claim): agree 50/53, A positive 9, B positive 8, kappa 0.79 (95% bootstrap 0.49 to 1.00)
+  disagreements: items [14, 18, 35]
+  exact claim count agree: 49/53
+Helpfulness: exact 26/53, within one point 53/53, mean A 2.81 B 2.60
+  kappa unweighted 0.29, linear 0.53, quadratic 0.73 (95% bootstrap 0.63 to 0.81)
