@@ -19,6 +19,8 @@ Start with the one-page diagram, then read in the order that fits your question.
 | Crash recovery, the session store, hallucination control | [reliability.md](reliability.md) |
 | Adding a product area, and where the design does not fit | [domains.md](domains.md) |
 | Scaling to many agents and many tenants | [platform-design.md](platform-design.md) |
+| Building another agent on the same controls; the two security agents | [agent-sdk.md](agent-sdk.md) |
+| Assets, attackers, trust boundaries and the control for each threat | [threat-model.md](threat-model.md) |
 | The two papers and what each one claims | [papers/README.md](papers/README.md) |
 | The design and its evaluation as a paper (KDD 2027) | [papers/kdd-2027/paper/main.tex](papers/kdd-2027/paper/main.tex) |
 | NAACL demo contribution and evaluation plan | [papers/naacl-2027/demo-plan.md](papers/naacl-2027/demo-plan.md) |

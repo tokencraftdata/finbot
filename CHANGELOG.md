@@ -40,6 +40,18 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Claim binding: values in a clause must come from the record it names (PR 9); tokens without a
   subject cannot start sessions and sessions without an owner are refused.
 
+- Agent kit (`finbot/agentkit.py`): an `AgentSpec` and its `Tool`s are all a team writes to get
+  an agent with the same identity, least-access, grant, tenancy, screening, masking, limit and
+  audit controls as the support bot. Two security agents are built on it with synthetic data
+  (`finbot/agents/secops.py`: alert triage and access review; `python scripts/secops_demo.py`).
+- Identity for kit agents: each turn names its caller again; a different person, tenant or role,
+  a revoked token or user, and an idle or old session are refused; revocation is checked before
+  each round of tool calls.
+- Agent-to-agent identity: grants name the agent and its tool set, so one agent's grant opens no
+  other agent's tools; a hand-off keeps the person, re-applies the target's roles and records
+  the chain of agents in the grant.
+- Threat model (`docs/threat-model.md`).
+
 ### Changed
 - Session ids are `<tenant>.<uuid>`; new values are sealed as `fbenc2:` (tenant in the context).
 - A session belongs to the user who started it; a change of role, groups or scopes requires a new

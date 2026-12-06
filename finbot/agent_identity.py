@@ -141,22 +141,40 @@ class GrantIssuer:
             raise GrantDenied("bad grant signature")
         return claims
 
-    def mint(self, subject: str, tenant_id: str, session_id: str, scopes: Iterable[str]) -> str:
+    def mint(self, subject: str, tenant_id: str, session_id: str, scopes: Iterable[str], *,
+             actor: str = AGENT, audience: str = AUDIENCE, exact: bool = False, via: Sequence[str] = ()) -> str:
+        """`actor` is the agent the grant is for and `audience` the tool set it opens; the
+        defaults are the support bot's. `exact`: the caller (finbot/agentkit.py) has already cut
+        the scopes to its own agent's ceiling, so the support bot's ceiling is not applied.
+        `via`: the agents this request passed through first, outermost last (RFC 8693 `act`)."""
         now = int(self.clock())
-        claims = {"sub": subject or "anonymous", "act": {"sub": AGENT}, "tenant_id": tenant_id, "sid": session_id,
-                  "scope": " ".join(sorted(delegate(scopes))), "aud": AUDIENCE, "iat": now,
+        act: dict = {"sub": actor}
+        inner = act
+        for earlier in via:
+            inner["act"] = {"sub": earlier}
+            inner = inner["act"]
+        granted = frozenset(scopes) if exact else delegate(scopes)
+        claims = {"sub": subject or "anonymous", "act": act, "tenant_id": tenant_id, "sid": session_id,
+                  "scope": " ".join(sorted(granted)), "aud": audience, "iat": now,
                   "exp": now + self.ttl_s, "jti": uuid.uuid4().hex}
         return self._encode(claims)
 
-    def verify(self, token: str, *, tool: str, tenant_id: str, session_id: str) -> Grant:
-        """The grant, if it lets this tool run for this tenant and session; else GrantDenied."""
+    def verify(self, token: str, *, tool: str, tenant_id: str, session_id: str, needed: str | None = None,
+               actor: str = AGENT, audience: str = AUDIENCE, exact: bool = False) -> Grant:
+        """The grant, if it lets this tool run for this tenant, session and agent; else GrantDenied.
+        `needed` is the tool's scope when the caller knows it (an agent built on the kit declares
+        it on the tool); otherwise it is looked up for the support bot's tools. `exact`: the
+        scope must be held by name, with no "read:*" wildcard."""
         c = self._decode(token)
-        if c.get("aud") != AUDIENCE or float(c.get("exp", 0)) < self.clock():
-            raise GrantDenied("grant expired or not for tools")
+        if c.get("aud") != audience or float(c.get("exp", 0)) < self.clock():
+            raise GrantDenied("grant expired or not for these tools")
         if c.get("tenant_id") != tenant_id or c.get("sid") != session_id:
             raise GrantDenied("grant is for another tenant or session")
-        needed = scope_for_tool(tool)
+        act = c.get("act")
+        if not isinstance(act, dict) or act.get("sub") != actor:
+            raise GrantDenied("grant is for another agent")
+        needed = needed or scope_for_tool(tool)
         scopes = frozenset(str(c.get("scope", "")).split())
-        if needed is None or not allows(scopes, needed):
+        if needed is None or not (needed in scopes if exact else allows(scopes, needed)):
             raise GrantDenied(f"grant lacks scope {needed or 'for an undeclared tool'}")
-        return Grant(c["jti"], c["sub"], c["act"]["sub"], c["tenant_id"], c["sid"], scopes, float(c["exp"]))
+        return Grant(c["jti"], c["sub"], act["sub"], c["tenant_id"], c["sid"], scopes, float(c["exp"]))

@@ -1,0 +1,9 @@
+{"asset_id": "ast_LAPTOP0412", "criticality": "low", "internet_facing": false, "kind": "laptop", "owner_team": "it_endpoints", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_BUILDSRV07", "criticality": "high", "internet_facing": false, "kind": "build_server", "owner_team": "platform_build", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_DATALAKE01", "criticality": "critical", "internet_facing": false, "kind": "data_store", "owner_team": "data_platform", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_LAPTOP0388", "criticality": "low", "internet_facing": false, "kind": "laptop", "owner_team": "it_endpoints", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_IAMCORE", "criticality": "critical", "internet_facing": false, "kind": "identity_service", "owner_team": "identity", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_LAPTOP0520", "criticality": "low", "internet_facing": false, "kind": "laptop", "owner_team": "it_endpoints", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_SSOEDGE", "criticality": "high", "internet_facing": true, "kind": "sign_in_gateway", "owner_team": "identity", "tenant_id": "sec_alpha"}
+{"asset_id": "ast_LAPTOP7001", "criticality": "low", "internet_facing": false, "kind": "laptop", "owner_team": "it_endpoints", "tenant_id": "sec_beta"}
+{"asset_id": "ast_ARCHIVE02", "criticality": "critical", "internet_facing": true, "kind": "data_store", "owner_team": "data_platform", "tenant_id": "sec_beta"}
