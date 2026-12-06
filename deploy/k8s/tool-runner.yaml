@@ -1,0 +1,105 @@
+# A tool the agents should not trust runs here, not in the agent's pod (finbot/tool_runner.py).
+# This pod has the tool's code and the PUBLIC half of the grant key, and nothing else:
+#   - no IAM role: its service account has no role annotation, and no token is mounted
+#   - no way out: default-deny applies and the shared egress policy leaves these pods out
+#     (networkpolicy.yaml), so not even DNS
+#   - one way in: workers and the API, on port 8080
+# Each call must carry a grant signed by the agent platform's KMS key; the runner checks it with
+# the public key and can never make one. Build the image FROM the finbot image with the tool
+# modules added under /tools. Use one Deployment per set of tools that may share a pod.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: finbot-tool
+  namespace: finbot
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: finbot-tool
+  namespace: finbot
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: finbot-tool}
+  template:
+    metadata:
+      labels: {app: finbot-tool}
+    spec:
+      serviceAccountName: finbot-tool
+      automountServiceAccountToken: false
+      enableServiceLinks: false                   # no list of the namespace's services in its environment
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002                          # not the agent's user (10001)
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tool
+          image: REGISTRY/finbot-tool:VERSION
+          command: ["gunicorn", "finbot.tool_runner:from_env()", "--bind", "0.0.0.0:8080",
+                    "--workers", "2", "--threads", "2", "--worker-tmp-dir", "/tmp"]
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - {name: FINBOT_TOOLS, value: "lookup=vendor_tools.intel:lookup@intel:read"}
+            - {name: FINBOT_TOOL_AGENT, value: triage}
+            - {name: FINBOT_TOOL_ROOT, value: /tools}
+            # aws kms get-public-key --key-id <FINBOT_GRANT_KMS_KEY_ID> --query PublicKey --output text
+            - {name: FINBOT_GRANT_PUBLIC_DER, value: REPLACE_ME}
+            - {name: FINBOT_GRANT_KID, value: REPLACE_ME}      # the key id after "key/"
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}        # each call's empty working folder
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: finbot-tool
+  namespace: finbot
+spec:
+  selector: {app: finbot-tool}
+  ports: [{port: 8080, targetPort: http}]
+---
+# In: only from the pods that run agents.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tool-ingress-from-agents
+  namespace: finbot
+spec:
+  podSelector:
+    matchLabels: {app: finbot-tool}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions: [{key: app, operator: In, values: [finbot-worker, finbot-api]}]
+      ports: [{protocol: TCP, port: 8080}]
+---
+# Out of the agent pods to the tool pods (their other egress is in networkpolicy.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-egress-to-tools
+  namespace: finbot
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [finbot-worker, finbot-api]}]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: finbot-tool}
+      ports: [{protocol: TCP, port: 8080}]

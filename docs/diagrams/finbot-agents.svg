@@ -45,7 +45,7 @@
 <rect x="60" y="634" width="1080" height="186" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
 <text x="78" y="666" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#047857" text-anchor="start">Every turn, every agent: code decides, not the model</text>
 <text x="78" y="692" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Identity: same caller as the session; role unchanged; scopes not narrowed; not revoked; idle 30 min and lifetime 8 h limits</text>
-<text x="78" y="716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Grant: minted per round of tool calls, audience &lt;agent&gt;-tools, exact scopes; each tool call verifies it before it runs</text>
+<text x="78" y="716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Grant: minted per round of tool calls, audience &lt;agent&gt;-tools, exact scopes; checked before each tool runs, again in a tool pod</text>
 <text x="78" y="740" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Agent to agent: runs as the same person under the target&#x27;s roles; the grant carries the chain (RFC 8693 act);</text>
 <text x="78" y="764" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">at most three calls deep and no agent visited twice, so two linked agents cannot loop</text>
 <text x="78" y="788" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Results: tool output and another agent&#x27;s answer are screened for injected instructions and leaks before the model reads them</text>
@@ -54,17 +54,17 @@
 <path d="M 742 840 L 742 874" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
 <path d="M 1027 840 L 1027 874" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
 <rect x="40" y="876" width="265" height="190" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
-<text x="58" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#047857" text-anchor="start">Tool sandbox</text>
-<text x="58" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sandbox.py: child process</text>
-<text x="58" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">empty environment, temp dir</text>
-<text x="58" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">timeout; CPU, file and</text>
-<text x="58" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">process limits; memory</text>
-<text x="58" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">limit on Linux only</text>
+<text x="58" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#047857" text-anchor="start">Tools</text>
+<text x="58" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">trusted: in the agent&#x27;s process</text>
+<text x="58" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">careless: sandbox.py, a child</text>
+<text x="58" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">process with limits</text>
+<text x="58" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">untrusted: a pod of its own,</text>
+<text x="58" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">no role, no way out</text>
 <rect x="325" y="876" width="265" height="190" rx="10" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2"/>
 <text x="343" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#6d28d9" text-anchor="start">Session store</text>
 <text x="343" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sqlite or DynamoDB</text>
 <text x="343" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">a lease: one writer a session</text>
-<text x="343" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">a turn commits once</text>
+<text x="343" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">a turn and a write run once</text>
 <text x="343" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sessions survive a restart</text>
 <text x="343" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sealed per tenant</text>
 <rect x="610" y="876" width="265" height="190" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
@@ -82,7 +82,7 @@
 <text x="913" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">repeated denials lock</text>
 <text x="913" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">the session</text>
 <text x="40" y="1104" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">Verified offline (scripted model, hand-written data): tests/test_agentkit.py and tests/test_agent_service.py. Not deployed; not run against a live model.</text>
-<text x="40" y="1128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">Not built: a pod per tool with its own IAM role and no network. The sandbox limits a process, it is not a container boundary.</text>
+<text x="40" y="1128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">A tool pod (tool_runner.py) checks each call&#x27;s grant with the public key and cannot make one. Its manifest has not been applied to a cluster.</text>
 <rect x="40" y="1164" width="22" height="22" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
 <text x="72" y="1181" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">code decides</text>
 <rect x="191.2" y="1164" width="22" height="22" rx="5" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>

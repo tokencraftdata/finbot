@@ -1,4 +1,5 @@
 """Agents as a service: stored sessions, the HTTP API, agents asking each other, and the tool sandbox."""
+import dataclasses
 import io
 import json
 import os
@@ -17,7 +18,7 @@ from finbot.agents.secops import ScriptedSecOps, SecurityData, access_review_spe
 from finbot.sandbox import SandboxError, sandboxed  # noqa: E402
 from finbot.security import Forbidden, HmacJwtVerifier, Principal  # noqa: E402
 from finbot.security_gateway import SecurityEvents  # noqa: E402
-from finbot.store import LeaseHeld, SessionStore  # noqa: E402
+from finbot.store import LeaseHeld, SessionStore, StaleWrite  # noqa: E402
 from finbot.store_dynamo import DynamoSessionStore, InMemoryDynamo  # noqa: E402
 
 SIGNING = os.urandom(24).hex()             # made up for each run; nothing real is signed with it
@@ -179,12 +180,75 @@ class StoredSessions(ServiceCase):
     def test_a_hand_off_creates_a_stored_session_on_the_other_agent(self):
         t = self.token()
         sid = self.service.start(t, "triage")
-        new = self.service.hand_off(t, "triage", sid, "access_review")
+        new = self.service.hand_off(t, "triage", sid, "hand-0001", "access_review")
         self.assertEqual(self.store.load(new["session_id"])[1]["caller"]["via"], ["triage"])
         r = self.service.send(t, "access_review", new["session_id"], "msg-0001", "what can user_ravi.k reach?")
         self.assertIn("data_lake:read", r["answer"])
         with self.assertRaises(NotFound):
-            self.service.hand_off(self.token(sub="oli", role="on_call"), "triage", sid, "access_review")
+            self.service.hand_off(self.token(sub="oli", role="on_call"), "triage", sid, "hand-0002", "access_review")
+
+    def test_a_hand_off_sent_twice_opens_one_session(self):
+        t = self.token()
+        sid = self.service.start(t, "triage")
+        first = self.service.hand_off(t, "triage", sid, "hand-0001", "access_review")
+        self.service.send(t, "access_review", first["session_id"], "msg-0001", "what can user_ravi.k reach?")
+        again = self.build(worker="w2").hand_off(t, "triage", sid, "hand-0001", "access_review")
+        self.assertEqual(again, first)
+        self.assertEqual(self.store.load(first["session_id"])[1]["turns"], 1)     # and it was not reset
+        other = self.service.hand_off(t, "triage", sid, "hand-0002", "access_review")
+        self.assertNotEqual(other["session_id"], first["session_id"])
+        with self.assertRaises(Exception) as bad:
+            self.service.hand_off(t, "triage", sid, "", "access_review")
+        self.assertIn("msg_id", str(bad.exception))
+
+    def test_a_change_is_made_once_when_the_message_is_run_again_by_another_worker(self):
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "true_positive"}))
+
+        def service(worker, *steps):
+            p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+            agent = p.register(triage_spec(self.data), Script(*steps), approver=lambda *a: True)
+            return AgentService(p, self.store, self.verifier, worker_id=worker), agent
+        t = self.token()
+        first, agent = service("w1", note, text("Recorded."))
+        sid = first.start(t, "triage")
+        real_commit = self.store.commit_turn
+        # the write ran; the commit did not
+        self.store.commit_turn = lambda *a, **k: (_ for _ in ()).throw(StaleWrite("lost"))
+        with self.assertRaises(StaleWrite):
+            first.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM true positive")
+        self.store.commit_turn = real_commit
+        self.assertEqual(len(self.data.notes), 1)
+        second, agent2 = service("w2", note, text("Recorded."))
+        again = second.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM true positive")
+        self.assertEqual((len(self.data.notes), again["blocked_by"]), (1, None))
+        self.assertEqual(again["tools"], [{"name": "add_triage_note", "status": "found"}])
+        told = json.dumps(agent2.llm.seen[-1]["messages"])
+        self.assertIn("already_done", told)                           # the model is told, not left to guess
+        third = service("w3", note, text("Recorded."))[0].send(t, "triage", sid, "msg-0002",
+                                                               "mark alr_7H2K9QDM true positive")
+        self.assertEqual((len(self.data.notes), third["blocked_by"]), (2, None))  # a new message is a new request
+
+    def test_a_change_whose_outcome_is_unknown_is_never_repeated(self):
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+
+        def service(handler=None):
+            p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+            agent = p.register(triage_spec(self.data), Script(note, text("ok")), approver=lambda *a: True)
+            if handler:
+                agent.tools["add_triage_note"] = dataclasses.replace(agent.tools["add_triage_note"], handler=handler)
+            return AgentService(p, self.store, self.verifier, worker_id="w1")
+
+        def no_reply(caller, args):
+            raise TimeoutError("the alert queue did not answer")
+        svc, t = service(no_reply), self.token()
+        sid = svc.start(t, "triage")
+        real_commit = self.store.commit_turn
+        self.store.commit_turn = lambda *a, **k: (_ for _ in ()).throw(StaleWrite("lost"))
+        with self.assertRaises(StaleWrite):
+            svc.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.store.commit_turn = real_commit
+        again = service().send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.assertEqual((self.data.notes, again["tools"]), ([], [{"name": "add_triage_note", "status": "error"}]))
 
 
 class StoredSessionsOnDynamo(StoredSessions):
@@ -249,7 +313,6 @@ class AgentsTalking(ServiceCase):
         self.assertNotIn("add_triage_note", writer.seen[0]["tools"])
 
     def test_a_failed_turn_is_undone_even_when_old_turns_were_dropped_to_make_room(self):
-        import dataclasses
         p = Platform(clock=self.clock)
         agent = p.register(dataclasses.replace(triage_spec(self.data), max_history_chars=900), ScriptedSecOps())
         session = agent.new_session(ANA)
@@ -286,7 +349,8 @@ class Http(ServiceCase):
     def test_handing_a_request_back_to_its_own_agent_is_a_bad_request_not_a_crash(self):
         t = self.token()
         sid = self.call("POST", "/v1/agents/triage/sessions", t)[1]["session_id"]
-        code, body, _ = self.call("POST", f"/v1/agents/triage/sessions/{sid}/handoff", t, {"to": "triage"})
+        code, body, _ = self.call("POST", f"/v1/agents/triage/sessions/{sid}/handoff", t,
+                                  {"msg_id": "hand-0001", "to": "triage"})
         self.assertEqual(code, 400, body)
 
     def test_a_whole_conversation_over_http(self):
@@ -298,7 +362,7 @@ class Http(ServiceCase):
         code, r, headers = self.call("POST", url + "/messages", t, {"msg_id": "msg-0001",
                                                                    "text": "what is alr_7H2K9QDM about?"})
         self.assertEqual((code, r["blocked_by"], headers["Cache-Control"]), (200, None, "no-store"))
-        code, h, _ = self.call("POST", url + "/handoff", t, {"to": "access_review"})
+        code, h, _ = self.call("POST", url + "/handoff", t, {"msg_id": "hand-0001", "to": "access_review"})
         self.assertEqual((code, h["agent"]), (201, "access_review"))
 
     def test_errors_say_nothing_about_what_exists(self):

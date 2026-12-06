@@ -203,6 +203,9 @@ class AgentSession:
         return AgentSession(caller, d["history"], d["denials"], d["turns"], d["created"], d["last_used"])
 
 
+Once = Callable[[str, dict, Callable[[], Any]], Any]     # (tool, args, run) -> the tool's result
+
+
 class _Interrupted(Exception):
     """The caller's `before_step` stopped the turn (the session's lease was lost, for example)."""
 
@@ -287,17 +290,19 @@ class Agent:
     # ------------------------------------------------------------------ one turn
 
     def ask(self, session: AgentSession, user_text: str, who: Principal,
-            before_step: Callable[[], None] | None = None) -> AgentTurn:
+            before_step: Callable[[], None] | None = None, once: Once | None = None) -> AgentTurn:
         """One turn. `who` is the caller verified for THIS request, not remembered from the first.
         `before_step` runs before each model call; whatever it raises ends the turn and is raised
-        here with the turn undone. A service uses it to keep its hold on a stored session."""
+        here with the turn undone. A service uses it to keep its hold on a stored session.
+        `once(tool, args, run)` wraps every write tool call: it calls `run()` or returns the
+        result of an earlier attempt, so a request that is run again cannot repeat a change."""
         t0, caller = self.clock(), session.caller
         problem = self.identity_problem(session, who)
         if problem:
             self._event(caller, "authz", "high", "deny", [problem])
             turn = AgentTurn(SIGN_IN_AGAIN, "identity", [problem])
         else:
-            turn = self._ask(session, user_text, who, before_step)
+            turn = self._ask(session, user_text, who, before_step, once)
             session.last_used = self.clock()
         session.turns += 1
         auditlog.write(self.audit_path, "agent_turn", {
@@ -308,7 +313,7 @@ class Agent:
         return turn
 
     def _ask(self, session: AgentSession, user_text: str, who: Principal,
-             before_step: Callable[[], None] | None = None) -> AgentTurn:
+             before_step: Callable[[], None] | None = None, once: Once | None = None) -> AgentTurn:
         caller = session.caller
         if session.denials >= self.spec.max_denials:
             return AgentTurn(LOCKED, "locked", ["denials"])
@@ -332,7 +337,7 @@ class Agent:
         session.history.append({"role": "user", "content": text})
         turn = AgentTurn("")
         try:
-            return self._loop(session, turn, tools, nonce, who, before_step)
+            return self._loop(session, turn, tools, nonce, who, before_step, once)
         except _Interrupted as stop:
             del session.history[before:]
             raise stop.__cause__ from None  # type: ignore[misc]
@@ -348,7 +353,8 @@ class Agent:
                              [type(e).__name__], turn.tools_called, turn.steps)
 
     def _loop(self, session: AgentSession, turn: AgentTurn, tools: list[dict], nonce: str,
-              who: Principal, before_step: Callable[[], None] | None = None) -> AgentTurn:
+              who: Principal, before_step: Callable[[], None] | None = None,
+              once: Once | None = None) -> AgentTurn:
         caller = session.caller
         for _ in range(self.spec.max_steps):
             if before_step is not None:
@@ -381,7 +387,7 @@ class Agent:
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
                 else:
                     name = str(_block(c, "name", ""))
-                    env = self._call(session, grant, name, _block(c, "input", None))
+                    env = self._call(session, grant, name, _block(c, "input", None), once)
                     # "refused" is the only status that says the handler changed nothing
                     turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
                     turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
@@ -414,7 +420,7 @@ class Agent:
 
     # ------------------------------------------------------------------ one tool call
 
-    def _call(self, session: AgentSession, grant: str, name: str, args: Any) -> dict:
+    def _call(self, session: AgentSession, grant: str, name: str, args: Any, once: Once | None = None) -> dict:
         """Run one tool call for this session, or refuse it. Never raises; never returns content
         the screens have not seen."""
         caller, tool = session.caller, self.tools.get(name)
@@ -446,8 +452,15 @@ class Agent:
                 self._event(caller, "held_for_approval", "medium", "deny", ["not_approved"], resource=name)
                 return {"status": "refused", "source": "platform", "data": None,
                         "note": "this change needs a person's approval and was not made"}
+        def run() -> Any:
+            # A handler that sends the call elsewhere (finbot/tool_runner.py) takes the grant too,
+            # so the far side can check it for itself.
+            if getattr(tool.handler, "wants_grant", False):
+                return tool.handler(caller, dict(args), grant)     # type: ignore[call-arg]
+            return tool.handler(caller, dict(args))
+
         try:
-            env = tool.handler(caller, dict(args))
+            env = once(name, dict(args), run) if once is not None and tool.writes else run()
         except Exception as e:  # noqa: BLE001 - a tool's failure is a result, not a crash; no internals leak
             self._event(caller, "tool_error", "low", "error", [type(e).__name__], resource=name)
             return {"status": "error", "source": name, "data": None, "note": "the tool failed; nothing is known"}

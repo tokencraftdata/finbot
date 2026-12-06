@@ -1,0 +1,184 @@
+"""A tool in a pod of its own.
+
+finbot/sandbox.py limits a tool's process but leaves it on the agent's machine, as the agent's
+OS user. For a tool the agent should not trust at all, run it somewhere else:
+
+    agent pod                                    tool pod (deploy/k8s/tool-runner.yaml)
+    Tool(..., remote("http://finbot-tool:8080/v1/tools/lookup"))
+        POST {"caller", "args"} + the grant  ->  ToolRunner: check the grant, run the tool in
+                                                  a sandboxed process, return its result
+
+What the tool pod has: the tool's code and the PUBLIC half of the grant key. What it does not
+have: a cloud role, a service account token, a route out (not even DNS), the session store, the
+model, any signing key. It can check a grant; it cannot make one.
+
+The runner trusts nothing but the grant. A call runs only if the grant is signed by the agent
+platform's key, is for this agent's tool set, names this tenant, session and person, has not
+expired, and carries the scope this tool needs. So a pod that can reach the runner still cannot
+call a tool, and an agent cannot use a grant for one tenant to read another's data. The tool is
+given only what the grant proves: tenant, subject, session, agent and scopes.
+
+Not covered: the call travels as plain HTTP inside the cluster, and a grant can be used again
+until it expires (five minutes), by whoever holds it. Both ends are the platform's own pods.
+"""
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import logging
+import os
+import re
+import uuid
+from collections.abc import Callable, Iterable
+from dataclasses import asdict
+from typing import Any
+from urllib.parse import urlsplit
+
+from .agent_identity import GrantDenied, GrantIssuer
+from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _token
+from .keys import PublicKeyVerifier
+from .sandbox import MAX_REPLY_BYTES, SandboxError, sandboxed
+from .security import AuthError
+
+log = logging.getLogger("finbot.tools")
+ROUTE = re.compile(r"^/v1/tools/([a-z][a-z0-9_]{1,39})$")
+SCOPE = re.compile(r"^[a-z][a-z0-9_]{1,31}:(read|write)$")
+Send = Callable[[bytes, str], tuple[int, bytes]]
+
+
+class ToolRunner:
+    """WSGI app that runs the named tools for one agent. `tools` maps a tool name to
+    ("package.module:function", "<resource>:read|write"). `grants` only needs to verify."""
+
+    def __init__(self, tools: dict[str, tuple[str, str]], grants: GrantIssuer, agent: str, *,
+                 audience: str | None = None, root: str | None = None, timeout_s: float = 5.0,
+                 memory_mb: int = 512):
+        if not tools:
+            raise ValueError("a tool runner needs at least one tool")
+        kw: dict[str, Any] = {"timeout_s": timeout_s, "memory_mb": memory_mb}
+        if root is not None:
+            kw["root"] = root
+        self.tools: dict[str, tuple[Callable[[Any, dict], dict], str]] = {}
+        for name, (target, scope) in tools.items():
+            if not ROUTE.match(f"/v1/tools/{name}") or not SCOPE.match(scope):
+                raise ValueError(f"tool {name!r} needs a plain name and a '<resource>:read|write' scope")
+            self.tools[name] = (sandboxed(target, **kw), scope)
+        self.grants, self.agent, self.audience = grants, agent, audience or f"{agent}-tools"
+
+    def __call__(self, environ: dict, start_response: Callable[..., Any]) -> Iterable[bytes]:
+        rid = uuid.uuid4().hex
+        extra: list[tuple[str, str]] = []
+        try:
+            code, payload = self._route(environ)
+        except HttpError as e:
+            code, payload, extra = e.code, {"error": e.message}, e.headers
+        except AuthError:
+            code, payload = 401, {"error": "unauthorized"}
+        except GrantDenied:                        # the reason stays in the log, not in the reply
+            code, payload = 403, {"error": "forbidden"}
+        except Exception:  # noqa: BLE001 - never leak internals to the caller
+            log.exception("unhandled rid=%s", rid)
+            code, payload = 500, {"error": "internal error"}
+        data = json.dumps(payload).encode()
+        start_response(STATUS[code], [("Content-Type", "application/json"), ("Content-Length", str(len(data))),
+                                      ("X-Request-Id", rid), *SECURITY_HEADERS, *extra])
+        return [data]
+
+    def _route(self, environ: dict) -> tuple[int, dict]:
+        method, path = environ.get("REQUEST_METHOD", "GET"), environ.get("PATH_INFO", "")
+        if path == "/healthz":
+            return 200, {"ok": True}
+        m = ROUTE.match(path)
+        if m is None or m.group(1) not in self.tools:
+            raise HttpError(404, "not found")
+        if method != "POST":
+            raise HttpError(405, "use POST", [("Allow", "POST")])
+        name = m.group(1)
+        handler, scope = self.tools[name]
+        grant, body = _token(environ), _body(environ)
+        who, args = body.get("caller"), body.get("args")
+        if not isinstance(who, dict) or not isinstance(args, dict) or not all(
+                isinstance(who.get(k), str) and who[k] for k in ("tenant_id", "subject", "session_id")):
+            raise HttpError(400, "send caller (tenant_id, subject, session_id) and args")
+        g = self.grants.verify(grant, tool=name, tenant_id=who["tenant_id"], session_id=who["session_id"],
+                               needed=scope, actor=self.agent, audience=self.audience, exact=True)
+        if g.subject != who["subject"]:
+            raise GrantDenied("grant is for another person")
+        proven = {"tenant_id": g.tenant_id, "subject": g.subject, "session_id": g.session_id,
+                  "agent": g.actor, "scopes": sorted(g.scopes)}
+        try:
+            return 200, handler(proven, args)
+        except SandboxError as e:
+            log.warning("tool %s: %s", name, e)
+            return 200, {"status": "error", "source": name, "data": None}
+
+
+def remote(url: str, *, timeout_s: float = 10.0, send: Send | None = None) -> Callable[..., dict]:
+    """A handler for finbot.agentkit.Tool that sends the call to a ToolRunner at `url`
+    (http://host:port/v1/tools/<name>) with the grant the kit made for this round of calls.
+    `send(body, grant) -> (status, reply bytes)` replaces the network in tests."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query \
+            or not ROUTE.match(parts.path):
+        raise ValueError("url must be http(s)://host[:port]/v1/tools/<name>")
+    secure, host, port, path = parts.scheme == "https", parts.hostname, parts.port, parts.path
+
+    def post(body: bytes, grant: str) -> tuple[int, bytes]:
+        conn = (http.client.HTTPSConnection if secure else http.client.HTTPConnection)(host, port, timeout=timeout_s)
+        try:
+            conn.request("POST", path, body, {"Content-Type": "application/json", "Authorization": f"Bearer {grant}"})
+            reply = conn.getresponse()             # a redirect is an answer here, never followed
+            return reply.status, reply.read(MAX_REPLY_BYTES + 1)
+        finally:
+            conn.close()
+
+    def handler(caller: Any, args: dict, grant: str) -> dict:
+        who = caller if isinstance(caller, dict) else asdict(caller)
+        body = json.dumps({"caller": {k: who[k] for k in ("tenant_id", "subject", "session_id")},
+                           "args": args}).encode()
+        try:
+            status, raw = (send or post)(body, grant)
+        except (OSError, http.client.HTTPException):
+            raise SandboxError("unreachable") from None
+        if status != 200:
+            raise SandboxError("refused" if status in (401, 403) else "failed")
+        if len(raw) > MAX_REPLY_BYTES:
+            raise SandboxError("reply too large")
+        try:
+            reply = json.loads(raw)
+        except ValueError:
+            raise SandboxError("reply was not JSON") from None
+        if not isinstance(reply, dict):
+            raise SandboxError("reply was not an object")
+        return reply
+
+    handler.wants_grant = True                     # type: ignore[attr-defined]
+    handler.__name__ = f"remote_{path.rsplit('/', 1)[-1]}"
+    return handler
+
+
+def from_env(env: dict[str, str] | None = None) -> ToolRunner:
+    """The runner a tool pod starts: `gunicorn "finbot.tool_runner:from_env()"`.
+
+        FINBOT_TOOLS               name=package.module:function@resource:read, comma separated
+        FINBOT_TOOL_AGENT          the agent these tools belong to
+        FINBOT_TOOL_ROOT           folder the tool modules are imported from
+        FINBOT_GRANT_PUBLIC_DER    the grant key's public half (base64 DER, from kms get-public-key)
+        FINBOT_GRANT_KID           its key id, as the agent's grants name it
+
+    There is no shared-secret mode: a pod that could check a grant with a secret could also make one."""
+    e = os.environ if env is None else env
+    missing = [k for k in ("FINBOT_TOOLS", "FINBOT_TOOL_AGENT", "FINBOT_TOOL_ROOT", "FINBOT_GRANT_PUBLIC_DER",
+                           "FINBOT_GRANT_KID") if not e.get(k)]
+    if missing:
+        raise ValueError(f"tool runner needs {', '.join(missing)}")
+    tools: dict[str, tuple[str, str]] = {}
+    for item in e["FINBOT_TOOLS"].split(","):
+        name, _, rest = item.strip().partition("=")
+        target, _, scope = rest.partition("@")
+        if not name or not target or not scope:
+            raise ValueError("FINBOT_TOOLS entries are name=package.module:function@resource:read")
+        tools[name] = (target, scope)
+    verifier = PublicKeyVerifier(base64.b64decode(e["FINBOT_GRANT_PUBLIC_DER"]), e["FINBOT_GRANT_KID"])
+    return ToolRunner(tools, GrantIssuer(signer=verifier), e["FINBOT_TOOL_AGENT"], root=e["FINBOT_TOOL_ROOT"])

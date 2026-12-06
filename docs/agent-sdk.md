@@ -111,7 +111,7 @@ sessions in the same session store the support bot uses (`finbot/store.py` local
 | `GET /v1/agents` | the agents the caller's role may use, with the tools that role sees |
 | `POST /v1/agents/<agent>/sessions` | `{"session_id"}` |
 | `POST /v1/agents/<agent>/sessions/<id>/messages` with `{"msg_id", "text"}` | the turn's answer, tools called and any refusal |
-| `POST /v1/agents/<agent>/sessions/<id>/handoff` with `{"to"}` | a session on the target agent |
+| `POST /v1/agents/<agent>/sessions/<id>/handoff` with `{"msg_id", "to"}` | a session on the target agent; the same `msg_id` returns the same session |
 
 ```python
 service = AgentService(platform, store, verifier, limiter=limiter, worker_id="pod-1")
@@ -126,13 +126,19 @@ the same `msg_id` again returns the stored answer and runs nothing; a turn that 
 the model is not committed, so a resend runs it. A session whose caller's role has changed, or
 who has been revoked, gets 403 and nothing is written.
 
-Two cases keep a change from being made twice. The lease is renewed before each model call, so a
-long turn keeps its session, and a turn that has lost its lease stops with 409 before its next
-step. If the model fails after a write tool has already run, the turn is committed with a fixed
-answer (`blocked_by: "partial"`) and a resend returns that answer; the write is not repeated.
-A write tool that is still running when the lease runs out is not covered: give a slow write
-tool its own idempotency key. A hand-off has no `msg_id`, so sending it twice opens two sessions
-on the target agent.
+Three things keep a change from being made twice:
+
+- The lease is renewed before each model call and again right before a write tool runs, so a
+  long turn keeps its session, and a turn that has lost its lease stops with 409.
+- Every write tool call is journaled before it runs, under the message it belongs to. If that
+  message is run again, by this worker or another, a call that already succeeded is not made
+  again: the model is told it was already done. A call that started and never reported back is
+  not repeated either; it comes back as an error, because nobody knows whether it happened.
+- If the model fails after a write tool has run, the turn is committed with a fixed answer
+  (`blocked_by: "partial"`) and a resend returns that answer.
+
+A new `msg_id` is a new request, so asking for the same change again in a new message makes it
+again. The journal holds the tool's name and a hash, never its arguments.
 
 ## Tools the agent should not trust
 
@@ -152,9 +158,35 @@ internals in it.
 What it does not do: it does not block the network or hide the file system for reading, the
 child runs as the same OS user as the agent, and the memory limit is enforced on Linux only. It
 stops accidents and careless code; hostile code can still read what the agent's user can read.
-The tool is told the caller's tenant, subject, role and scopes, and nothing about their token. The child imports from the tool's folder and the standard
-library only, so a sandboxed tool cannot use installed third-party packages. A tool that must have no network and its own cloud role
-needs a pod of its own, which is a deployment step and is not built here.
+The child imports from the tool's folder and the standard library only, so a sandboxed tool
+cannot use installed third-party packages. The tool is told the caller's tenant, subject, role
+and scopes, and nothing about their token.
+
+## A tool in a pod of its own
+
+For a tool the agent should not trust at all, `finbot/tool_runner.py` runs it in another pod:
+
+```python
+Tool("lookup", "Look up an indicator.", schema, "intel:read",
+     remote("http://finbot-tool:8080/v1/tools/lookup"))
+```
+
+The kit sends the call with the grant it made for that round of tool calls. The runner in the
+tool pod checks the grant before anything runs: signed by the platform's key, for this agent's
+tool set, for this tenant, session and person, not expired, and carrying the tool's scope by
+name. It then runs the tool in a sandboxed process and returns the result, which the kit screens
+like any other. The tool is given only what the grant proves.
+
+| The tool pod has | The tool pod does not have |
+|---|---|
+| the tool's code | a cloud role or a service account token |
+| the public half of the grant key | any signing key, so it cannot make a grant |
+| one way in: the agent pods, port 8080 | any way out, including DNS |
+| its own OS user | the session store, the model, the agents' settings |
+
+`deploy/k8s/tool-runner.yaml` is the pod, its service and its network policies. It has not been
+applied to a cluster. Two things it does not do: the call is plain HTTP inside the cluster, and
+a grant can be used again until it expires (five minutes) by whoever holds it.
 
 ## What the kit leaves out
 
@@ -162,4 +194,4 @@ The support bot's turn pipeline (evidence checks, typed memory, tickets, crash r
 specific to answering customers about financial records and is not part of the kit. The agent
 service has no queue dispatch and no turn cancellation; the support bot's API has both. The
 agents have been run with a scripted stand-in model only, never a live one.
-Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`.
+Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`, `tests/test_tool_runner.py`.

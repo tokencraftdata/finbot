@@ -1,0 +1,208 @@
+"""A tool in a pod of its own: the runner trusts only the grant, and holds only a public key."""
+import base64
+import io
+import json
+import os
+import sys
+import threading
+import unittest
+from wsgiref.simple_server import WSGIRequestHandler, make_server
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [ROOT, HERE]
+
+try:
+    from test_keys import FakeKms  # noqa: E402
+except ImportError:                                # the cryptography package is not installed
+    FakeKms = None
+from test_agentkit import Script, calls, text  # noqa: E402
+
+from finbot.agent_identity import GrantIssuer  # noqa: E402
+from finbot.agentkit import AgentSpec, Platform, Tool  # noqa: E402
+from finbot.security import Principal  # noqa: E402
+from finbot.tool_runner import ToolRunner, from_env, remote  # noqa: E402
+
+ANA = Principal("ana", "sec_alpha", "analyst")
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["indicator"],
+          "properties": {"indicator": {"type": "string", "maxLength": 80}}}
+TOOLS = {"lookup": ("sandbox_tools:lookup", "intel:read")}
+
+
+def spec(handler, name="triage", scope="intel:read"):
+    return AgentSpec(name, "Triage test agent. Looks up indicators.",
+                     (Tool("lookup", "Look up an indicator.", SCHEMA, scope, handler),), {"analyst": {scope}})
+
+
+@unittest.skipIf(FakeKms is None, "needs the cryptography package")
+class ToolPod(unittest.TestCase):
+    def setUp(self):
+        from finbot.keys import KmsGrantSigner, PublicKeyVerifier
+        self.kms = FakeKms()
+        signer = KmsGrantSigner(self.kms.key_id, client=self.kms)
+        self.platform_grants = GrantIssuer(signer=signer)                     # the agent's side: can sign
+        self.der, self.kid = signer.public_key_der(), signer.kid
+        self.pod_grants = GrantIssuer(signer=PublicKeyVerifier(self.der, self.kid))   # the pod's side: cannot
+        self.runner = ToolRunner(TOOLS, self.pod_grants, "triage", root=HERE)
+        self.sent = []
+
+    def wire(self, body, grant, path="/v1/tools/lookup", runner=None):
+        """The network, replaced: hand the request to the runner as WSGI."""
+        self.sent.append((body, grant))
+        env = {"REQUEST_METHOD": "POST", "PATH_INFO": path, "wsgi.input": io.BytesIO(body),
+               "CONTENT_LENGTH": str(len(body)), "CONTENT_TYPE": "application/json"}
+        if grant:
+            env["HTTP_AUTHORIZATION"] = f"Bearer {grant}"
+        got = {}
+        out = (runner or self.runner)(env, lambda status, headers: got.update(status=status))
+        return int(got["status"][:3]), b"".join(out)
+
+    def agent(self, model, **kw):
+        p = Platform(grants=self.platform_grants)
+        return p.register(spec(remote("http://finbot-tool:8080/v1/tools/lookup", send=self.wire), **kw), model)
+
+    def post(self, caller, grant, args=None, **kw):
+        code, raw = self.wire(json.dumps({"caller": caller, "args": args or {"indicator": "x"}}).encode(), grant, **kw)
+        return code, json.loads(raw)
+
+    def grant(self, issuer=None, **kw):
+        base = {"subject": "ana", "tenant_id": "sec_alpha", "session_id": "sec_alpha.s-1", "scopes": {"intel:read"},
+                "actor": "triage", "audience": "triage-tools", "exact": True}
+        base.update(kw)
+        return (issuer or self.platform_grants).mint(base.pop("subject"), base.pop("tenant_id"),
+                                                     base.pop("session_id"), base.pop("scopes"), **base)
+
+    WHO = {"tenant_id": "sec_alpha", "subject": "ana", "session_id": "sec_alpha.s-1"}
+
+    def test_an_agent_calls_a_tool_in_another_pod_and_gets_its_answer(self):
+        model = Script(calls(("lookup", {"indicator": "198.51.100.7"})), text("Seen before."))
+        agent = self.agent(model)
+        session = agent.new_session(ANA)
+        turn = agent.ask(session, "have we seen 198.51.100.7?", ANA)
+        self.assertEqual(turn.tools_called, [{"name": "lookup", "status": "found"}])
+        self.assertIn("seen in 2 earlier alerts", json.dumps(model.seen[-1]["messages"]))
+        body, grant = self.sent[0]
+        self.assertEqual(sorted(json.loads(body)["caller"]), ["session_id", "subject", "tenant_id"])
+        self.assertEqual(len(grant.split(".")), 3)
+        self.assertEqual(self.kms.calls, ["sign"])                    # signed in KMS, once for the round
+
+    def test_the_tool_is_told_only_what_the_grant_proves(self):
+        code, reply = self.post({**self.WHO, "role": "admin", "scopes": ["everything:write"]}, self.grant())
+        self.assertEqual(code, 200)
+        self.assertEqual(reply["data"]["told"], ["agent", "scopes", "session_id", "subject", "tenant_id"])
+
+    def test_no_grant_or_a_wrong_one_runs_nothing(self):
+        forged = GrantIssuer(key=b"k" * 32, kid=self.kid)             # someone who can reach the pod, not KMS
+        cases = {"no grant": "", "not a grant": "abc", "forged": self.grant(forged),
+                 "another agent's": self.grant(actor="access_review", audience="access_review-tools"),
+                 "the support bot's": self.platform_grants.mint("ana", "sec_alpha", "sec_alpha.s-1", {"read:*"}),
+                 "lacks the scope": self.grant(scopes={"alerts:read"}),
+                 "a wildcard scope": self.grant(scopes={"read:*"}),
+                 "another session": self.grant(session_id="sec_alpha.s-2"),
+                 "another person": self.grant(subject="bob")}
+        for why, grant in cases.items():
+            with self.subTest(why):
+                code, reply = self.post(self.WHO, grant)
+                self.assertIn(code, (401, 403))
+                self.assertNotIn("data", reply)
+
+    def test_a_grant_for_one_tenant_cannot_read_another_tenants_data(self):
+        code, reply = self.post({**self.WHO, "tenant_id": "sec_beta"}, self.grant())
+        self.assertEqual((code, reply), (403, {"error": "forbidden"}))
+        code, reply = self.post(self.WHO, self.grant())
+        self.assertEqual(reply["data"]["note"], "seen in 2 earlier alerts")
+
+    def test_an_expired_grant_is_refused(self):
+        now = [1000.0]
+        signer = self.platform_grants.signer
+        old = GrantIssuer(signer=signer, clock=lambda: now[0] - 301).mint(
+            "ana", "sec_alpha", "sec_alpha.s-1", {"intel:read"}, actor="triage", audience="triage-tools", exact=True)
+        from finbot.keys import PublicKeyVerifier
+        runner = ToolRunner(TOOLS, GrantIssuer(signer=PublicKeyVerifier(self.der, self.kid), clock=lambda: now[0]),
+                            "triage", root=HERE)
+        self.assertEqual(self.post(self.WHO, old, runner=runner)[0], 403)
+
+    def test_the_pod_can_check_a_grant_but_never_make_one(self):
+        with self.assertRaises(PermissionError):
+            self.grant(self.pod_grants)
+
+    def test_only_listed_tools_exist_and_bad_requests_are_refused(self):
+        self.assertEqual(self.post(self.WHO, self.grant(), path="/v1/tools/environment")[0], 404)
+        self.assertEqual(self.post(self.WHO, self.grant(), path="/v1/tools/../lookup")[0], 404)
+        self.assertEqual(self.post({"tenant_id": "sec_alpha"}, self.grant())[0], 400)
+        self.assertEqual(self.post("ana", self.grant())[0], 400)
+        code, _ = self.wire(b"{", self.grant())
+        self.assertEqual(code, 400)
+
+    def test_a_tool_that_fails_in_the_pod_is_an_error_result_not_a_crash(self):
+        runner = ToolRunner({"lookup": ("sandbox_tools:raises", "intel:read")}, self.pod_grants, "triage", root=HERE)
+        with self.assertLogs("finbot.tools", "WARNING"):
+            self.assertEqual(self.post(self.WHO, self.grant(), runner=runner),
+                             (200, {"status": "error", "source": "lookup", "data": None}))
+
+    def test_a_pod_that_refuses_or_cannot_be_reached_is_a_plain_tool_error(self):
+        for send in (lambda b, g: (403, b"{}"), lambda b, g: (200, b"<html>"), lambda b, g: (200, b"[]"),
+                     lambda b, g: (_ for _ in ()).throw(ConnectionRefusedError())):
+            model = Script(calls(("lookup", {"indicator": "x"})), text("I could not look that up."))
+            p = Platform(grants=self.platform_grants)
+            agent = p.register(spec(remote("http://finbot-tool:8080/v1/tools/lookup", send=send)), model)
+            turn = agent.ask(agent.new_session(ANA), "have we seen x?", ANA)
+            self.assertEqual(turn.tools_called, [{"name": "lookup", "status": "error"}])
+            self.assertNotIn("Refused", json.dumps(model.seen[-1]["messages"]))
+
+    def test_over_a_real_socket(self):
+        class Quiet(WSGIRequestHandler):
+            def log_message(self, *a):
+                pass
+        server = make_server("127.0.0.1", 0, self.runner, handler_class=Quiet)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        call = remote(f"http://127.0.0.1:{server.server_port}/v1/tools/lookup")
+        reply = call(self.WHO, {"indicator": "198.51.100.7"}, self.grant())
+        self.assertEqual(reply["data"]["note"], "seen in 2 earlier alerts")
+
+    def test_the_pod_starts_from_its_settings_with_a_public_key_only(self):
+        env = {"FINBOT_TOOLS": "lookup=sandbox_tools:lookup@intel:read", "FINBOT_TOOL_AGENT": "triage",
+               "FINBOT_TOOL_ROOT": HERE, "FINBOT_GRANT_PUBLIC_DER": base64.b64encode(self.der).decode(),
+               "FINBOT_GRANT_KID": self.kid}
+        self.assertEqual(self.post(self.WHO, self.grant(), runner=from_env(env))[0], 200)
+        for missing in env:
+            with self.assertRaises(ValueError):
+                from_env({k: v for k, v in env.items() if k != missing})
+        with self.assertRaises(ValueError):
+            from_env({**env, "FINBOT_TOOLS": "lookup=sandbox_tools:lookup"})
+
+
+class Client(unittest.TestCase):
+    def test_only_a_plain_tool_address_is_accepted(self):
+        for bad in ("file:///etc/passwd", "http://user:pw@host/v1/tools/lookup", "http://host/v1/tools/lookup?x=1",
+                    "http://host/other", "ftp://host/v1/tools/lookup", "http:///v1/tools/lookup"):
+            with self.assertRaises(ValueError, msg=bad):
+                remote(bad)
+        self.assertTrue(remote("https://finbot-tool.finbot.svc:8443/v1/tools/lookup").wants_grant)
+
+
+class Manifest(unittest.TestCase):
+    def test_the_tool_pod_has_no_role_no_token_and_no_way_out(self):
+        with open(os.path.join(ROOT, "deploy", "k8s", "tool-runner.yaml")) as f:
+            pod = f.read()
+        with open(os.path.join(ROOT, "deploy", "k8s", "networkpolicy.yaml")) as f:
+            net = f.read()
+        self.assertNotIn("role-arn", pod)
+        self.assertEqual(pod.count("automountServiceAccountToken: false"), 2)
+        self.assertNotIn("configMapRef", pod)                         # none of the agents' settings either
+        for line in ("readOnlyRootFilesystem: true", "runAsNonRoot: true", 'capabilities: {drop: ["ALL"]}',
+                     "enableServiceLinks: false"):
+            self.assertIn(line, pod)
+        self.assertIn("matchExpressions: [{key: app, operator: NotIn, values: [finbot-tool]}]", net)
+        self.assertIn("name: default-deny", net)
+        egress = [doc for doc in pod.split("---") if "policyTypes: [Egress]" in doc]
+        self.assertEqual(len(egress), 1)
+        self.assertNotIn("matchLabels: {app: finbot-tool}\n  policyTypes", egress[0])   # it is the agents' egress
+
+
+if __name__ == "__main__":
+    unittest.main()

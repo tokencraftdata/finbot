@@ -616,7 +616,7 @@ def agents() -> None:
          ["Identity: same caller as the session; role unchanged; scopes not narrowed; not revoked; "
           "idle 30 min and lifetime 8 h limits",
           "Grant: minted per round of tool calls, audience <agent>-tools, exact scopes; "
-          "each tool call verifies it before it runs",
+          "checked before each tool runs, again in a tool pod",
           "Agent to agent: runs as the same person under the target's roles; the grant carries the chain "
           "(RFC 8693 act);",
           "at most three calls deep and no agent visited twice, so two linked agents cannot loop",
@@ -625,11 +625,11 @@ def agents() -> None:
 
     for x in (172, 457, 742, 1027):
         s.arrow([(x, 840), (x, 874)])
-    card(40, 876, 265, 190, "code", "Tool sandbox", ["sandbox.py: child process", "empty environment, temp dir",
-                                                     "timeout; CPU, file and", "process limits; memory",
-                                                     "limit on Linux only"])
+    card(40, 876, 265, 190, "code", "Tools", ["trusted: in the agent's process", "careless: sandbox.py, a child",
+                                              "process with limits", "untrusted: a pod of its own,",
+                                              "no role, no way out"])
     card(325, 876, 265, 190, "data", "Session store", ["sqlite or DynamoDB", "a lease: one writer a session",
-                                                       "a turn commits once", "sessions survive a restart",
+                                                       "a turn and a write run once", "sessions survive a restart",
                                                        "sealed per tenant"])
     card(610, 876, 265, 190, "model", "Model", ["Claude on Bedrock or the API", "reads tool data in tagged",
                                                 "blocks; never holds a grant", "tested here with a scripted",
@@ -640,8 +640,8 @@ def agents() -> None:
 
     s.text(40, 1104, "Verified offline (scripted model, hand-written data): tests/test_agentkit.py and "
                      "tests/test_agent_service.py. Not deployed; not run against a live model.", 16, color=MUTED)
-    s.text(40, 1128, "Not built: a pod per tool with its own IAM role and no network. The sandbox limits a process, "
-                     "it is not a container boundary.", 16, color=MUTED)
+    s.text(40, 1128, "A tool pod (tool_runner.py) checks each call's grant with the public key and cannot make one. "
+                     "Its manifest has not been applied to a cluster.", 16, color=MUTED)
     legend(s, 1180)
     s.save("finbot-agents.svg")
 

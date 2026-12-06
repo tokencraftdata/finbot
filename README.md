@@ -173,7 +173,8 @@ docs/reliability.md      crash recovery, session store, hallucination control
 docs/design.svg          design diagram: layers, control plane, ingestion
 docs/security.md         prompt injection, red-team results, other controls, research references
 docs/threat-model.md     assets, attackers, trust boundaries, and the control for each threat
-docs/agent-sdk.md        the agent kit, the agent service and tool sandbox, two security agents
+docs/agent-platform-security.md  security of the agent platform on one page: boundaries, agent-to-agent, gaps
+docs/agent-sdk.md        the agent kit, the agent service, tool sandbox and tool pod, two security agents
 docs/design.md           layers, design patterns, control plane, DynamoDB, security, ingestion, where Claude is used
 docs/README.md           map of the documentation: what to read for which question
 docs/decisions.md        13 architecture decisions: what, why, and what each costs
@@ -223,7 +224,7 @@ tests/test_infra.py          6 tests: ALB TLS and hardening, WAF rules, KMS rota
                             bucket (needs aws-cdk-lib)
 ```
 
-1060 tests in all (4 need the production packages from requirements.txt: boto3, pyjwt, opensearch-py, gunicorn).
+1079 tests in all (4 need the production packages from requirements.txt: boto3, pyjwt, opensearch-py, gunicorn).
 Releases: [CHANGELOG.md](CHANGELOG.md) and [docs/release.md](docs/release.md).
 
 ## Design

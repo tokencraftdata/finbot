@@ -18,7 +18,9 @@ metadata:
   name: egress-dns-and-aws-endpoints
   namespace: finbot
 spec:
-  podSelector: {}
+  # Every pod except the tool pods: an untrusted tool gets no way out at all (tool-runner.yaml).
+  podSelector:
+    matchExpressions: [{key: app, operator: NotIn, values: [finbot-tool]}]
   policyTypes: [Egress]
   egress:
     - to:

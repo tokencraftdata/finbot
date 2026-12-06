@@ -56,3 +56,10 @@ def spawn(caller, args):
 def hog(caller, args):
     blob = bytearray(2 * 1024 * 1024 * 1024)
     return {"status": "found", "data": len(blob)}
+
+
+def lookup(caller, args):
+    """What a tool in its own pod is told about the caller, and one made-up fact per tenant."""
+    facts = {"sec_alpha": "seen in 2 earlier alerts", "sec_beta": "never seen"}
+    return {"status": "found", "source": "intel", "data": {"indicator": args.get("indicator"),
+            "note": facts.get(caller["tenant_id"], "unknown"), "told": sorted(caller)}}
