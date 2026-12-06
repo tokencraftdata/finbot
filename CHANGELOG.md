@@ -58,6 +58,9 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - One agent can ask another while it works (`Platform.link`): the question runs as the same
   person under the target's roles with read scopes only, the chain is in the grant, a chain
   cannot loop, and the answer is screened as tool data.
+- Engineering principles (`docs/engineering-principles.md`): the rules behind the access,
+  ownership, write and secret controls, each with the failure it prevents and the test that
+  holds it, for people and coding agents.
 - Tool sandbox (`finbot/sandbox.py`): a tool can run in its own process with no inherited
   environment, a time limit and resource limits. It does not block the network; the memory limit
   holds on Linux only.
@@ -172,7 +175,19 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   only); the model is shown only the tools the caller may use. Context boundary: state stored
   under another session's key is refused.
 
+- Write fencing in the agent service. A lease is held by one run of one request, not by a
+  worker; the write journal is written only by the run that holds the lease, checked in the same
+  transaction on SQLite and DynamoDB, so a run that was taken over cannot claim a write or record
+  its outcome. One journal record binds a write's place in the message to its tool and arguments.
+  Each write is given a stable idempotency key (`agentkit.write_key()`, sent to tool pods and
+  sandboxed tools too). A write whose outcome was lost is settled by asking the system of record
+  where the tool can (`Tool.outcome`), and otherwise listed by `AgentService.unknown_writes()`.
+  Tests: `tests/test_store_contract.py`, `FencedWrites` in `tests/test_agent_service.py`.
+
 ### Upgrade notes
+- A custom session store takes `owner` in `begin_action` and `owner`, `was` in `finish_action`,
+  and has `action(op_id)` (`finbot/ports.py`). Agent turns in flight during the upgrade stop
+  with 409 and can be sent again; writes they had journaled are not repeated.
 - Set `FINBOT_PLATFORM_TENANT` and `FINBOT_ENCRYPTION_REQUIRED=1`; with `FINBOT_REQUIRE_KMS_KEYS=1`
   the service does not start without them.
 - **Deploy the API before the workers.** Workers now refuse a queue message without the caller's

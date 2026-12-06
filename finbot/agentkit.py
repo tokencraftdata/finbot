@@ -48,6 +48,7 @@ from .agent_identity import GrantDenied, GrantIssuer
 from .dlp import scan
 from .pii import mask_pii
 from .ports import LLMClient
+from .sandbox import write_key, writing  # noqa: F401 - part of the kit: a write tool reads its key here
 from .security import Principal
 from .security_gateway import SecurityEvents, _check_args
 from .untrusted import SPOTLIGHT_RULE, USER_INPUT_CATEGORIES, ToolResultScreen, clean, leaks_prompt, screen_text
@@ -116,6 +117,10 @@ class Tool:
     # names a record is checked against that record, not against everything read this turn.
     key: str = ""
     link: bool = False                           # asks another agent (set by Platform.link, not by a spec)
+    # For a write tool: ask the system that makes the change what became of the write with this
+    # key (see write_key). Returns "succeeded", "failed", or None if it has no record of it.
+    # With it, a write whose outcome was lost (a pod died mid-call) is settled, not left unknown.
+    outcome: Callable[[Caller, str], str | None] | None = None
 
     @property
     def writes(self) -> bool:
@@ -231,8 +236,9 @@ class AgentSession:
 Once = Callable[[str, int, dict, Callable[[], Any]], Any]
 
 
-class _Interrupted(Exception):
-    """The caller's `before_step` stopped the turn (the session's lease was lost, for example)."""
+class Interrupted(Exception):
+    """The caller's `before_step` or `once` stopped the turn (the session's lease was lost, for
+    example). Raised `from` the reason; the turn is undone and the reason is raised to the caller."""
 
 
 @dataclass
@@ -374,7 +380,7 @@ class Agent:
         turn = AgentTurn("", asked=text)
         try:
             return self._loop(session, turn, tools, nonce, who, before_step, once)
-        except _Interrupted as stop:
+        except Interrupted as stop:
             del session.history[before:]
             raise stop.__cause__ from None  # type: ignore[misc]
         except Exception as e:  # noqa: BLE001 - the model or a dependency failed: undo the turn
@@ -400,7 +406,7 @@ class Agent:
                 try:
                     before_step()
                 except Exception as e:
-                    raise _Interrupted from e
+                    raise Interrupted from e
 
         def drop_draft() -> None:
             if draft_at is not None:
@@ -574,6 +580,8 @@ class Agent:
 
         try:
             env = once(name, n, dict(args), run) if once is not None and tool.writes else run()
+        except Interrupted:
+            raise                                      # the session was lost: stop, do not carry on
         except Exception as e:  # noqa: BLE001 - a tool's failure is a result, not a crash; no internals leak
             self._event(caller, "tool_error", "low", "error", [type(e).__name__], resource=name)
             return {"status": "error", "source": name, "data": None, "note": "the tool failed; nothing is known"}

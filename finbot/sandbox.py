@@ -23,13 +23,15 @@ role and no route out), which is the deployment step described in docs/agent-sdk
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import os
 import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from typing import Any
 
@@ -40,6 +42,26 @@ HIDDEN = {"token_id", "token_scopes"}        # about the caller's token, not som
 
 class SandboxError(RuntimeError):
     """The tool did not produce a usable reply. The message names the kind of failure only."""
+
+
+_WRITE_KEY: contextvars.ContextVar[str] = contextvars.ContextVar("finbot_write_key", default="")
+
+
+def write_key() -> str:
+    """Inside a write tool's handler: the key of this write. It is the same every time the same
+    call of the same message is made, by any worker, so the system that makes the change can
+    use it as an idempotency key and be asked about it later. "" where writes are not journaled.
+    A sandboxed tool runs in another process and finds it in its caller, as "write_key"."""
+    return _WRITE_KEY.get()
+
+
+@contextlib.contextmanager
+def writing(key: str) -> Iterator[None]:
+    token = _WRITE_KEY.set(key)
+    try:
+        yield
+    finally:
+        _WRITE_KEY.reset(token)
 
 
 def sandboxed(target: str, *, timeout_s: float = 5.0, memory_mb: int = 512, cpu_s: int = 5,
@@ -57,6 +79,8 @@ def sandboxed(target: str, *, timeout_s: float = 5.0, memory_mb: int = 512, cpu_
     def handler(caller: Any, args: dict) -> dict:
         who = caller if isinstance(caller, dict) else asdict(caller)
         who = {k: v for k, v in who.items() if k not in HIDDEN}
+        if write_key():                            # a journaled write: the child cannot call write_key()
+            who["write_key"] = write_key()
         request = json.dumps({"caller": _plain(who), "args": args})
         with tempfile.TemporaryDirectory(prefix="tool-") as work:
             out_path = os.path.join(work, "reply.json")

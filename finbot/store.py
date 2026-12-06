@@ -277,10 +277,24 @@ class SessionStore:
 
     # ---------------------------------------------------------------- side effects
 
-    def begin_action(self, op_id: str, session_id: str, msg_id: str, kind: str, params: dict) -> str:
-        """Record intent BEFORE calling the external system. Returns existing status if seen."""
+    def _fence(self, db, session_id: str, owner: str, now: float) -> None:
+        """Inside a transaction: `owner` must hold the session's lease right now."""
+        _t, _v, holder, lease_until, _s, _e = self._row(db, session_id)
+        if holder != owner or not lease_until or lease_until < now:
+            raise StaleWrite(f"lease lost (owner={holder})")
+
+    def begin_action(self, op_id: str, session_id: str, msg_id: str, kind: str, params: dict,
+                     owner: str | None = None) -> str:
+        """Record intent BEFORE calling the external system. Returns existing status if seen.
+
+        With `owner`, the record is written (or read) only while that execution holds the
+        session's lease, in one transaction: a run that was taken over cannot claim an action,
+        nor learn that it may make one. `kind` and `params` are fixed by the first call and
+        never change (see `action`)."""
         now = self.clock()
         with self._tx() as db:
+            if owner is not None:
+                self._fence(db, session_id, owner, now)
             r = db.execute("SELECT status FROM actions WHERE op_id=?", (op_id,)).fetchone()
             if r:
                 return r[0]
@@ -288,15 +302,34 @@ class SessionStore:
                        (op_id, session_id, msg_id, kind, json.dumps(params), "pending", None, now))
         return "new"
 
-    def finish_action(self, op_id: str, status: str, result: dict) -> None:
+    def finish_action(self, op_id: str, status: str, result: dict, owner: str | None = None,
+                      was: str = "pending") -> None:
+        """Record an action's outcome. With `owner`, only while that execution holds the lease
+        and the action is still in the state `was`: after a takeover the action is "unknown",
+        and a late word from the run that lost the session does not overwrite that."""
+        now = self.clock()
         with self._tx() as db:
+            if owner is not None:
+                r = db.execute("SELECT session_id, status FROM actions WHERE op_id=?", (op_id,)).fetchone()
+                if r is None:
+                    raise KeyError(f"unknown action {op_id}")
+                self._fence(db, r[0], owner, now)
+                if r[1] != was:
+                    raise StaleWrite(f"action is {r[1]}, not {was}")
             db.execute("UPDATE actions SET status=?, result=?, updated=? WHERE op_id=?",
-                       (status, json.dumps(result), self.clock(), op_id))
+                       (status, json.dumps(result), now, op_id))
+
+    def action(self, op_id: str) -> dict | None:
+        """One action as journaled: what it was first recorded as, and where it stands."""
+        r = self.db.execute("SELECT session_id, msg_id, kind, params, status FROM actions WHERE op_id=?",
+                            (op_id,)).fetchone()
+        return None if r is None else {"op_id": op_id, "session_id": r[0], "msg_id": r[1], "kind": r[2],
+                                       "params": json.loads(r[3]), "status": r[4]}
 
     def unknown_actions(self, session_id: str) -> list[dict]:
-        rows = self.db.execute("SELECT op_id, kind, params FROM actions WHERE session_id=? AND status='unknown'",
-                               (session_id,)).fetchall()
-        return [{"op_id": o, "kind": k, "params": json.loads(p)} for o, k, p in rows]
+        rows = self.db.execute("SELECT op_id, kind, params, msg_id FROM actions "
+                               "WHERE session_id=? AND status='unknown'", (session_id,)).fetchall()
+        return [{"op_id": o, "kind": k, "params": json.loads(p), "msg_id": m} for o, k, p, m in rows]
 
     def reconcile(self, session_id: str, check: Callable[[dict], dict | None]) -> list[dict]:
         """Ask the system of record what happened to each unknown action.

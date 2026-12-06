@@ -1,0 +1,85 @@
+# Engineering principles
+
+Rules this codebase holds to, written so that a person or a coding agent can apply them to the
+next change without rediscovering them. Each one names the failure it prevents, where finbot
+applies it, and the test that keeps it true. They are general: nothing here depends on finbot's
+domain, and the same rules fit any service where a model calls tools for a signed-in person.
+
+If you are an agent working in this repository: read section 1 before you change code, find
+the principle that covers your change in sections 2 to 6, and finish with section 7.
+
+## 1. How to decide
+
+1. **Name the failure first.** State the input, the timing and the wrong outcome ("a token is
+   revoked while its message waits in the queue, and the worker still runs it"). A change with
+   no nameable failure is not a fix.
+2. **Fix it where the invariant lives.** If two callers need the same guard, the guard belongs
+   in what they both call (the store, the consumer, the pipeline), not in each caller.
+3. **Prove it with a test that fails without the change.** Write the test from the failure
+   statement, on every adapter that implements the port (`tests/test_store_contract.py` runs one
+   contract on SQLite and on DynamoDB).
+4. **Say what is still open.** A control that covers part of a problem is described as that
+   part. Gaps are listed in [agent-platform-security.md](agent-platform-security.md) section 6
+   and [threat-model.md](threat-model.md), with the next step for each.
+
+## 2. Identity and access
+
+| Principle | Failure it prevents | In finbot | Held by |
+|---|---|---|---|
+| **Authority is checked when it is used, not when it was granted.** A check made at the door is stale by the time the work runs. | Access removed while a message waits or a turn runs is still used | The queue consumer checks the token's age, a fresh revocation read and the person's current access before a turn (`finbot/queue.py`); the worker checks again before every tool call, model call and commit (`finbot/runtime.py`, `TurnRevoked`) | `tests/test_dispatch.py` |
+| **Not knowing is a refusal.** If the system that answers "may they?" is down or slow, the answer is no, and the work can be retried. | An outage becomes access | `AccessUnknown` leaves the message for a later attempt; a failed revocation read refuses | `tests/test_dispatch.py` |
+| **A refusal says one fixed thing.** The reason goes to the audit trail, never to the caller. | A refusal message tells an attacker which check failed | `replies.SIGN_IN_AGAIN` with `blocked_by="identity"` | `tests/test_dispatch.py` |
+| **A deny list must outlive what it denies.** Keep a revocation until the longest token it can apply to has expired, plus clock leeway on both sides. | A revoked token works again after the revocation is cleaned up, or on a pod whose clock is behind | Retention uses `exp + LEEWAY_S` and the maximum token lifetime (`finbot/security.py`) | `tests/test_security_review.py` |
+| **Scope every identifier by tenant.** An id chosen by one tenant must not name anything in another. | Two tenants' token ids or document ids collide, and one overwrites or revokes the other's | Revocations are keyed `tenant/jti`; knowledge ids come from `knowledge.chunk_id()` | `tests/test_security_review.py`, `tests/test_ingestion.py` |
+| **Pass only what was proven.** What a tool is told about the caller comes from the verified grant, not from the request body. | A caller claims a role or scope in the body and the tool believes it | `finbot/tool_runner.py` builds the caller from the grant; the write key travels separately and proves nothing | `tests/test_tool_runner.py` |
+
+## 3. Data ownership
+
+| Principle | Failure it prevents | In finbot | Held by |
+|---|---|---|---|
+| **Every stored thing has an owner and a reader list, and the filter runs in the store.** Filtering after retrieval leaks through ranking, counts and caches. | A search returns, ranks by or caches another tenant's page | `tenant_id` and `access` on every page; `knowledge.visible()`; vector stores take `groups` and `tenant` in the query; `require_tenant_aware()` refuses a store that cannot filter | `tests/test_ingestion.py`, `tests/test_security_review.py` |
+| **Removing access must not depend on anything that can fail.** Narrowing who can read is done first and on its own, never as a side effect of re-indexing. | The embedding service is down, so a page whose access was removed stays readable | The ingestion pipeline applies access changes before embedding and reports `access_changed` and `still_readable` (`finbot/ingestion/pipeline.py`) | `tests/test_ingestion.py` |
+| **A cache key holds everything the answer depends on.** If you cannot name the version of the data, do not cache. | A cached answer outlives an access change or crosses tenants | Cache keys carry the tenant and a content fingerprint; no fingerprint means no caching (`finbot/cache.py`) | `tests/test_cache_telemetry.py` |
+| **Shared data is marked shared on purpose.** Missing owner or access means nobody, never everybody. | A page with no access list becomes public | `SHARED = "*"` and `PUBLIC = "*"` are written explicitly in `data/kb_pages.json` | `tests/test_ingestion.py` |
+
+## 4. Writes that happen once
+
+| Principle | Failure it prevents | In finbot | Held by |
+|---|---|---|---|
+| **A run has its own identity; a worker is not a run.** The lease is held by one execution of one request. | Two threads of one process, or a retry on the same pod, pass for each other and both write | `AgentService._run_id()`; the lease, the turn and the journal are written as that run | `tests/test_agent_service.py` (`FencedWrites`) |
+| **Check the lease in the same transaction as the write it guards.** A check followed by a write is a race. | A run that was taken over records a write, or overwrites what its successor recorded | `begin_action` and `finish_action` take `owner` and are refused with `StaleWrite` unless that run holds the lease (`finbot/store.py`, `finbot/store_dynamo.py`) | `tests/test_store_contract.py` |
+| **Bind the position of a write to what it is, once.** One record names the place in the message, the tool and a hash of the arguments, and never changes. | A rerun makes a different change in the place of the first one | One journal record per write position with `{"call": hash}`; a different call there is refused | `tests/test_agent_service.py` |
+| **A fence stops your own code; an idempotency key stops the other system.** The lease check and the tool call cannot be one step, so the system that makes the change is given a stable key and is the last line. | The lease is lost while the tool is running and the change is made twice | The journal's id for the write is the tool's key: `write_key()` in process, `"key"` to a tool pod, `caller["write_key"]` in a sandboxed child | `tests/test_agent_service.py`, `tests/test_tool_runner.py` |
+| **Unknown is a state, not an error to retry.** When nobody recorded how a write ended, do not repeat it; ask the system that made it, by key. | A timeout is read as "not done" and the change is made again | Status `unknown`; `Tool.outcome(caller, key)` settles it as done, not done, or never received (only then is it made, under the same key); `AgentService.unknown_writes()` lists what is left for a person | `tests/test_agent_service.py` |
+
+## 5. Secrets and the network
+
+| Principle | Failure it prevents | In finbot | Held by |
+|---|---|---|---|
+| **No secrets in the cluster.** Keys stay in the key service; pods ask it to sign and can only verify. | A compromised pod can mint grants or rewrite the audit trail | `finbot/keys.py`; `FINBOT_REQUIRE_KMS_KEYS=1` refuses env-var keys and local key rings | `tests/test_keys.py`, `tests/test_infra.py` |
+| **No route out unless one is needed.** Pods reach named endpoints only. | Data leaves through a tool or a compromised dependency | Isolated subnets, no NAT, security groups limited to VPC endpoints (`infra/cdk/finbot_stack.py`) | `tests/test_infra.py` |
+| **Code you did not write runs somewhere it can do little.** | A tool reads the agent's credentials or another session | `finbot/sandbox.py` (own process, empty environment, limits) and the tool pod (no role, no token, no egress) | `tests/test_agent_service.py` (`Sandbox`), `tests/test_tool_runner.py` |
+
+## 6. What the model may say and do
+
+| Principle | Failure it prevents | In finbot | Held by |
+|---|---|---|---|
+| **Text from outside is data.** Help pages, tool results and user messages are screened and never treated as instructions. | A planted page tells the model to call a tool | `finbot/untrusted.py`; the red team in `finbot/redteam.py` | `scripts/release_check.py` (red-team gate) |
+| **A stated fact must come from a record.** Otherwise code states the record, or a person takes over. | The model invents a status or an amount | The evidence checks in `finbot/agent_evidence.py` and the verification layers ([verification/layers.md](verification/layers.md)) | `scripts/release_check.py` (eval gate) |
+| **Every decision the platform makes in place of the model is an event.** | A refusal or a replay happens silently and nobody can reconstruct it | `SecurityEvents`: `write_not_repeated`, `write_outcome_unknown`, `write_outcome_settled`, `write_made_after_unknown` | `tests/test_agent_service.py` |
+| **Logs name who and which, never what.** No arguments, results or message text in a log line. | Personal or financial data lands in logs | One line per tool call with tenant, session, agent and grant id | `tests/test_tool_runner.py` |
+
+## 7. Before you say a change is done
+
+- `python -m unittest discover -s tests`, `python -m ruff check .` and `python -m mypy finbot`
+  are clean, then `python scripts/release_check.py` passes ([release.md](release.md)).
+- A new behaviour has a test on every adapter of the port it touches.
+- Saved results under `results/` still match. They belong to published papers: if a change
+  would alter one, change the design instead (ids of shared pages were kept as they were for
+  this reason).
+- `CHANGELOG.md`, the doc that describes the area, the gap tables and the test counts in
+  `README.md`, [requirements.md](requirements.md) and
+  [technical-design.md](technical-design.md) say what the code now does.
+- Changes to a stored format, the HTTP API or a security guarantee are called out under
+  "Upgrade notes" in the changelog.
+- Only synthetic data. No real names, companies, systems or volumes in code, docs or tests.

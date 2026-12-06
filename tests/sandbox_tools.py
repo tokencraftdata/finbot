@@ -63,3 +63,8 @@ def lookup(caller, args):
     facts = {"sec_alpha": "seen in 2 earlier alerts", "sec_beta": "never seen"}
     return {"status": "found", "source": "intel", "data": {"indicator": args.get("indicator"),
             "note": facts.get(caller["tenant_id"], "unknown"), "told": sorted(caller)}}
+
+
+def key(caller, args):
+    """A write tool: the idempotency key it was given for this call."""
+    return {"status": "found", "source": "key", "data": {"key": caller.get("write_key", "")}}

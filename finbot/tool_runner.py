@@ -44,7 +44,7 @@ from urllib.parse import urlsplit
 from .agent_identity import GrantDenied, GrantIssuer
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _token
 from .keys import PublicKeyVerifier
-from .sandbox import MAX_REPLY_BYTES, SandboxError, sandboxed
+from .sandbox import MAX_REPLY_BYTES, SandboxError, sandboxed, write_key, writing
 from .security import AuthError
 
 log = logging.getLogger("finbot.tools")
@@ -115,11 +115,17 @@ class ToolRunner:
             raise GrantDenied("grant is for another person")
         proven = {"tenant_id": g.tenant_id, "subject": g.subject, "session_id": g.session_id,
                   "agent": g.actor, "scopes": sorted(g.scopes)}
+        # For a write: the platform's key for this call, the same on every attempt. It is not
+        # part of the grant and proves nothing; the handler reads it with write_key()
+        # and passes it on as an idempotency key.
+        key = body.get("key")
+        key = key if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{1,64}", key) else ""
         # One line per call: who, for whom, under which grant. Never the arguments or the result.
         log.info("tool call tool=%s tenant=%s session=%s agent=%s grant=%s", name, g.tenant_id, g.session_id,
                  g.actor, g.grant_id)
         try:
-            return 200, handler(proven, args)
+            with writing(key):
+                return 200, handler(proven, args)
         except SandboxError as e:
             log.warning("tool failed tool=%s grant=%s: %s", name, g.grant_id, e)
             return 200, {"status": "error", "source": name, "data": None}
@@ -147,7 +153,7 @@ def remote(url: str, *, timeout_s: float = 10.0, send: Send | None = None) -> Ca
     def handler(caller: Any, args: dict, grant: str) -> dict:
         who = caller if isinstance(caller, dict) else asdict(caller)
         body = json.dumps({"caller": {k: who[k] for k in ("tenant_id", "subject", "session_id")},
-                           "args": args}).encode()
+                           "args": args, "key": write_key()}).encode()
         try:
             status, raw = (send or post)(body, grant)
         except (OSError, http.client.HTTPException):

@@ -22,6 +22,7 @@ Start with the one-page diagram, then read in the order that fits your question.
 | The whole security picture for several agents: identity, access, agent-to-agent, gaps | [agent-platform-security.md](agent-platform-security.md) |
 | Building another agent on the same controls; agents as a service, agents asking each other, the tool sandbox | [agent-sdk.md](agent-sdk.md) |
 | Assets, attackers, trust boundaries and the control for each threat | [threat-model.md](threat-model.md) |
+| The rules behind the controls, for people and coding agents making the next change | [engineering-principles.md](engineering-principles.md) |
 | The two papers and what each one claims | [papers/README.md](papers/README.md) |
 | The design and its evaluation as a paper (KDD 2027) | [papers/kdd-2027/paper/main.tex](papers/kdd-2027/paper/main.tex) |
 | NAACL demo contribution and evaluation plan | [papers/naacl-2027/demo-plan.md](papers/naacl-2027/demo-plan.md) |

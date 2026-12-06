@@ -516,20 +516,43 @@ class DynamoSessionStore:
     def _put_action(self, a: dict) -> None:
         self.t.put(a)
 
-    def begin_action(self, op_id, session_id, msg_id, kind, params):
+    def _held(self, session_id: str, owner: str, now: float) -> tuple[dict, Cond]:
+        """The session's META item written back unchanged, on the condition that `owner` still
+        holds the lease: put in a transaction, it fences the other writes in it."""
+        m = self._meta(session_id)
+        if m.get("owner") != owner or (m.get("lease_until") or 0) < now:
+            raise StaleWrite(f"lease lost (owner={m.get('owner')})")
+        return m, ("#o = :me AND #l >= :now AND #v = :v", {"#o": "owner", "#l": "lease_until", "#v": "version"},
+                   {":me": owner, ":now": now, ":v": m["version"]})
+
+    def begin_action(self, op_id, session_id, msg_id, kind, params, owner=None, _tries=3):
         now = self.clock()
+        fence = [self._held(session_id, owner, now)] if owner is not None else []
         ptr = self.t.get(f"OP#{op_id}", "OP")
         if ptr:
-            return self._action(op_id, ptr)["status"]
+            status = self._action(op_id, ptr)["status"]
+            if fence:
+                self._still_held(fence[0], session_id, owner)
+            return status
         try:
             self.t.transact_put([
+                *fence,
                 ({"pk": f"OP#{op_id}", "sk": "OP", "session_id": session_id}, ("attribute_not_exists(pk)", {}, {})),
                 ({"pk": f"S#{session_id}", "sk": f"A#{op_id}", "op_id": op_id, "msg_id": msg_id, "kind": kind,
                   "params": json.dumps(params), "status": "pending", "result": None, "updated": now}, None),
             ])
         except ConditionFailed:
-            return self.begin_action(op_id, session_id, msg_id, kind, params)
+            if _tries <= 1:
+                raise StaleWrite("action could not be claimed") from None
+            return self.begin_action(op_id, session_id, msg_id, kind, params, owner, _tries - 1)
         return "new"
+
+    def _still_held(self, fence: tuple[dict, Cond], session_id: str, owner: str) -> None:
+        """What was just read is only told to an execution that still holds the lease."""
+        try:
+            self.t.put(*fence)
+        except ConditionFailed:
+            raise StaleWrite(f"lease lost reading an action of {session_id} as {owner}") from None
 
     def _action(self, op_id: str, ptr: dict | None = None) -> dict:
         ptr = ptr or self.t.get(f"OP#{op_id}", "OP")
@@ -538,12 +561,29 @@ class DynamoSessionStore:
             raise KeyError(f"unknown action {op_id}")
         return a
 
-    def finish_action(self, op_id, status, result):
-        a = self._action(op_id)
-        self._put_action({**a, "status": status, "result": json.dumps(result), "updated": self.clock()})
+    def finish_action(self, op_id, status, result, owner=None, was="pending"):
+        a, now = self._action(op_id), self.clock()
+        new = {**a, "status": status, "result": json.dumps(result), "updated": now}
+        if owner is None:
+            self._put_action(new)
+            return
+        session_id = a["pk"][2:]
+        try:
+            self.t.transact_put([self._held(session_id, owner, now),
+                                 (new, ("#s = :was", {"#s": "status"}, {":was": was}))])
+        except ConditionFailed:
+            raise StaleWrite(f"lease lost, or action no longer {was}") from None
+
+    def action(self, op_id):
+        try:
+            a = self._action(op_id)
+        except KeyError:
+            return None
+        return {"op_id": op_id, "session_id": a["pk"][2:], "msg_id": a["msg_id"], "kind": a["kind"],
+                "params": json.loads(a["params"]), "status": a["status"]}
 
     def unknown_actions(self, session_id):
-        return [{"op_id": a["op_id"], "kind": a["kind"], "params": json.loads(a["params"])}
+        return [{"op_id": a["op_id"], "kind": a["kind"], "params": json.loads(a["params"]), "msg_id": a["msg_id"]}
                 for a in self.t.query(f"S#{session_id}", "A#") if a["status"] == "unknown"]
 
     def reconcile(self, session_id, check):
