@@ -1,4 +1,4 @@
-"""Draws the five article diagrams as SVG; export.sh turns them into 2x PNGs for Medium and Substack.
+"""Draws the six article diagrams as SVG; export.sh turns them into 2x PNGs for Medium and Substack.
 
     python3 docs/diagrams/make.py && sh docs/diagrams/export.sh
 """
@@ -565,6 +565,86 @@ def system() -> None:
     legend(s, 1610)
     s.save("finbot-system.svg")
 
+# ------------------------------------------------------------------ 6. agents as a service
+
+def agents() -> None:
+    s = Svg(1200, 1250)
+    s.text(40, 54, "finbot as a service: several agents, one set of controls", 32, "bold")
+    s.text(40, 88, "Agents are registered on a platform and reached over HTTP. One agent can ask another, "
+                   "always as the same person.", 18, color=MUTED)
+    L, G = 15.5, 24
+
+    def card(x, y, w, h, kind, title, lines):
+        s.card(x, y, w, h, kind, title, lines, title_size=19, line_size=L, gap=G)
+
+    s.card(40, 120, 330, 70, "people", "Analyst, on-call, auditor", [], title_size=20)
+    s.text(58, 176, "or another service, with a bearer token", 15, color=MUTED)
+    s.card(830, 120, 330, 70, "grey", "Identity provider (OIDC)", [], title_size=20)
+    s.text(848, 176, "signs the token the API verifies", 15, color=MUTED)
+
+    s.box(40, 220, 1120, 104, "code", dash=True)
+    s.rich(60, 252, [("Agent API (agent_service.py)  ", "bold", C["code"][0]),
+                     ("tenant, role and scopes come from the token; 404 for an agent or session "
+                      "that is not the caller's", "normal", INK)], 17)
+    s.text(60, 280, "GET /v1/agents · POST /v1/agents/<agent>/sessions · .../<id>/messages · .../<id>/handoff",
+           16, color=MUTED)
+    s.text(60, 306, "rate limit per caller · msg_id makes a resend return the stored answer", 16, color=MUTED)
+    s.arrow([(205, 190), (205, 218)])
+    s.arrow([(995, 190), (995, 218)], label="public keys (JWKS)", lx=1005, ly=210)
+
+    s.box(40, 360, 1120, 480, "grey")
+    s.text(60, 394, "Platform (agentkit.py): agents register a spec; the kit runs every turn", 21, "bold")
+    s.arrow([(600, 324), (600, 358)])
+
+    card(60, 420, 300, 190, "model", "Triage agent", ["get_alert, get_asset,", "list_related_alerts,",
+                                                      "add_triage_note (write)", "roles: analyst; on_call",
+                                                      "(read); auditor (alerts)"])
+    card(480, 420, 300, 190, "model", "Access review agent", ["get_identity_access", "role: analyst only",
+                                                             "applies its own role table", "to the same person",
+                                                             "answers as tool data"])
+    s.box(840, 420, 300, 190, "grey", dash=True)
+    s.text(858, 452, "Your agent", 19, "bold", C["grey"][0])
+    for i, line in enumerate(["AgentSpec: prompt, tools,", "scopes, role table", "Platform.register(spec)",
+                              "Platform.link(a, b, roles)", "no kit code to change"]):
+        s.text(858, 452 + G * (i + 1) + 2, line, L)
+    s.arrow([(360, 480), (478, 480)], color=C["code"][0])
+    s.text(420, 468, "ask_access_review", 13, color=MUTED, anchor="middle")
+    s.arrow([(480, 550), (362, 550)], color=C["data"][0], dash=True)
+    s.text(420, 572, "answer, screened", 13, color=MUTED, anchor="middle")
+
+    card(60, 634, 1080, 186, "code", "Every turn, every agent: code decides, not the model",
+         ["Identity: same caller as the session; role unchanged; scopes not narrowed; not revoked; "
+          "idle 30 min and lifetime 8 h limits",
+          "Grant: minted per round of tool calls, audience <agent>-tools, exact scopes; "
+          "each tool call verifies it before it runs",
+          "Agent to agent: runs as the same person under the target's roles; the grant carries the chain "
+          "(RFC 8693 act);",
+          "at most three calls deep and no agent visited twice, so two linked agents cannot loop",
+          "Results: tool output and another agent's answer are screened for injected instructions "
+          "and leaks before the model reads them"])
+
+    for x in (172, 457, 742, 1027):
+        s.arrow([(x, 840), (x, 874)])
+    card(40, 876, 265, 190, "code", "Tool sandbox", ["sandbox.py: child process", "empty environment, temp dir",
+                                                     "timeout; CPU, file and", "process limits; memory",
+                                                     "limit on Linux only"])
+    card(325, 876, 265, 190, "data", "Session store", ["sqlite or DynamoDB", "a lease: one writer a session",
+                                                       "a turn commits once", "sessions survive a restart",
+                                                       "sealed per tenant"])
+    card(610, 876, 265, 190, "model", "Model", ["Claude on Bedrock or the API", "reads tool data in tagged",
+                                                "blocks; never holds a grant", "tested here with a scripted",
+                                                "stand-in only"])
+    card(895, 876, 265, 190, "data", "Security events", ["one stream for all agents", "who, which agent, which tool",
+                                                         "every refusal and its reason", "repeated denials lock",
+                                                         "the session"])
+
+    s.text(40, 1104, "Verified offline (scripted model, hand-written data): tests/test_agentkit.py and "
+                     "tests/test_agent_service.py. Not deployed; not run against a live model.", 16, color=MUTED)
+    s.text(40, 1128, "Not built: a pod per tool with its own IAM role and no network. The sandbox limits a process, "
+                     "it is not a container boundary.", 16, color=MUTED)
+    legend(s, 1180)
+    s.save("finbot-agents.svg")
+
 
 if __name__ == "__main__":
     architecture()
@@ -572,4 +652,5 @@ if __name__ == "__main__":
     domain()
     security()
     system()
+    agents()
     print("wrote", ", ".join(n for n in sorted(os.listdir(OUT)) if n.endswith(".svg")))

@@ -50,6 +50,18 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Agent-to-agent identity: grants name the agent and its tool set, so one agent's grant opens no
   other agent's tools; a hand-off keeps the person, re-applies the target's roles and records
   the chain of agents in the grant.
+- Agents as a service (`finbot/agent_service.py`): one HTTP API for every agent on a `Platform`
+  (`/v1/agents`, sessions, messages, hand-off). Agent sessions are kept in the session store with
+  the same lease, journal, commit and `msg_id` replay as the support bot, so they survive a restart.
+  The lease is renewed before each model call, and a turn whose write tool already ran is
+  committed even if the model then fails, so a resend does not repeat the change.
+- One agent can ask another while it works (`Platform.link`): the question runs as the same
+  person under the target's roles, the chain is in the grant, a chain cannot loop, and the answer
+  is screened as tool data.
+- Tool sandbox (`finbot/sandbox.py`): a tool can run in its own process with no inherited
+  environment, a time limit and resource limits. It does not block the network; the memory limit
+  holds on Linux only.
+- Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - Threat model (`docs/threat-model.md`).
 
 ### Changed

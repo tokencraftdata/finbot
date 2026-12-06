@@ -79,10 +79,83 @@ the person would not have had by asking the target directly. The grant records t
 (`act: {sub: access_review, act: {sub: triage}}`, RFC 8693), a request cannot return to an
 agent already in its chain, and an expired or revoked source session cannot hand off.
 
+## One agent asking another while it works
+
+`Platform.link("triage", "access_review", roles=["analyst"])` gives the triage agent a tool,
+`ask_access_review`, under the scope `access_review:read`, for callers in the named roles. When
+the model calls it:
+
+- the question runs on the target as the same person, under the target's own role table, so a
+  caller who could not use the target directly gets a refusal, not an answer;
+- the grant carries the chain of agents, a chain goes at most three calls deep, and no agent is
+  visited twice, so two agents linked in both directions cannot call each other in a loop;
+- a question over 500 characters is refused, and an expired, revoked or locked session cannot ask;
+- the reply comes back as tool data and is screened like any other tool result before the model
+  reads it.
+
+A hand-off moves the person to another agent. A link lets one agent use another's answer and
+keep the conversation.
+
+## Running the agents as a service
+
+![finbot as a service: several agents, one set of controls](diagrams/finbot-agents.png)
+
+`finbot/agent_service.py` puts every agent on a `Platform` behind one HTTP API and keeps their
+sessions in the same session store the support bot uses (`finbot/store.py` locally,
+`finbot/store_dynamo.py` in production).
+
+| Request | Result |
+|---|---|
+| `GET /v1/agents` | the agents the caller's role may use, with the tools that role sees |
+| `POST /v1/agents/<agent>/sessions` | `{"session_id"}` |
+| `POST /v1/agents/<agent>/sessions/<id>/messages` with `{"msg_id", "text"}` | the turn's answer, tools called and any refusal |
+| `POST /v1/agents/<agent>/sessions/<id>/handoff` with `{"to"}` | a session on the target agent |
+
+```python
+service = AgentService(platform, store, verifier, limiter=limiter, worker_id="pod-1")
+app = AgentApp(service)          # WSGI
+```
+
+Tenant, role and scopes come from the verified token. An agent the role may not use, and a
+session that belongs to another tenant or another person, both answer 404. A stored turn works
+the way the support bot's does: the session is loaded from the store, one worker holds its lease,
+the turn is journaled before the model is called, and state and answer commit together. Sending
+the same `msg_id` again returns the stored answer and runs nothing; a turn that could not reach
+the model is not committed, so a resend runs it. A session whose caller's role has changed, or
+who has been revoked, gets 403 and nothing is written.
+
+Two cases keep a change from being made twice. The lease is renewed before each model call, so a
+long turn keeps its session, and a turn that has lost its lease stops with 409 before its next
+step. If the model fails after a write tool has already run, the turn is committed with a fixed
+answer (`blocked_by: "partial"`) and a resend returns that answer; the write is not repeated.
+A write tool that is still running when the lease runs out is not covered: give a slow write
+tool its own idempotency key. A hand-off has no `msg_id`, so sending it twice opens two sessions
+on the target agent.
+
+## Tools the agent should not trust
+
+`finbot/sandbox.py` runs a tool in its own process:
+
+```python
+Tool("lookup", "Look up an indicator.", schema, "intel:read",
+     sandboxed("vendor_tools.intel:lookup", timeout_s=5, memory_mb=512))
+```
+
+The child is started with `python -I -S`, an empty environment and an empty temporary folder. It
+has a time limit (the process group is killed), limits on CPU seconds, file size, open files and
+new processes, and a 1 MB cap on its reply. The caller and arguments go in as JSON and one JSON
+reply comes out. A timeout, a crash or a bad reply becomes an "error" tool result with no
+internals in it.
+
+What it does not do: it does not block the network or hide the file system for reading, and the
+memory limit is enforced on Linux only. The child imports from the tool's folder and the standard
+library only, so a sandboxed tool cannot use installed third-party packages. A tool that must have no network and its own cloud role
+needs a pod of its own, which is a deployment step and is not built here.
+
 ## What the kit leaves out
 
 The support bot's turn pipeline (evidence checks, typed memory, tickets, crash recovery) is
-specific to answering customers about financial records and is not part of the kit. Agent
-sessions are held in memory: storing them in the session store, with leases, is the next step.
-A tool runs in the agent's process; there is no sandbox for tools a team does not trust.
-Tests: `tests/test_agentkit.py`.
+specific to answering customers about financial records and is not part of the kit. The agent
+service has no queue dispatch and no turn cancellation; the support bot's API has both. The
+agents have been run with a scripted stand-in model only, never a live one.
+Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`.

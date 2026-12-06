@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1250" viewBox="0 0 1200 1250"><defs><marker id="a-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#9ca3af"/></marker><marker id="a-code" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#047857"/></marker><marker id="a-block" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#b91c1c"/></marker><marker id="a-model" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#1d4ed8"/></marker><marker id="a-people" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#b45309"/></marker><marker id="a-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#6d28d9"/></marker></defs><rect width="1200" height="1250" fill="#ffffff"/>
+<text x="40" y="54" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="32" font-weight="bold" fill="#1f2937" text-anchor="start">finbot as a service: several agents, one set of controls</text>
+<text x="40" y="88" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="18" font-weight="normal" fill="#4b5563" text-anchor="start">Agents are registered on a platform and reached over HTTP. One agent can ask another, always as the same person.</text>
+<rect x="40" y="120" width="330" height="70" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="2"/>
+<text x="58" y="152" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" font-weight="bold" fill="#b45309" text-anchor="start">Analyst, on-call, auditor</text>
+<text x="58" y="176" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15" font-weight="normal" fill="#4b5563" text-anchor="start">or another service, with a bearer token</text>
+<rect x="830" y="120" width="330" height="70" rx="10" fill="#f9fafb" stroke="#6b7280" stroke-width="2"/>
+<text x="848" y="152" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="20" font-weight="bold" fill="#6b7280" text-anchor="start">Identity provider (OIDC)</text>
+<text x="848" y="176" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15" font-weight="normal" fill="#4b5563" text-anchor="start">signs the token the API verifies</text>
+<rect x="40" y="220" width="1120" height="104" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="60" y="252" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="17" text-anchor="start"><tspan font-weight="bold" fill="#047857">Agent API (agent_service.py)  </tspan><tspan font-weight="normal" fill="#1f2937">tenant, role and scopes come from the token; 404 for an agent or session that is not the caller&#x27;s</tspan></text>
+<text x="60" y="280" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">GET /v1/agents · POST /v1/agents/&lt;agent&gt;/sessions · .../&lt;id&gt;/messages · .../&lt;id&gt;/handoff</text>
+<text x="60" y="306" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">rate limit per caller · msg_id makes a resend return the stored answer</text>
+<path d="M 205 190 L 205 218" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<path d="M 995 190 L 995 218" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<text x="1005" y="210" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15" font-weight="normal" fill="#4b5563" text-anchor="start">public keys (JWKS)</text>
+<rect x="40" y="360" width="1120" height="480" rx="10" fill="#f9fafb" stroke="#6b7280" stroke-width="2"/>
+<text x="60" y="394" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="21" font-weight="bold" fill="#1f2937" text-anchor="start">Platform (agentkit.py): agents register a spec; the kit runs every turn</text>
+<path d="M 600 324 L 600 358" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<rect x="60" y="420" width="300" height="190" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="78" y="452" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#1d4ed8" text-anchor="start">Triage agent</text>
+<text x="78" y="478" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">get_alert, get_asset,</text>
+<text x="78" y="502" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">list_related_alerts,</text>
+<text x="78" y="526" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">add_triage_note (write)</text>
+<text x="78" y="550" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">roles: analyst; on_call</text>
+<text x="78" y="574" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">(read); auditor (alerts)</text>
+<rect x="480" y="420" width="300" height="190" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="498" y="452" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#1d4ed8" text-anchor="start">Access review agent</text>
+<text x="498" y="478" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">get_identity_access</text>
+<text x="498" y="502" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">role: analyst only</text>
+<text x="498" y="526" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">applies its own role table</text>
+<text x="498" y="550" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">to the same person</text>
+<text x="498" y="574" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">answers as tool data</text>
+<rect x="840" y="420" width="300" height="190" rx="10" fill="#f9fafb" stroke="#6b7280" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="858" y="452" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#6b7280" text-anchor="start">Your agent</text>
+<text x="858" y="478" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">AgentSpec: prompt, tools,</text>
+<text x="858" y="502" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">scopes, role table</text>
+<text x="858" y="526" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Platform.register(spec)</text>
+<text x="858" y="550" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Platform.link(a, b, roles)</text>
+<text x="858" y="574" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">no kit code to change</text>
+<path d="M 360 480 L 478 480" fill="none" stroke="#047857" stroke-width="2.5" marker-end="url(#a-code)"/>
+<text x="420" y="468" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#4b5563" text-anchor="middle">ask_access_review</text>
+<path d="M 480 550 L 362 550" fill="none" stroke="#6d28d9" stroke-width="2.5" stroke-dasharray="7 6" marker-end="url(#a-data)"/>
+<text x="420" y="572" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#4b5563" text-anchor="middle">answer, screened</text>
+<rect x="60" y="634" width="1080" height="186" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+<text x="78" y="666" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#047857" text-anchor="start">Every turn, every agent: code decides, not the model</text>
+<text x="78" y="692" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Identity: same caller as the session; role unchanged; scopes not narrowed; not revoked; idle 30 min and lifetime 8 h limits</text>
+<text x="78" y="716" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Grant: minted per round of tool calls, audience &lt;agent&gt;-tools, exact scopes; each tool call verifies it before it runs</text>
+<text x="78" y="740" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Agent to agent: runs as the same person under the target&#x27;s roles; the grant carries the chain (RFC 8693 act);</text>
+<text x="78" y="764" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">at most three calls deep and no agent visited twice, so two linked agents cannot loop</text>
+<text x="78" y="788" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Results: tool output and another agent&#x27;s answer are screened for injected instructions and leaks before the model reads them</text>
+<path d="M 172 840 L 172 874" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<path d="M 457 840 L 457 874" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<path d="M 742 840 L 742 874" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<path d="M 1027 840 L 1027 874" fill="none" stroke="#9ca3af" stroke-width="2.5" marker-end="url(#a-grey)"/>
+<rect x="40" y="876" width="265" height="190" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+<text x="58" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#047857" text-anchor="start">Tool sandbox</text>
+<text x="58" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sandbox.py: child process</text>
+<text x="58" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">empty environment, temp dir</text>
+<text x="58" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">timeout; CPU, file and</text>
+<text x="58" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">process limits; memory</text>
+<text x="58" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">limit on Linux only</text>
+<rect x="325" y="876" width="265" height="190" rx="10" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2"/>
+<text x="343" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#6d28d9" text-anchor="start">Session store</text>
+<text x="343" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sqlite or DynamoDB</text>
+<text x="343" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">a lease: one writer a session</text>
+<text x="343" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">a turn commits once</text>
+<text x="343" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sessions survive a restart</text>
+<text x="343" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">sealed per tenant</text>
+<rect x="610" y="876" width="265" height="190" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="628" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#1d4ed8" text-anchor="start">Model</text>
+<text x="628" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">Claude on Bedrock or the API</text>
+<text x="628" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">reads tool data in tagged</text>
+<text x="628" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">blocks; never holds a grant</text>
+<text x="628" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">tested here with a scripted</text>
+<text x="628" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">stand-in only</text>
+<rect x="895" y="876" width="265" height="190" rx="10" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2"/>
+<text x="913" y="908" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#6d28d9" text-anchor="start">Security events</text>
+<text x="913" y="934" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">one stream for all agents</text>
+<text x="913" y="958" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">who, which agent, which tool</text>
+<text x="913" y="982" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">every refusal and its reason</text>
+<text x="913" y="1006" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">repeated denials lock</text>
+<text x="913" y="1030" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">the session</text>
+<text x="40" y="1104" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">Verified offline (scripted model, hand-written data): tests/test_agentkit.py and tests/test_agent_service.py. Not deployed; not run against a live model.</text>
+<text x="40" y="1128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">Not built: a pod per tool with its own IAM role and no network. The sandbox limits a process, it is not a container boundary.</text>
+<rect x="40" y="1164" width="22" height="22" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+<text x="72" y="1181" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">code decides</text>
+<rect x="191.2" y="1164" width="22" height="22" rx="5" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="223.2" y="1181" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">model writes</text>
+<rect x="342.4" y="1164" width="22" height="22" rx="5" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2"/>
+<text x="374.4" y="1181" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">records and documents</text>
+<rect x="571.0" y="1164" width="22" height="22" rx="5" fill="#fffbeb" stroke="#b45309" stroke-width="2"/>
+<text x="603.0" y="1181" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">people act</text>
+<rect x="705.0" y="1164" width="22" height="22" rx="5" fill="#fef2f2" stroke="#b91c1c" stroke-width="2"/>
+<text x="737.0" y="1181" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">blocked or refused</text>
+<text x="40" y="1214" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15" font-weight="normal" fill="#4b5563" text-anchor="start">finbot · open source · synthetic data · github.com/tokencraftdata/finbot</text>
+</svg>

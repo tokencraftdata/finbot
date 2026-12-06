@@ -46,7 +46,7 @@ Gaps are listed at the end, not hidden in the tables.
 | 4 | Worker to model | The model's output | The model sees only allowed tools; card data is masked before it; its answer is checked against tool evidence, masked, and withheld if it repeats the instructions | `finbot/orchestrator.py`, `finbot/pii.py`, `finbot/verification.py` |
 | 5 | Model to tools | Tool arguments and tool results | Arguments checked against the schema; ids must have been typed by the user; a signed grant per call; results cut to an allow-list, screened and wrapped as data | `finbot/security_gateway.py`, `finbot/agent_identity.py`, `finbot/untrusted.py` |
 | 6 | Worker to storage | Anyone who can read the table or the log | Values sealed per tenant, session and purpose; the log is hash-chained with a KMS key and holds no content | `finbot/crypto.py`, `finbot/auditlog.py` |
-| 7 | Agent to agent | The other agent | Grants name the agent and its tool set; a hand-off re-applies the target's role table and records the chain | `finbot/agentkit.py` |
+| 7 | Agent to agent | The other agent | Grants name the agent and its tool set; a hand-off or a linked question re-applies the target's role table as the same person, records the chain, and cannot loop; the answer is screened as tool data | `finbot/agentkit.py`, `tests/test_agent_service.py` |
 
 ## Threats and controls
 
@@ -79,6 +79,7 @@ These are open, each with its reason in `docs/security.md` (section 6) or `docs/
 - A queue message is not signed; whoever can send to the queue can run text in a session with that session's own access.
 - Sealed values are not bound to a message or a version, so a table writer can replay an older one.
 - Signing and audit keys are rotated by hand.
-- Kit agent sessions live in memory, and kit tools run in the agent's process with no sandbox.
+- The tool sandbox (`finbot/sandbox.py`) is a process with limits, not a container: it does not block the network or reading the file system, and its memory limit holds on Linux only.
+- The kit agents have been run with a scripted stand-in model only.
 - One request that always times out can open the model circuit for everyone.
 - Nothing here has run in a real account, and there has been no penetration test.
