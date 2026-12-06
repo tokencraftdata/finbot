@@ -89,6 +89,48 @@ class StoreContract:
         self.assertEqual(out[0]["status"], "succeeded")
         self.assertEqual(self.s.unknown_actions("s1"), [])
 
+    def test_only_the_run_that_holds_the_lease_writes_the_journal(self):
+        first = ("op1", "s1", "m1", "refund", {"call": "c1"})
+        with self.assertRaises(StaleWrite):                # nobody holds the session
+            self.s.begin_action(*first, "run-a")
+        self.s.claim("s1", "run-a", 30)
+        with self.assertRaises(StaleWrite):                # somebody else does
+            self.s.begin_action(*first, "run-b")
+        self.assertIsNone(self.s.action("op1"))            # a refused claim leaves no record
+        self.assertEqual(self.s.begin_action(*first, "run-a"), "new")
+        self.assertEqual(self.s.begin_action(*first, "run-a"), "pending")
+        with self.assertRaises(StaleWrite):
+            self.s.finish_action("op1", "succeeded", {}, "run-b")
+        self.clock.t += 31                                 # the lease ran out; nobody has taken it yet
+        for late in (lambda: self.s.begin_action(*first, "run-a"),
+                     lambda: self.s.begin_action("op2", "s1", "m1", "refund", {"call": "c2"}, "run-a"),
+                     lambda: self.s.finish_action("op1", "succeeded", {}, "run-a")):
+            with self.assertRaises(StaleWrite):
+                late()
+        self.assertEqual((self.s.action("op1")["status"], self.s.action("op2")), ("pending", None))
+
+    def test_a_run_that_was_taken_over_cannot_say_how_its_write_ended(self):
+        self.s.claim("s1", "run-a", 30)
+        self.s.begin_action("op1", "s1", "m1", "refund", {"call": "c1"}, "run-a")
+        self.clock.t += 31
+        self.s.claim("s1", "run-b", 30)
+        with self.assertRaises(StaleWrite):
+            self.s.finish_action("op1", "succeeded", {}, "run-a")
+        self.assertEqual(self.s.unknown_actions("s1"),
+                         [{"op_id": "op1", "kind": "refund", "params": {"call": "c1"}, "msg_id": "m1"}])
+        with self.assertRaises(StaleWrite):                # run-b did not start it: not "pending" to it
+            self.s.finish_action("op1", "succeeded", {}, "run-b")
+        self.s.finish_action("op1", "succeeded", {"settled": True}, "run-b", was="unknown")
+        self.assertEqual((self.s.action("op1")["status"], self.s.unknown_actions("s1")), ("succeeded", []))
+
+    def test_what_an_action_is_for_is_fixed_by_its_first_record(self):
+        self.s.claim("s1", "run-a", 30)
+        self.s.begin_action("op1", "s1", "m1", "refund", {"call": "c1"}, "run-a")
+        self.assertEqual(self.s.begin_action("op1", "s1", "m2", "payout", {"call": "c2"}, "run-a"), "pending")
+        self.assertEqual(self.s.action("op1"), {"op_id": "op1", "session_id": "s1", "msg_id": "m1", "kind": "refund",
+                                                "params": {"call": "c1"}, "status": "pending"})
+        self.assertIsNone(self.s.action("never"))
+
     def test_health_last_writer_by_time_wins(self):
         self.s.publish_health("model:p", 100.0, 30, 100.0)
         self.s.publish_health("model:p", None, 30, 90.0)   # older observation ignored

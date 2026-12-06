@@ -133,8 +133,8 @@ Three things keep a change from being made twice:
 
 - The lease is renewed before each model call and again right before a write tool runs, so a
   long turn keeps its session, and a turn that has lost its lease stops with 409.
-- The lease is per worker, and the threads of one process are one worker. The service therefore
-  also lets only one request at a time run a session inside a process; a second gets the same 409.
+- The lease is held by one run of one request, so two requests never share it, in one process
+  or two; a second request for a session that is running gets 409.
 - Every write tool call is journaled before it runs, under its place in the message (the first
   write the model asked for, the second, and so on). If that message is run again, by this
   worker or another, each place answers from the journal and the tool is not called a second
@@ -145,9 +145,22 @@ Three things keep a change from being made twice:
   repeat the first run, never add to it.
   This holds when the first worker's pod died and another took over its lease. Each answer the
   journal gives in place of the tool is a security event (`write_not_repeated`), and a write
-  whose outcome nobody knows is a high-severity one (`write_outcome_unknown`); a person has to
-  check the system of record for those. The tool's result is not stored, so a replayed call
-  says that the change was made, not what the tool returned.
+  whose outcome nobody knows is a high-severity one (`write_outcome_unknown`). The tool's result
+  is not stored, so a replayed call says that the change was made, not what the tool returned.
+- Every run of a turn has its own id, and that id holds the lease. The journal is written only
+  by the run that holds it, checked in the same transaction: a run that was taken over cannot
+  claim a write, start one or record how it ended, and stops with 409.
+- That check and the tool call cannot be one step, so each write also gets a key: the journal's
+  id for it, the same on every attempt by any worker. A handler reads it with
+  `agentkit.write_key()` and passes it to the system that makes the change as an idempotency
+  key. A tool in a pod is sent it as `"key"`; a sandboxed tool finds it in `caller["write_key"]`.
+- A write whose outcome was lost is not repeated. If its tool has an `outcome`
+  (`Tool(..., outcome=lambda caller, key: ...)`, returning `"succeeded"`, `"failed"` or `None`
+  for "never received"), the next run asks: the first two settle it (`write_outcome_settled`),
+  and only "never received" lets the call be made, under the same key
+  (`write_made_after_unknown`). Without an `outcome`, or when it cannot answer, the write stays
+  unknown; `AgentService.unknown_writes(session_id)` lists those, each with its key, tool and
+  message, for a person to check.
 - If the model fails after a write tool has run, the turn is committed with a fixed answer
   (`blocked_by: "partial"`) and a resend returns that answer.
 

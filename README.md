@@ -190,7 +190,7 @@ tests/test_reliability.py  12 tests: crash points, takeover, dedupe, hallucinati
 tests/test_retry_routing.py 20 tests: retry policy, retry guard, backoff, outages, fail-closed, escalation
 tests/test_model_engine.py  16 tests: breaker states, failover (incl. mid-turn), refusals, routing, config
 tests/test_boundaries.py    9 tests: engine x guardrails, crash during failover, shared breakers, lease heartbeat, turn deadline
-tests/test_store_contract.py 20 tests: the same store contract on SQLite and DynamoDB (condition semantics)
+tests/test_store_contract.py 33 tests: the same store contract on SQLite and DynamoDB (condition semantics)
 tests/test_layers.py        18 tests: factories, JWT/authorization, service boundary, control plane, gate, queue
 tests/test_dataset.py       7 tests: splits regenerate byte-identical, are disjoint, test eval passes; refund/date checks
 tests/test_injection.py     19 tests: screening, spotlighting, KB screening, URL/credential/leak checks, red-team suite
@@ -224,7 +224,7 @@ tests/test_infra.py          6 tests: ALB TLS and hardening, WAF rules, KMS rota
                             bucket (needs aws-cdk-lib)
 ```
 
-1195 tests in all (4 need the production packages from requirements.txt: boto3, pyjwt, opensearch-py, gunicorn).
+1220 tests in all (4 need the production packages from requirements.txt: boto3, pyjwt, opensearch-py, gunicorn).
 Releases: [CHANGELOG.md](CHANGELOG.md) and [docs/release.md](docs/release.md).
 
 ## Design

@@ -23,6 +23,7 @@ from test_agentkit import Script, calls, text  # noqa: E402
 
 from finbot.agent_identity import GrantIssuer  # noqa: E402
 from finbot.agentkit import AgentSpec, Platform, Tool  # noqa: E402
+from finbot.sandbox import writing  # noqa: E402
 from finbot.security import Principal  # noqa: E402
 from finbot.tool_runner import ToolRunner, from_env, remote  # noqa: E402
 
@@ -105,6 +106,22 @@ class ToolPod(unittest.TestCase):
         code, reply = self.post({**self.WHO, "role": "admin", "scopes": ["everything:write"]}, self.grant())
         self.assertEqual(code, 200)
         self.assertEqual(reply["data"]["told"], ["agent", "scopes", "session_id", "subject", "tenant_id"])
+
+    def test_a_write_key_reaches_the_tool_and_is_not_taken_for_anything_proven(self):
+        pod = ToolRunner({"lookup": ("sandbox_tools:key", "intel:read")}, self.pod_grants, "triage", root=HERE)
+        for sent, got in (("0a1b" * 12, "0a1b" * 12), ("../../etc", ""), (7, ""), (None, "")):
+            body = json.dumps({"caller": self.WHO, "args": {}, "key": sent}).encode()
+            code, raw = self.wire(body, self.grant(), runner=pod)
+            self.assertEqual((code, json.loads(raw)["data"]), (200, {"key": got}))
+
+    def test_a_tool_in_another_pod_is_sent_the_key_of_the_write_it_is_making(self):
+        look = calls(("lookup", {"indicator": "x"}))
+        agent = self.agent(Script(look, text("ok"), look, text("ok")))
+        session = agent.new_session(ANA)
+        agent.ask(session, "have we seen x?", ANA)
+        with writing("5e6f"):
+            agent.ask(session, "and again?", ANA)
+        self.assertEqual([json.loads(body)["key"] for body, _ in self.sent], ["", "5e6f"])
 
     def test_no_grant_or_a_wrong_one_runs_nothing(self):
         forged = GrantIssuer(key=b"k" * 32, kid=self.kid)             # someone who can reach the pod, not KMS

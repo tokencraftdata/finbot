@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sys
+import threading
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -13,9 +14,9 @@ from test_agentkit import Script, calls, text  # noqa: E402
 from test_layers import Clock  # noqa: E402
 
 from finbot.agent_service import AgentApp, AgentService, NotFound  # noqa: E402
-from finbot.agentkit import AgentSpec, Platform, SpecError, Tool  # noqa: E402
+from finbot.agentkit import AgentSpec, Platform, SpecError, Tool, write_key  # noqa: E402
 from finbot.agents.secops import ScriptedSecOps, SecurityData, access_review_spec, triage_spec  # noqa: E402
-from finbot.sandbox import SandboxError, sandboxed  # noqa: E402
+from finbot.sandbox import SandboxError, sandboxed, writing  # noqa: E402
 from finbot.security import Forbidden, HmacJwtVerifier, Principal  # noqa: E402
 from finbot.security_gateway import SecurityEvents  # noqa: E402
 from finbot.store import LeaseHeld, SessionStore, StaleWrite  # noqa: E402
@@ -449,6 +450,173 @@ class OneTurnAtATime(ServiceCase):
         self.assertIsNone(self.service.send(t, "triage", sid, "msg-0001", "what is alr_7H2K9QDM about?")["blocked_by"])
 
 
+class FencedWrites(ServiceCase):
+    """A write is journaled by the run that holds the session, under a key the tool is given.
+
+    Each test is one message whose write goes wrong at a chosen moment: the session is taken
+    over before the write or during it, or the pod dies before the change or after it."""
+    NOTE = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+    ASK = ("msg-0001", "mark alr_7H2K9QDM benign")
+
+    def setUp(self):
+        super().setUp()
+        self.keys, self.ledger = [], {}            # keys the tool was given; what the system of record holds
+
+    def worker(self, name, handler=None, outcome=None, steps=None):
+        p = self.last = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+        agent = p.register(triage_spec(self.data), Script(*(steps or (self.NOTE, text("ok")))),
+                           approver=lambda *a: True)
+        tool = agent.tools["add_triage_note"]
+        real = tool.handler
+
+        def keyed(caller, args):
+            self.keys.append(write_key())
+            return (handler or real)(caller, args)
+        agent.tools["add_triage_note"] = dataclasses.replace(tool, handler=keyed, outcome=outcome)
+        self.real_note = real
+        return AgentService(p, self.store, self.verifier, worker_id=name)
+
+    def take_over(self, sid, by="another-run"):
+        """The lease runs out and another run claims the session."""
+        self.clock.t += 61
+        self.store.claim(sid, by, 60)
+
+    def write_events(self):
+        return [(e["class"], e["severity"], e["reasons"]) for e in self.last.events.events
+                if e["class"].startswith("write_")]
+
+    def dies(self, effect=None):
+        """Run the message on a pod that dies inside the tool, after `effect` if given. The
+        pod never gives the session back; its lease runs out. Returns the session id."""
+        def handler(caller, args):
+            if effect:
+                effect(caller, args)
+            raise SystemExit("killed")
+        first, t = self.worker("w1", handler), self.token()
+        sid = first.start(t, "triage")
+        real_release, self.store.release = self.store.release, lambda *a, **k: None
+        with self.assertRaises(SystemExit):
+            first.send(t, "triage", sid, *self.ASK)
+        self.store.release = real_release
+        self.clock.t += first.lease_s + 1
+        return sid
+
+    def recorded(self, caller, args):
+        """The change is made, and the system that made it remembers the key."""
+        env = self.real_note(caller, args)
+        self.ledger[write_key()] = "succeeded"
+        return env
+
+    def asked(self, caller, key):
+        return self.ledger.get(key)
+
+    def test_a_run_taken_over_before_its_write_makes_no_change(self):
+        first, t = self.worker("w1"), self.token()
+        sid = first.start(t, "triage")
+        real = self.store.begin_action
+
+        def late(*a, **k):                         # between the lease check and the journal
+            self.store.begin_action = real
+            self.take_over(sid)
+            return real(*a, **k)
+        self.store.begin_action = late
+        with self.assertRaises(StaleWrite):
+            first.send(t, "triage", sid, *self.ASK)
+        self.assertEqual((self.data.notes, self.keys, first.unknown_writes(sid)), ([], [], []))
+        self.store.release(sid, "another-run")
+        again = self.worker("w2").send(self.token(), "triage", sid, *self.ASK)
+        self.assertEqual((len(self.data.notes), again["tools"]), (1, [{"name": "add_triage_note", "status": "found"}]))
+        self.assertEqual(self.write_events(), [])
+
+    def test_a_run_taken_over_during_its_write_cannot_record_the_outcome(self):
+        t, sid = self.token(), []
+
+        def slow(caller, args):                    # the change is made, but the session is gone by then
+            self.take_over(sid[0])
+            return self.real_note(caller, args)
+        first = self.worker("w1", slow)
+        sid.append(first.start(t, "triage"))
+        with self.assertRaises(StaleWrite):
+            first.send(t, "triage", sid[0], *self.ASK)
+        self.assertEqual(len(self.data.notes), 1)
+        self.assertEqual([(w["op_id"], w["kind"], w["msg_id"]) for w in first.unknown_writes(sid[0])],
+                         [(self.keys[0], "add_triage_note", "msg-0001")])
+        self.store.release(sid[0], "another-run")
+        again = self.worker("w2").send(self.token(), "triage", sid[0], *self.ASK)
+        self.assertEqual((len(self.data.notes), again["tools"]), (1, [{"name": "add_triage_note", "status": "error"}]))
+        self.assertEqual(self.write_events(), [("write_not_repeated", "high", ["outcome_unknown"])])
+
+    def test_a_pod_that_died_before_the_change_has_it_made_once_under_the_same_key(self):
+        sid = self.dies()
+        again = self.worker("w2", self.recorded, self.asked).send(self.token(), "triage", sid, *self.ASK)
+        self.assertEqual((len(self.data.notes), again["tools"]), (1, [{"name": "add_triage_note", "status": "found"}]))
+        self.assertEqual(self.write_events(), [("write_made_after_unknown", "medium", ["no_record"])])
+        self.assertEqual((len(self.keys), len(set(self.keys)), len(self.keys[0])), (2, 1, 48))
+        self.assertEqual(self.store.unknown_actions(sid), [])
+
+    def test_a_pod_that_died_after_the_change_is_asked_about_and_the_change_is_not_repeated(self):
+        sid = self.dies(effect=self.recorded)
+        self.assertEqual(len(self.data.notes), 1)
+        again = self.worker("w2", self.recorded, self.asked).send(self.token(), "triage", sid, *self.ASK)
+        self.assertEqual((len(self.data.notes), again["tools"]), (1, [{"name": "add_triage_note", "status": "found"}]))
+        self.assertEqual(self.write_events(), [("write_outcome_settled", "low", ["succeeded"]),
+                                               ("write_not_repeated", "low", ["already_done"])])
+        self.assertEqual((len(self.keys), self.store.unknown_actions(sid)), (1, []))
+
+    def test_a_change_the_system_says_it_turned_down_is_not_tried_again(self):
+        sid = self.dies(effect=lambda caller, args: self.ledger.update({write_key(): "failed"}))
+        again = self.worker("w2", self.recorded, self.asked).send(self.token(), "triage", sid, *self.ASK)
+        self.assertEqual((self.data.notes, again["tools"]), ([], [{"name": "add_triage_note", "status": "refused"}]))
+        self.assertEqual(self.write_events(), [("write_outcome_settled", "low", ["failed"]),
+                                               ("write_not_repeated", "low", ["not_made"])])
+
+    def test_when_the_system_cannot_be_asked_the_change_stays_unknown(self):
+        def down(caller, key):
+            raise TimeoutError("no answer")
+        for why, ask in (("it does not answer", down), ("it answers nonsense", lambda caller, key: "maybe")):
+            with self.subTest(why):
+                self.setUp()
+                sid = self.dies(effect=self.recorded)
+                again = self.worker("w2", self.recorded, ask).send(self.token(), "triage", sid, *self.ASK)
+                self.assertEqual((len(self.data.notes), again["tools"]),
+                                 (1, [{"name": "add_triage_note", "status": "error"}]))
+                self.assertEqual(self.write_events(), [("write_not_repeated", "high", ["outcome_unknown"])])
+                self.assertEqual(len(self.store.unknown_actions(sid)), 1)
+
+    def test_two_threads_given_the_same_message_make_one_change(self):
+        inside, go, out = threading.Event(), threading.Event(), []
+
+        def waits(caller, args):
+            inside.set()
+            go.wait(5)
+            return self.real_note(caller, args)
+        first, t = self.worker("w1", waits), self.token()
+        sid = first.start(t, "triage")
+        running = threading.Thread(target=lambda: out.append(first.send(t, "triage", sid, *self.ASK)))
+        running.start()
+        self.assertTrue(inside.wait(5))
+        other = self.worker("w2")
+        for svc in (other, first):                 # another pod, and another thread of the same one
+            with self.assertRaises(LeaseHeld):
+                svc.send(t, "triage", sid, *self.ASK)
+        go.set()
+        running.join(5)
+        self.assertEqual((len(self.data.notes), out[0]["tools"]), (1, [{"name": "add_triage_note", "status": "found"}]))
+        again = other.send(t, "triage", sid, *self.ASK)
+        self.assertEqual((len(self.data.notes), again["deduplicated"], len(self.keys)), (1, True, 1))
+
+    def test_each_message_has_its_own_key_and_there_is_none_outside_a_write(self):
+        svc, t = self.worker("w1", steps=(self.NOTE, text("ok"), self.NOTE, text("ok"))), self.token()
+        sid = svc.start(t, "triage")
+        svc.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        svc.send(t, "triage", sid, "msg-0002", "mark alr_7H2K9QDM benign")
+        self.assertEqual((len(self.data.notes), len(set(self.keys)), write_key()), (2, 2, ""))
+
+
+class FencedWritesOnDynamo(FencedWrites):
+    store_kind = "dynamo"
+
+
 class StoredSessionsOnDynamo(StoredSessions):
     store_kind = "dynamo"
 
@@ -653,6 +821,11 @@ class Sandbox(unittest.TestCase):
 
     def test_a_tool_runs_and_replies(self):
         self.assertEqual(self.run_tool("echo")["data"], {"tenant": "t1", "n": 3})
+
+    def test_a_write_tool_in_the_child_process_is_given_the_key_of_its_write(self):
+        self.assertEqual(self.run_tool("key")["data"], {"key": ""})        # not a journaled write
+        with writing("0a1b2c"):
+            self.assertEqual(self.run_tool("key")["data"], {"key": "0a1b2c"})
 
     def test_the_tool_sees_none_of_the_agents_environment_and_an_empty_folder(self):
         os.environ["FINBOT_AUTH_SECRET"] = os.environ["AWS_SECRET_ACCESS_KEY"] = "do-not-leak"

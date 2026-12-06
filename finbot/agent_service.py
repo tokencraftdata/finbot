@@ -19,6 +19,12 @@ A turn is durable the same way the support bot's is, because it uses the same se
     once      a write tool call is journaled before it runs, under its place in the message. If
               the message is run again (a lost lease, a lost commit), that place answers from the
               journal and the tool is not called a second time, whatever its first outcome
+    fence     every run of a turn has its own id, and that id holds the lease. The journal is
+              written only by the run that holds it: a run that was taken over cannot claim a
+              write, start one or record its outcome, and stops with 409
+    key       the journal's id for a write is handed to the tool (agentkit.write_key) as an
+              idempotency key for the system that makes the change, and kept, so that system
+              can be asked what became of a write whose outcome was lost (Tool.outcome)
 
 Stored state is sealed per tenant and session by the store. A session id names its tenant; a
 caller from another tenant, or the right tenant but another person, is told it does not exist.
@@ -36,7 +42,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .agentkit import Agent, AgentSession, Once, Platform, SpecError
+from .agentkit import Agent, AgentSession, Interrupted, Once, Platform, SpecError, writing
 from .crypto import session_tenant
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _str, _token
 from .ratelimit import RateLimited
@@ -76,8 +82,10 @@ class AgentService:
                  worker_id: str = "", lease_s: float = 60):
         self.platform, self.store, self.verifier, self.limiter = platform, store, verifier, limiter
         self.worker_id, self.lease_s = worker_id or f"a_{uuid.uuid4().hex[:8]}", lease_s
-        # The store's lease is per worker, and a worker may renew its own. Threads of one process
-        # share a worker id, so the lease alone would let two of them run one session together.
+        # A lease is held by one run of one request, not by the worker: `_run_id` names it. Two
+        # requests, in one process or two, then never share a lease, and a run that lost its
+        # lease cannot pass for the one that took it. `_busy` answers the common case, a second
+        # request for a session this process is already serving, without a store call.
         self._busy: set[str] = set()
         self._busy_lock = threading.Lock()
 
@@ -111,8 +119,13 @@ class AgentService:
             who.tenant_id, who.subject)
         return version, session if mine else None
 
-    def _open(self, agent: Agent, session_id: str, who: Principal) -> tuple[int, AgentSession]:
-        """Claim and load a session for this caller, or NotFound."""
+    def _run_id(self) -> str:
+        return f"{self.worker_id}:{uuid.uuid4().hex[:12]}"
+
+    def _open(self, agent: Agent, session_id: str, who: Principal) -> tuple[int, AgentSession, str]:
+        """Claim and load a session for this caller, or NotFound. The third value is this run's
+        id: the lease is its, and everything it writes is written under it."""
+        run = self._run_id()
         if self._owned(agent, session_id, who)[1] is None:     # before the lease: a stranger cannot hold it
             raise NotFound("session")
         with self._busy_lock:
@@ -120,7 +133,7 @@ class AgentService:
                 raise LeaseHeld(f"{session_id} is running in this worker")  # -> 409, like another worker's lease
             self._busy.add(session_id)
         try:
-            self.store.claim(session_id, self.worker_id, self.lease_s)      # LeaseHeld -> 409
+            self.store.claim(session_id, run, self.lease_s)                 # LeaseHeld -> 409
             version, session = self._owned(agent, session_id, who)          # read again under the lease
         except (KeyError, SessionExpired):
             self._busy.discard(session_id)
@@ -129,14 +142,14 @@ class AgentService:
             self._busy.discard(session_id)
             raise
         if session is None:
-            self._release(session_id)
+            self._release(session_id, run)
             raise NotFound("session")
-        return version, session
+        return version, session, run
 
-    def _release(self, session_id: str) -> None:
+    def _release(self, session_id: str, run: str) -> None:
         """Give a session back: the store's lease first, then this process's own mark."""
         try:
-            self.store.release(session_id, self.worker_id)
+            self.store.release(session_id, run)
         except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
             log.warning("lease release failed: %s", type(e).__name__)
         finally:
@@ -154,16 +167,27 @@ class AgentService:
     def start(self, who: Principal, agent_name: str) -> str:
         return self._create(self._agent(agent_name, who).new_session(who))
 
-    def _once(self, agent: Agent, session: AgentSession, msg_id: str) -> Once:
+    def _once(self, agent: Agent, session: AgentSession, msg_id: str, run_id: str) -> Once:
         """Each write tool call of one message runs at most once, across workers and reruns.
 
         A call is journaled before it runs, under its place in the message (the n-th write the
-        model asked for). When the message is run again, that place answers from the journal:
-        done, not done, or unknown. The handler is not called a second time. If the model asks
-        for something else at that place than it did before, the call is refused: a rerun may
+        model asked for), in one record that also fixes which tool and arguments that place is
+        for. When the message is run again, that place answers from the journal: done, not
+        done, or unknown. The handler is not called a second time. If the model asks for
+        something else at that place than it did before, the call is refused: a rerun may
         repeat what the first run did, never add to it. Every answer the journal gives in place
         of the tool is a security event. The tool's result is not stored, so a replayed call
-        says that it was done, not what it returned."""
+        says that it was done, not what it returned.
+
+        The journal is written as `run_id`, and only while that run holds the lease (the store
+        checks both in one transaction). A run that has been taken over is stopped here, before
+        the tool, with the store's StaleWrite. The check and the tool call cannot be one step,
+        so the journal's id for the write is also the tool's idempotency key (write_key): the
+        system that makes the change is what finally refuses a second one.
+
+        A write whose outcome was lost stays "unknown" and is not repeated. If its tool can ask
+        the system of record (Tool.outcome), a later run asks: done, not done, or never
+        received, and only in the last case is the call made again, under the same key."""
         who, session_id = session.caller, session.caller.session_id
 
         def op(*parts: Any) -> str:
@@ -174,35 +198,68 @@ class AgentService:
                                       subject=who.subject, resource=tool, decision="replay", reasons=[reason],
                                       agent=agent.spec.name)
 
-        def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
-            # One place per write position, whatever the tool: a rerun that asks for another tool
-            # there is a different call, like one with other arguments. Only hashes are stored.
-            place, exact = op(n), op(n, tool, args)
-            # `exact` only records which arguments were first asked for at this place. Its status
-            # is "new" (never asked), "failed" (asked later, refused as a different call) or
-            # anything else (the first run's call; a takeover may have marked it unknown).
-            mark = self.store.begin_action(exact, session_id, msg_id, f"{tool}#args", {})
-            seen = self.store.begin_action(place, session_id, msg_id, tool, {})
-            if seen == "new":
-                if mark == "new":
-                    self.store.finish_action(exact, "succeeded", {})
-                try:
+        def journal(write: Callable[[], Any]) -> Any:
+            try:
+                return write()
+            except (StaleWrite, LeaseHeld) as e:       # this run no longer owns the session
+                raise Interrupted from e
+
+        def make(place: str, tool: str, run: Callable[[], Any]) -> Any:
+            """Call the tool, under its key, and record what became of it."""
+            try:
+                with writing(place):
                     env = run()
-                except Exception:
-                    self.store.finish_action(place, "unknown", {})
-                    note("write_outcome_unknown", "high", tool, "tool_raised")
-                    raise
-                status = env.get("status") if isinstance(env, dict) else None
-                # "refused" is the only status that says the handler changed nothing
-                outcome = {"found": "succeeded", "refused": "failed"}.get(str(status), "unknown")
-                self.store.finish_action(place, outcome, {})
-                if outcome == "unknown":
-                    note("write_outcome_unknown", "high", tool, f"status_{status}"[:40])
-                return env
-            if mark in ("new", "failed"):              # not the call the first run made at this place
-                self.store.finish_action(exact, "failed", {})
-                note("write_not_repeated", "medium", tool, "different_call")
+            except Exception:
+                journal(lambda: self.store.finish_action(place, "unknown", {}, run_id))
+                note("write_outcome_unknown", "high", tool, "tool_raised")
+                raise
+            status = env.get("status") if isinstance(env, dict) else None
+            # "refused" is the only status that says the handler changed nothing
+            outcome = {"found": "succeeded", "refused": "failed"}.get(str(status), "unknown")
+            # If the lease was lost while the tool ran, the action is already "unknown" and
+            # stays so: the change may have been made, and this run may not say which.
+            journal(lambda: self.store.finish_action(place, outcome, {}, run_id))
+            if outcome == "unknown":
+                note("write_outcome_unknown", "high", tool, f"status_{status}"[:40])
+            return env
+
+        def settled(place: str, tool: str, was: str) -> str:
+            """An unknown write, after asking the system that makes the change: "succeeded",
+            "failed", "none" (it never received it) or "unknown" (it cannot be asked)."""
+            ask = agent.tools[tool].outcome if tool in agent.tools else None
+            if ask is None:
+                return "unknown"
+            try:
+                found = ask(who, place)
+            except Exception:  # noqa: BLE001 - not being able to ask leaves it unknown
+                return "unknown"
+            if found not in ("succeeded", "failed", None):
+                return "unknown"
+            if found is not None:
+                journal(lambda: self.store.finish_action(place, found, {"settled": True}, run_id, was=was))
+                note("write_outcome_settled", "low", tool, found)
+            return found or "none"
+
+        def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
+            # One record per write position. It names the tool and a hash of the tool and its
+            # arguments, written once and never changed: what this place is for. Only hashes
+            # are stored.
+            place, call = op(n), op(n, tool, args)
+            seen = journal(lambda: self.store.begin_action(place, session_id, msg_id, tool, {"call": call}, run_id))
+            if seen == "new":
+                return make(place, tool, run)
+            first = self.store.action(place) or {}
+            if first.get("kind") != tool or first.get("params", {}).get("call") != call:
+                note("write_not_repeated", "medium", tool, "different_call")     # not what the first run asked
                 return {"status": "refused", "source": "platform", "data": None}
+            if seen in ("unknown", "pending"):
+                # "pending" here is unknown too: this run holds the lease, so no other run is
+                # in the middle of that call. Its run stopped without recording an outcome.
+                was, seen = seen, settled(place, tool, seen)
+                if seen == "none":                     # never received: make it now, under the same key
+                    journal(lambda: self.store.finish_action(place, "pending", {}, run_id, was=was))
+                    note("write_made_after_unknown", "medium", tool, "no_record")
+                    return make(place, tool, run)
             if seen == "failed":                       # the first run's call changed nothing; nor does this
                 note("write_not_repeated", "low", tool, "not_made")
                 return {"status": "refused", "source": "platform", "data": None}
@@ -212,6 +269,12 @@ class AgentService:
             note("write_not_repeated", "high", tool, "outcome_unknown")     # started, never finished
             return {"status": "error", "source": tool, "data": None}
         return once
+
+    def unknown_writes(self, session_id: str) -> list[dict]:
+        """Writes of this session whose outcome nobody recorded: for each, the key the tool was
+        given (`op_id`), the tool (`kind`) and the message (`msg_id`). An operator, or a job,
+        takes the key to the system that makes the change."""
+        return self.store.unknown_actions(session_id)
 
     def _exists(self, session_id: str) -> bool:
         """Whether the store has this session, live or expired."""
@@ -234,27 +297,27 @@ class AgentService:
         if not isinstance(text, str):
             raise BadRequest("text must be a string")
         agent = self._agent(agent_name, who)
-        version, session = self._open(agent, session_id, who)
+        version, session, run = self._open(agent, session_id, who)
         try:
             problem = agent.identity_problem(session, who)
             if problem:                                # role changed, revoked, expired: nothing is journaled
                 agent.ask(session, text, who)          # records the refusal; changes no state
                 raise Forbidden(problem)
-            done = self.store.begin_turn(session_id, msg_id, self.worker_id, text)
+            done = self.store.begin_turn(session_id, msg_id, run, text)
             if done is not None:
                 return done
             turn = agent.ask(session, text, who,
-                             before_step=lambda: self.store.claim(session_id, self.worker_id, self.lease_s),
-                             once=self._once(agent, session, msg_id))
+                             before_step=lambda: self.store.claim(session_id, run, self.lease_s),
+                             once=self._once(agent, session, msg_id, run))
             meta = {"blocked_by": turn.blocked_by, "reasons": turn.reasons, "agent": agent.spec.name,
                     "tools": turn.tools_called, "steps": turn.steps}
             if turn.blocked_by == "unavailable":       # not committed: the same msg_id can be sent again
                 return {"answer": turn.answer, **meta, "retry_after_s": 30, "deduplicated": False}
-            new_version = self.store.commit_turn(session_id, msg_id, self.worker_id, version, session.dump(),
+            new_version = self.store.commit_turn(session_id, msg_id, run, version, session.dump(),
                                                  turn.answer, meta)       # StaleWrite -> 409
             return {"answer": turn.answer, **meta, "version": new_version, "deduplicated": False}
         finally:
-            self._release(session_id)
+            self._release(session_id, run)
 
     @_as_tenant
     def hand_off(self, who: Principal, agent_name: str, session_id: str, msg_id: str, to: str) -> dict:
@@ -279,7 +342,7 @@ class AgentService:
 
         if resent():                                   # nothing is checked or recorded a second time
             return made
-        _, source = self._open(agent, session_id, who)
+        _, source, run = self._open(agent, session_id, who)
         try:
             if resent():                               # made while we waited for the source session
                 return made
@@ -290,7 +353,7 @@ class AgentService:
             new.caller = dataclasses.replace(new.caller, session_id=new_id)
             self._create(new)
         finally:
-            self._release(session_id)
+            self._release(session_id, run)
         return made
 
 
