@@ -47,7 +47,8 @@ TENANT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SCOPE = re.compile(r"^[a-z_]{1,40}:[a-z_*]{1,40}$")
 OIDC_SCOPES = frozenset({"openid", "profile", "email", "address", "phone", "offline_access"})
 NO_SCOPES = "none:none"     # a scope claim that grants nothing; matches no tool's scope
-MAX_TOKEN_TTL_S = 24 * 3600   # no token outlives this, so no revocation needs to either
+MAX_TOKEN_TTL_S = 24 * 3600   # no token outlives this (check_lifetime), so no revocation needs to either
+LEEWAY_S = 30                 # clock difference tolerated between the issuer and this service
 
 
 @dataclass(frozen=True)
@@ -130,9 +131,10 @@ class Revocations:
         def edit(doc: dict | None) -> dict:
             doc = doc or {"jti": {}, "subjects": {}}
             change(doc)
-            doc["jti"] = {j: exp for j, exp in doc["jti"].items() if exp > now}   # expired tokens fail anyway
-            # every token issued before a subject revocation has expired after the longest lifetime
-            doc["subjects"] = {k: t for k, t in doc["subjects"].items() if t > now - self.max_ttl_s}
+            # An entry is dropped only once no token it covers can still pass check_lifetime:
+            # after its expiry, or the longest lifetime after a subject revocation, plus the leeway.
+            doc["jti"] = {j: exp for j, exp in doc["jti"].items() if exp + LEEWAY_S > now}
+            doc["subjects"] = {k: t for k, t in doc["subjects"].items() if t + self.max_ttl_s + LEEWAY_S > now}
             return doc
         self._cached = (now, self.store.update_control(self.KEY, edit))
 
@@ -168,7 +170,9 @@ class Revocations:
         # the bare-subject key is how entries were written before they were scoped to a tenant
         for key in (self._subject_key(tenant, sub), sub):
             before = doc["subjects"].get(key)
-            if before is not None and issued <= before:
+            # The leeway that lets a token be "issued" slightly ahead of our clock must not let
+            # it claim to be newer than the revocation.
+            if before is not None and issued <= before + LEEWAY_S:
                 raise AuthError("token revoked")
 
 
@@ -185,11 +189,30 @@ def _b64e(b: bytes) -> str:
 b64url_decode, b64url_encode = _b64d, _b64e
 
 
-def _check_registered(claims: dict, issuer: str, audience: str, now: float, leeway: float = 30) -> None:
-    if "exp" not in claims or now > float(claims["exp"]) + leeway:
+def _time_claim(claims: dict, name: str) -> float:
+    value = claims.get(name)
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise AuthError(f"token needs a numeric {name}")
+    return float(value)
+
+
+def check_lifetime(claims: dict, now: float, leeway: float = LEEWAY_S, max_ttl_s: float = MAX_TOKEN_TTL_S) -> None:
+    """A token says when it was issued and when it ends, was not issued in the future, and lives
+    no longer than `max_ttl_s`. Revocations are kept for that long, so a token that could outlive
+    its revocation is refused here, whoever signed it."""
+    exp, iat = _time_claim(claims, "exp"), _time_claim(claims, "iat")
+    if now > exp + leeway:
         raise AuthError("token expired")
-    if "nbf" in claims and now + leeway < float(claims["nbf"]):
+    if iat > now + leeway:
+        raise AuthError("token issued in the future")
+    if exp - iat > max_ttl_s:
+        raise AuthError("token lifetime too long")
+    if "nbf" in claims and now + leeway < _time_claim(claims, "nbf"):
         raise AuthError("token not yet valid")
+
+
+def _check_registered(claims: dict, issuer: str, audience: str, now: float, leeway: float = LEEWAY_S) -> None:
+    check_lifetime(claims, now, leeway)
     if issuer and claims.get("iss") != issuer:
         raise AuthError("untrusted issuer")
     aud = claims.get("aud")
@@ -312,7 +335,7 @@ class JwksJwtVerifier:
     the provider's https URL, or from the S3 mirror (s3://...) when pods have no internet route."""
 
     def __init__(self, jwks_url: str, issuer: str, audience: str, revocations: Revocations | None = None,
-                 s3_loader: Callable[[], dict] | None = None):
+                 s3_loader: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time):
         import jwt  # lazy: pip install pyjwt[crypto]
         self._jwt = jwt
         if jwks_url.startswith("s3://"):
@@ -320,15 +343,17 @@ class JwksJwtVerifier:
         else:
             client = jwt.PyJWKClient(jwks_url, cache_keys=True)
             self._key_for = lambda token: client.get_signing_key_from_jwt(token).key
-        self.issuer, self.audience, self.revocations = issuer, audience, revocations
+        self.issuer, self.audience, self.revocations, self.clock = issuer, audience, revocations, clock
 
     def verify(self, token: str) -> Principal:
         try:
             key = self._key_for(token)
             claims = self._jwt.decode(token, key, algorithms=["RS256", "ES256"],
-                                      audience=self.audience, issuer=self.issuer)
+                                      audience=self.audience, issuer=self.issuer, leeway=LEEWAY_S,
+                                      options={"require": ["exp", "iat"]})
         except Exception as e:  # noqa: BLE001
             raise AuthError(f"invalid token: {type(e).__name__}") from None
+        check_lifetime(claims, self.clock())       # the library does not bound a token's lifetime
         if self.revocations is not None:
             self.revocations.check(claims)
         return Principal.from_claims(claims)

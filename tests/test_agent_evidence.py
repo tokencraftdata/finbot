@@ -43,7 +43,7 @@ class Check(unittest.TestCase):
     def test_a_number_must_be_in_a_record_or_be_the_length_of_a_list(self):
         self.assertEqual(check("There were 47 failed sign-ins."), ["unsupported_number:47"])
         self.assertEqual(check("The score is 7.5."), ["unsupported_number:7.5"])
-        self.assertEqual(check("Check these 3 things first, then the other 2."), [])
+        self.assertEqual(check("Check these 3 things first."), [])
 
     def test_dates_money_and_links_must_be_in_a_record(self):
         self.assertTrue(check("It was raised on 2026-11-21."))
@@ -68,6 +68,62 @@ class Check(unittest.TestCase):
     def test_a_record_that_was_not_found_is_not_evidence(self):
         miss = agent_evidence.entry("get_alert", {}, {"status": "not_found", "source": "alerts", "data": RECORD})
         self.assertEqual(check(f"{ALERT} is open.", log=miss), [f"unsupported_reference:{ALERT.lower()}"])
+
+    def two(self, key="alert_id"):
+        rows = ({"alert_id": "alr_A123", "severity": "high", "count": 47},
+                {"alert_id": "alr_B456", "severity": "low", "count": 99})
+        return [c for r in rows for c in agent_evidence.entry(
+            "get_alert", {"alert_id": r["alert_id"]}, {"status": "found", "source": "alerts", "data": r}, key=key)]
+
+    def test_a_value_of_one_record_does_not_support_a_sentence_about_another(self):
+        swapped = "alr_A123 is low severity with 99 events."
+        self.assertEqual(check(swapped, log=self.two(), vocabulary=WORDS),
+                         ["unsupported_number:99", "unsupported_value:severity=low"])
+        self.assertEqual(check("alr_A123 is high severity with 47 events. alr_B456 is low with 99.",
+                               log=self.two(), vocabulary=WORDS), [])
+        self.assertEqual(check("alr_A123 is high and alr_B456 is low: 47 and 99 events.", log=self.two(),
+                               vocabulary=WORDS), [])                  # one sentence about both
+        self.assertEqual(check(swapped, log=self.two(key=""), vocabulary=WORDS), [])   # no key, no binding
+
+    def test_a_sentence_about_a_record_may_use_the_record_it_points_at(self):
+        log = agent_evidence.entry("get_alert", {}, {"status": "found", "source": "a", "data": {
+            "alert_id": "alr_A123", "severity": "high", "asset_id": "ast_X1"}}, key="alert_id")
+        log += agent_evidence.entry("get_asset", {}, {"status": "found", "source": "b", "data": {
+            "asset_id": "ast_X1", "criticality": "critical"}}, key="asset_id")
+        log += agent_evidence.entry("get_asset", {"n": 2}, {"status": "found", "source": "b", "data": {
+            "asset_id": "ast_Y2", "criticality": "low"}}, key="asset_id")
+        words = {"severity": WORDS["severity"], "criticality": WORDS["severity"]}
+        self.assertEqual(check("alr_A123 is high, on an asset of critical criticality.", log=log,
+                               vocabulary=words), [])
+        self.assertEqual(check("alr_A123 is high, on an asset of low criticality.", log=log, vocabulary=words),
+                         ["unsupported_value:criticality/severity=low"])
+
+    def test_a_later_read_replaces_an_earlier_one(self):
+        def read(severity, tool="get_alert", args=None):
+            return agent_evidence.entry(tool, args or {"alert_id": "alr_A123"}, {
+                "status": "found", "source": "alerts", "data": {"alert_id": "alr_A123", "severity": severity}},
+                key="alert_id")
+        stale = "alr_A123 is high severity."
+        self.assertEqual(check(stale, log=read("high") + read("low"), vocabulary=WORDS),
+                         ["unsupported_value:severity=high"])
+        self.assertEqual(check("alr_A123 is low severity.", log=read("high") + read("low"), vocabulary=WORDS), [])
+        # the same record read again through another tool
+        self.assertEqual(check(stale, log=read("high") + read("low", "list_alerts", {"q": 1}), vocabulary=WORDS),
+                         ["unsupported_value:severity=high"])
+        gone = read("high") + agent_evidence.entry("get_alert", {"alert_id": "alr_A123"}, {
+            "status": "not_found", "source": "alerts", "data": None}, key="alert_id")
+        self.assertIn("unsupported_reference:alr_a123", check(stale, log=gone, vocabulary=WORDS))
+        self.assertNotIn("high", agent_evidence.state_records(read("high") + read("low")))
+
+    def test_small_and_written_out_numbers_are_facts_too(self):
+        self.assertEqual(check("There were 9 failed sign-ins."), ["unsupported_number:9"])
+        self.assertEqual(check("There were forty-seven thousand failed sign-ins."),
+                         ["unsupported_number:forty-seven thousand"])
+        self.assertEqual(check("There were two hundred and five attempts."),
+                         ["unsupported_number:two hundred and five"])
+        self.assertEqual(check("The key was 3 minutes old, three in words."), [])        # in the record
+        self.assertEqual(check("Do these 3 things:\n1. Check the key.\n2. Check the sessions.\n"
+                               "Then step 3: treat it as one incident."), [])           # the answer's own numbering
 
     def test_the_answer_never_asks_for_a_secret(self):
         self.assertTrue(check("Please send me your password so I can check."))
@@ -141,6 +197,21 @@ class InTheLoop(Base):
         self.assertEqual(turn.blocked_by, "evidence")
         self.assertNotIn("QX77", turn.answer)
         self.assertIn("QX77", str(model.seen[1]["messages"][-1]))        # the model did see it
+
+    def test_a_repair_cannot_rest_on_what_the_record_said_before_it_was_read_again(self):
+        stale = f"Alert {ALERT} is high severity."
+
+        def changed(system, messages, tools):               # the record changes while the model repairs
+            self.data.alerts[("sec_alpha", ALERT)]["severity"] = "low"
+            return READ
+        model = Script(READ, text(f"Alert {ALERT} is critical."), changed, text(stale), text(stale))
+        real = model.create
+        model.create = lambda *a: (lambda step: step(*a) if callable(step) else step)(real(*a))
+        agent = self.triage(model)
+        turn = agent.ask(agent.new_session(ANA), f"what is {ALERT}?", ANA)
+        self.assertEqual(turn.blocked_by, "evidence")
+        self.assertIn("severity: low", turn.answer)
+        self.assertNotIn("severity: high", turn.answer)
 
     def test_the_agents_own_value_words_are_checked(self):
         bad = f"Alert {ALERT} is critical."

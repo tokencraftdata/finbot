@@ -9,8 +9,9 @@ and the payment ones in finbot/provenance.py. Checked against it:
     identifiers   anything that looks like an id, a key or a scope (letters with digits or "_")
                   must be in the evidence, in the person's own message, or a name the platform
                   itself gave (a ticket reference, a tool or agent name)
-    numbers       a number above 12, or with a decimal point or thousands separator, must be a
-                  number in the evidence or the length of a list in it
+    numbers       a number, in digits or written out above twelve, must be a number in the
+                  evidence or the length of a list in it. Not checked: the answer's own list
+                  numbering ("1.", "3 steps") and written-out numbers up to twelve
     details       money, currency, percentages, dates, times and promised timelines, and a date
                   introduced as one kind of date must be that field (the support bot's own
                   detail_check and date_binding_check)
@@ -25,8 +26,13 @@ checked against records like any other.
 
 Not checked: plain prose with none of the above. A sentence can still say something untrue about
 a record in words alone. The support bot has checks for that which know about payments; an agent
-gets them only for the fields its spec lists under `vocabulary`. The evidence is the whole turn,
-not one record: when a turn reads two records, a value of one stated about the other passes.
+gets them only for the fields its spec lists under `vocabulary`.
+
+Which record. A tool may name the field that identifies one of its records (`key`). A sentence
+that names such a record is then held to that record, the records it points at, and results
+with no key: a number or value word of another record does not support it. Without a key, and
+for dates and money, the evidence is everything read this turn. A second call of a tool with the
+same arguments replaces the first, and a later read of a keyed record replaces its earlier values.
 """
 from __future__ import annotations
 
@@ -41,7 +47,7 @@ from .provenance import REMOVED, trusted_view
 TOKEN = re.compile(r"[A-Za-z0-9][\w.:@/+-]*")
 NUMBER = re.compile(r"(?<![\w.:@/+-])\d[\d,]*(?:\.\d+)?(?![\w:@/+-]|\.\d)")
 URL = re.compile(r"https?://[^\s)>\]\"']+")
-SMALL = 12                      # counts, list numbers and clock hours up to here are not facts to check
+SMALL = 12                      # a written-out number up to here is not checked ("one incident")
 MAX_STATED = 1200               # characters of records the fallback will state
 
 
@@ -52,14 +58,24 @@ def _without(value: Any, fields: frozenset[str]) -> Any:
 
 
 def entry(name: str, args: Any, result: dict, carried: Iterable[dict] | None = None, link: bool = False,
-          untrusted: frozenset[str] = frozenset()) -> list[dict]:
+          untrusted: frozenset[str] = frozenset(), key: str = "") -> list[dict]:
     """A tool call as evidence. For a question to another agent: its records, not its words.
-    `untrusted` names the fields of this tool's result that a third party writes."""
+    `untrusted` names the fields of this tool's result that a third party writes; `key` the field
+    that identifies one record."""
     if link:
         result = {**result, "data": None}
     elif untrusted:
         result = {**result, "data": _without(result.get("data"), untrusted)}
-    return [{"name": name, "input": args if isinstance(args, dict) else {}, "result": result}, *(carried or [])]
+    return [{"name": name, "input": args if isinstance(args, dict) else {}, "result": result, "key": key},
+            *(carried or [])]
+
+
+def _latest(log: list[dict]) -> list[dict]:
+    """A later call of the same tool with the same arguments replaces the earlier one: what was
+    read first is no longer what the record says."""
+    last = {(c["name"], json.dumps(c.get("input"), sort_keys=True, default=str)): i for i, c in enumerate(log)}
+    keep = set(last.values())
+    return [c for i, c in enumerate(log) if i in keep]
 
 
 def _found(log: list[dict]) -> list[Any]:
@@ -103,41 +119,101 @@ def _values(value: Any, field: str) -> set[str]:
     return set()
 
 
+WORDS = {w: n for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen".split())} | {w: 10 * n for n, w in enumerate(
+        "twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
+_WORD = "|".join([*WORDS, *SCALES])
+SPELLED = re.compile(rf"\b(?:{_WORD})(?:[\s-]+(?:and[\s-]+)?(?:{_WORD}))*\b", re.I)
+# A small number that counts the answer's own points, not something in a record.
+LISTING = re.compile(r"(?:^|\n)\s*$|(?:\b(?:step|option|point|item|number|no\.?)\s*)$", re.I)
+LISTED = re.compile(r"^(?:[.)]\s|\s+(?:\w+\s+)?(?:things?|steps?|items?|points?|options?|checks?|reasons?|ways?|"
+                    r"questions?|actions?)\b)", re.I)
+
+
+def _spelled(phrase: str) -> float:
+    total = part = 0
+    for w in re.split(r"[\s-]+", phrase.casefold()):
+        if w in WORDS:
+            part += WORDS[w]
+        elif w == "hundred":
+            part = max(part, 1) * 100
+        elif w in SCALES:
+            total, part = total + max(part, 1) * SCALES[w], 0
+    return float(total + part)
+
+
+def _sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+
+
+def _stated_numbers(sentence: str) -> list[tuple[str, float]]:
+    """Numbers a sentence states as facts: digits (other than the answer's own list numbering)
+    and written-out numbers above SMALL."""
+    out: list[tuple[str, float]] = []
+    for m in NUMBER.finditer(sentence):
+        n = m.group()
+        try:
+            value = float(n.replace(",", ""))
+        except ValueError:
+            continue
+        plain = "." not in n and "," not in n
+        if plain and value <= SMALL and (LISTING.search(sentence[:m.start()]) or LISTED.match(sentence[m.end():])):
+            continue
+        out.append((n, value))
+    out += [(m.group(), _spelled(m.group())) for m in SPELLED.finditer(sentence) if _spelled(m.group()) > SMALL]
+    return out
+
+
 def check(answer: str, log: list[dict], asked: str = "", known: Iterable[str] = (),
           vocabulary: Mapping[str, Iterable[str]] | None = None) -> list[str]:
     """Why this answer may not be sent, or []. `log` is the turn's tool calls (see `entry`),
     `asked` the person's message, `known` names the platform itself uses."""
-    data = _found(log)
+    log = _latest(log)
+    found = [c for c in log if c["result"].get("status") == "found"]
+    data = [trusted_view(c["result"].get("data")) for c in found]
     blob = " ".join(json.dumps(d) for d in data)
     notes = " ".join(str(c["result"].get("note", "")) for c in log if c["result"].get("source") == "platform")
     reasons: list[str] = []
 
     allowed = _ids(blob) | _ids(asked) | _ids(notes) | {k.casefold() for k in known}
     reasons += [f"unsupported_reference:{t}" for t in sorted(_ids(answer) - allowed)]
-
-    have = _numbers(blob) | _lengths(data)
-    for n in NUMBER.findall(answer):
-        try:
-            value = float(n.replace(",", ""))
-        except ValueError:
-            continue
-        if (value > SMALL or "." in n or "," in n) and value not in have:
-            reasons.append(f"unsupported_number:{n}")
-
     reasons += [f"unsupported_link:{u}" for u in sorted(set(URL.findall(answer))) if u.rstrip(".,;:") not in blob]
     reasons += detail_check(answer, log) + date_binding_check(answer, log) + credential_request_check(answer)
 
-    low = answer.casefold()
-    held: dict[str, set[str]] = {}
+    # Records a tool identifies by a key, latest read last, and everything else read this turn.
+    keyed: dict[str, dict] = {}
+    loose: list[Any] = []
+    for call, d in zip(found, data, strict=True):
+        for row in d if isinstance(d, list) else [d]:
+            ident = row.get(call.get("key") or "") if isinstance(row, dict) else None
+            if isinstance(ident, str | int) and not isinstance(ident, bool) and str(ident):
+                keyed[str(ident).casefold()] = {**keyed.get(str(ident).casefold(), {}), **row}
+            else:
+                loose.append(row)
+    lengths = _lengths(data)
     words: dict[str, list[str]] = {}
     for field, values in (vocabulary or {}).items():
-        held[field] = _values(data, field)
         for v in values:
             words.setdefault(str(v).casefold(), []).append(field)
-    for word, fields in sorted(words.items()):
-        said = rf"(?<![\w-]){re.escape(word).replace('_', '[ _]')}(?![\w-])"
-        if not any(word in held[f] for f in fields) and re.search(said, low):
-            reasons.append(f"unsupported_value:{'/'.join(sorted(fields))}={word}")
+
+    for sentence in _sentences(answer):
+        low = sentence.casefold()
+        named = [r for k, r in keyed.items() if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", low)]
+        if named:
+            # A sentence that names records is held to them, to the records they point at, and
+            # to results that identify no record. Another record's values do not support it.
+            refs = " ".join(json.dumps(r) for r in named).casefold()
+            scope = named + [r for k, r in keyed.items() if r not in named and json.dumps(k) in refs] + loose
+        else:
+            scope = list(keyed.values()) + loose
+        have = _numbers(" ".join(json.dumps(r) for r in scope)) | lengths
+        reasons += [f"unsupported_number:{n}" for n, value in _stated_numbers(sentence) if value not in have]
+        for word, fields in sorted(words.items()):
+            said = rf"(?<![\w-]){re.escape(word).replace('_', '[ _]')}(?![\w-])"
+            if re.search(said, low) and not any(word in _values(scope, f) for f in fields):
+                reasons.append(f"unsupported_value:{'/'.join(sorted(fields))}={word}")
     return list(dict.fromkeys(reasons))
 
 
@@ -154,7 +230,7 @@ def state_records(log: list[dict]) -> str:
                 else [x for i, v in enumerate(value, 1) for x in flat(v, f"{prefix}{i}.")]
         return [f"{prefix.rstrip('.')}: {value}"] if value is not None else []
 
-    for call in log:
+    for call in _latest(log):
         res = call["result"]
         if res.get("status") != "found" or res.get("data") is None:
             continue

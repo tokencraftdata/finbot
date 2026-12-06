@@ -94,8 +94,14 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - The whole architecture as an editable Excalidraw file (`docs/diagrams/finbot-service.excalidraw`,
   drawn by `docs/diagrams/make_excalidraw.py`; `finbot-service.png` is a plain rendering of it).
   It marks what is built but not deployed.
-- Agents: revocation is checked before every tool call, not only each round, and before an
-  answer built on records is returned; a turn stopped this way keeps nothing it read. Two
+- Tokens must carry numeric `iat` and `exp`, live at most 24 hours and not be issued in the
+  future, on the HMAC and the JWKS verifier. Revocations are kept for that lifetime plus the clock
+  leeway, and a token issued inside the leeway does not escape a subject revocation.
+- The agents' answer check ties a sentence to the record it names (`Tool(key=...)`), drops a
+  read that a later read replaced, and checks small and written-out numbers.
+- Agents: revocation is checked before every tool call, not only each round, and before any
+  answer is returned, including one drawn from earlier turns; a turn stopped this way keeps
+  nothing it read. Two
   requests for one session in the same process no longer run together (the store's lease is per
   worker, and threads share a worker).
 - The answer check for agents (`finbot/agent_evidence.py`): every answer from a kit agent is
@@ -149,6 +155,9 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   the service does not start without them.
 - **Deploy the API before the workers.** Workers now refuse a queue message without the caller's
   access, which only the new API sends.
+- Tokens without `iat`, with a lifetime over 24 hours or issued ahead of the clock are refused.
+  Check the identity provider's token lifetime before upgrading. After a user is revoked, a new
+  sign-in is accepted 30 seconds later, not at once.
 - A kit agent's answer is now checked against its tool results. An answer that states something
   no record holds is rewritten once or replaced, with `blocked_by="evidence"`. An agent whose
   tools return third-party text should list those fields as `untrusted`.

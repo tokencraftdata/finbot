@@ -112,6 +112,9 @@ class Tool:
     # Fields of the result that a third party writes (a file name, a free-text comment). The model
     # still sees them, screened. They are not evidence: an answer cannot rest a fact on them.
     untrusted: frozenset[str] = frozenset()
+    # The field that identifies one record of the result ("alert_id"). With it, a sentence that
+    # names a record is checked against that record, not against everything read this turn.
+    key: str = ""
     link: bool = False                           # asks another agent (set by Platform.link, not by a spec)
 
     @property
@@ -263,7 +266,7 @@ class Agent:
                  approver: Callable[[Caller, str, dict], bool | str] | None = None, audit_path: str | None = None,
                  revoked: Callable[[Principal], bool] | None = None, clock: Callable[[], float] = time.time):
         """`revoked(principal)` is asked at the start of every turn, before every tool call and
-        before an answer built on records is returned
+        before any answer is returned
         and is yours to supply (for example a lookup of the token id and the user in the
         revocation list the API uses); if it cannot answer, the call is refused."""
         self.spec, self.llm, self.clock = spec, llm, clock
@@ -421,8 +424,10 @@ class Agent:
             calls = [b for b in blocks if _block(b, "type") == "tool_use"]
             if not calls:
                 answer = "".join(_block(b, "text", "") or "" for b in blocks if _block(b, "type") == "text").strip()
-                if turn.evidence and self._is_revoked(who):
-                    return revoked_now()             # records were read: they are not released to a revoked caller
+                if self._is_revoked(who):
+                    # Nothing is released to a caller whose access ended while the answer was
+                    # written: not this turn's records, and not what earlier turns left in the session.
+                    return revoked_now()
                 unsupported = self._unsupported(turn, answer)
                 if unsupported and draft_at is None and turn.steps < self.spec.max_steps:
                     # One guided repair. The draft and this note are removed again below: neither
@@ -461,7 +466,8 @@ class Agent:
                     carried: Any = env.pop("_evidence", None)
                     turn.evidence += agent_evidence.entry(name, _block(c, "input", None), env, carried,
                                                           bool(tool and tool.link),
-                                                          tool.untrusted if tool else frozenset())
+                                                          tool.untrusted if tool else frozenset(),
+                                                          tool.key if tool else "")
                     # "refused" is the only status that says the handler changed nothing
                     turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
                     turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
