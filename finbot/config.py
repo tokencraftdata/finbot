@@ -78,6 +78,13 @@ class Settings:
     tenant_role_arn: str = field(default_factory=lambda: _env("FINBOT_TENANT_ROLE_ARN"))
     rate_scope: str = field(default_factory=lambda: _env("FINBOT_RATE_SCOPE", "auto"))
 
+    # Signing keys (finbot/keys.py). Production uses KMS keys that never leave KMS:
+    #   FINBOT_GRANT_KMS_KEY_ID  ECC_NIST_P256 SIGN_VERIFY key for delegation grants (ES256)
+    #   FINBOT_AUDIT_KMS_KEY_ID  HMAC_256 key for the audit hash chain
+    # The env-var keys below are for development; FINBOT_REQUIRE_KMS_KEYS=1 refuses them.
+    grant_kms_key_id: str = field(default_factory=lambda: _env("FINBOT_GRANT_KMS_KEY_ID"))
+    audit_kms_key_id: str = field(default_factory=lambda: _env("FINBOT_AUDIT_KMS_KEY_ID"))
+    require_kms_keys: bool = field(default_factory=lambda: _env("FINBOT_REQUIRE_KMS_KEYS") == "1")
     # Audit log hash chain: HMAC key for the chain (finbot/auditlog.py). Empty: plain SHA-256.
     audit_key: str = field(default_factory=lambda: _env("FINBOT_AUDIT_KEY"), repr=False)
     # Delegation grants for tool calls (finbot/agent_identity.py). Empty: a random per-process key.
@@ -162,6 +169,20 @@ class Settings:
         ContextBudget(self.context_window_tokens, self.context_output_reserve_tokens, self.context_margin_tokens)
         if self.store_provider == "dynamodb" and self.auth_mode == "jwks" and not self.tenant_role_arn:
             raise ValueError("FINBOT_TENANT_ROLE_ARN is required for DynamoDB with production JWKS authentication")
+        for kms_id, env_key, what in ((self.grant_kms_key_id, self.grant_key, "GRANT"),
+                                      (self.audit_kms_key_id, self.audit_key, "AUDIT")):
+            if kms_id and env_key:
+                raise ValueError(f"set FINBOT_{what}_KMS_KEY_ID or FINBOT_{what}_KEY, not both")
+        if self.require_kms_keys:
+            # docs/security.md section 5: no static keys and no shared secret in a pod.
+            missing = [n for n, v in (("FINBOT_GRANT_KMS_KEY_ID", self.grant_kms_key_id),
+                                      ("FINBOT_AUDIT_KMS_KEY_ID", self.audit_kms_key_id)) if not v]
+            if missing:
+                raise ValueError(f"FINBOT_REQUIRE_KMS_KEYS=1 needs {', '.join(missing)}")
+            if self.auth_mode != "jwks" or self.auth_secret or self.auth_previous_secrets:
+                raise ValueError("FINBOT_REQUIRE_KMS_KEYS=1 needs FINBOT_AUTH=jwks and no shared auth secret")
+            if self.encryption != "kms" or self.local_keys:
+                raise ValueError("FINBOT_REQUIRE_KMS_KEYS=1 needs FINBOT_ENCRYPTION=kms and no local key ring")
 
     def resolved_model(self) -> str:
         if self.model:

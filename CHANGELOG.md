@@ -32,6 +32,14 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Durability test with real processes (`scripts/durability_test.py`), load test, release gate
   (`scripts/release_check.py`), architecture decisions, requirements traceability, paper.
 
+- Signing keys that never leave KMS (`finbot/keys.py`): delegation grants signed ES256 with a
+  KMS P-256 key (tool services verify with the public key), audit records MACed with a KMS HMAC
+  key. `FINBOT_REQUIRE_KMS_KEYS=1` refuses env-var keys, shared auth secrets and local key rings.
+- No internet egress from pods: isolated app subnets with no NAT, pod security groups limited to
+  VPC endpoints (now including ECR and OpenSearch), and an S3 mirror of the identity provider's keys.
+- Claim binding: values in a clause must come from the record it names (PR 9); tokens without a
+  subject cannot start sessions and sessions without an owner are refused.
+
 ### Changed
 - Session ids are `<tenant>.<uuid>`; new values are sealed as `fbenc2:` (tenant in the context).
 - A session belongs to the user who started it; a change of role, groups or scopes requires a new
@@ -50,6 +58,11 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Old DynamoDB sessions without a fixed expiry, and sessions with pre-tenant ids, need a new
   session. `fbenc1:` values still decrypt.
 - With `FINBOT_DISPATCH=queue`, clients must handle `202 Accepted` and resend the same `msg_id`.
+- Production uses `FINBOT_GRANT_KMS_KEY_ID`, `FINBOT_AUDIT_KMS_KEY_ID` and
+  `FINBOT_REQUIRE_KMS_KEYS=1`; remove `FINBOT_GRANT_KEY` and `FINBOT_AUDIT_KEY`. Audit logs written
+  before the switch verify with the old key, later ones with `FINBOT_AUDIT_KMS_KEY_ID`.
+- The VPC loses its NAT gateway: set `FINBOT_AUTH_JWKS_URL` to the stack's `JwksUrl` output and
+  apply `securitygrouppolicy.yaml` before deploying, or sign-in fails.
 - With `FINBOT_TENANT_ROLE_ARN` set, deploy the `finbot-tenant-data` role from `infra/cdk` first.
 
 ## [0.3.0] and earlier

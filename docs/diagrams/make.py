@@ -407,7 +407,7 @@ def security() -> None:
     s.arrow([(758, 790), (722, 790)], color=C["code"][0])
     s.card(760, 920, 400, 150, "code", "Delegation grant (RFC 8693 style)",
            ["sub = the user · act = finbot-agent", "tenant · session · read:* scopes",
-            "signed by code, never seen by the model", "denied call → refused, logged"],
+            "ES256 via KMS; never seen by the model", "tools verify with the public key"],
            title_size=19, line_size=15.5, gap=24)
     s.arrow([(758, 995), (722, 995)], color=C["code"][0])
 
@@ -421,12 +421,12 @@ def security() -> None:
            ["session state, user text, answers,", "turn metadata: sealed in the app",
             "DynamoDB: customer key + PITR", "SQS FIFO turn queue: KMS",
             "audit bucket: S3 Object Lock,", "  compliance mode, 1 year",
-            "private subnets + VPC endpoints"],
+            "no internet route; VPC endpoints only"],
            title_size=19, line_size=15.5, gap=26)
     s.arrow([(960, 376), (960, 404)], color=C["data"][0])
 
     s.card(760, 1100, 400, 124, "data", "Audit log",
-           ["hash-chained per writer, HMAC-SHA256", "edit, delete or reorder → verify fails",
+           ["hash-chained, HMAC computed inside KMS", "edit, delete or reorder → verify fails",
             "shipped to the Object Lock bucket"], title_size=19, line_size=15.5, gap=24)
     s.arrow([(722, 1162), (758, 1162)], color=C["data"][0])
 
@@ -461,7 +461,8 @@ def system() -> None:
                                                    "client msg_id, reused on resend"])
     card(380, 120, 420, 170, "block", "Edge (infra/cdk)", ["WAF: per-IP rate, managed rules, 16 KB body",
                                                            "ALB: TLS 1.2+, HTTP to HTTPS",
-                                                           "private subnets, VPC endpoints", "no NAT for AWS traffic"])
+                                                           "isolated subnets, VPC endpoints",
+                                                           "no NAT: pods cannot reach the internet"])
     card(840, 120, 720, 170, "code", "API boundary (http_api.py, service.py)",
          ["verify token (key ring by kid) and revocation (2 s) · deny-by-default roles",
           "rate limit per user and tenant, shared counters across pods",
@@ -555,7 +556,7 @@ def system() -> None:
     card(1200, 1260, 360, 200, "people", "People", ["ticket desk: write requests", "approve held tool calls",
                                                      "review queue, labels", "handoff after 2 failures"])
 
-    s.text(40, 1508, "Verified offline (scripted model, synthetic data): 475 tests · 8/8 multi-process durability "
+    s.text(40, 1508, "Verified offline (scripted model, synthetic data): 925 tests · 8/8 multi-process durability "
                      "scenarios (kill -9 mid-turn, frozen worker, lost reply,", 16, color=MUTED)
     s.text(40, 1532, "32-turn memory across restarts, model failover, 6-process contention, guardrail outage, "
                      "killed ingestion) · 0 of 2,259 injected hallucinations reach users ·", 16, color=MUTED)

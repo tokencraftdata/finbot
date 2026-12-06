@@ -33,7 +33,7 @@ class Container:
         self.settings = settings or Settings()
         self.overrides = overrides or {}
         self.clock, self.audit_path = clock, audit_path
-        auditlog.configure(self.settings.audit_key)
+        auditlog.configure(self.settings.audit_key, mac=self.audit_mac)
 
     def _get(self, name: str, build: Callable[[], Any]) -> Any:
         return self.overrides[name] if name in self.overrides else build()
@@ -106,13 +106,34 @@ class Container:
                                                     grants=self.grants))
 
     @cached_property
+    def audit_mac(self):
+        """KMS MAC key for the audit hash chain, when FINBOT_AUDIT_KMS_KEY_ID is set."""
+        def build():
+            if not self.settings.audit_kms_key_id:
+                return None
+            from .keys import KmsAuditMac
+            return KmsAuditMac(self.settings.audit_kms_key_id, region=self.settings.aws_region)
+        return self._get("audit_mac", build)
+
+    @cached_property
+    def grant_signer(self):
+        """KMS signing key for delegation grants, when FINBOT_GRANT_KMS_KEY_ID is set."""
+        def build():
+            if not self.settings.grant_kms_key_id:
+                return None
+            from .keys import KmsGrantSigner
+            return KmsGrantSigner(self.settings.grant_kms_key_id, region=self.settings.aws_region)
+        return self._get("grant_signer", build)
+
+    @cached_property
     def grants(self):
         """Signs the per-turn delegation grant every tool call is checked against."""
         import time
 
         from .agent_identity import GrantIssuer
         key = self.settings.grant_key.encode() or None
-        return self._get("grants", lambda: GrantIssuer(key, clock=self.clock or time.time))
+        return self._get("grants", lambda: GrantIssuer(key, clock=self.clock or time.time,
+                                                       signer=self.grant_signer))
 
     @cached_property
     def records(self):

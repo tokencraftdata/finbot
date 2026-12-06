@@ -10,8 +10,8 @@
 <text x="398" y="152" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#b91c1c" text-anchor="start">Edge (infra/cdk)</text>
 <text x="398" y="178" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">WAF: per-IP rate, managed rules, 16 KB body</text>
 <text x="398" y="202" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">ALB: TLS 1.2+, HTTP to HTTPS</text>
-<text x="398" y="226" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">private subnets, VPC endpoints</text>
-<text x="398" y="250" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">no NAT for AWS traffic</text>
+<text x="398" y="226" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">isolated subnets, VPC endpoints</text>
+<text x="398" y="250" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">no NAT: pods cannot reach the internet</text>
 <rect x="840" y="120" width="720" height="170" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
 <text x="858" y="152" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="bold" fill="#047857" text-anchor="start">API boundary (http_api.py, service.py)</text>
 <text x="858" y="178" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">verify token (key ring by kid) and revocation (2 s) · deny-by-default roles</text>
@@ -144,7 +144,7 @@
 <text x="1218" y="1342" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">approve held tool calls</text>
 <text x="1218" y="1366" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">review queue, labels</text>
 <text x="1218" y="1390" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="normal" fill="#1f2937" text-anchor="start">handoff after 2 failures</text>
-<text x="40" y="1508" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">Verified offline (scripted model, synthetic data): 475 tests · 8/8 multi-process durability scenarios (kill -9 mid-turn, frozen worker, lost reply,</text>
+<text x="40" y="1508" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">Verified offline (scripted model, synthetic data): 530 tests · 8/8 multi-process durability scenarios (kill -9 mid-turn, frozen worker, lost reply,</text>
 <text x="40" y="1532" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">32-turn memory across restarts, model failover, 6-process contention, guardrail outage, killed ingestion) · 0 of 2,259 injected hallucinations reach users ·</text>
 <text x="40" y="1556" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="16" font-weight="normal" fill="#4b5563" text-anchor="start">0 of 34 injection attacks succeed defended · never deployed, never run against a live model.</text>
 <rect x="40" y="1594" width="22" height="22" rx="5" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>

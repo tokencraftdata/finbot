@@ -28,6 +28,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 CHAT_ROLES = {"support", "customer", "merchant"}  # "merchant" is a legacy alias of "customer"
 
@@ -116,6 +117,9 @@ def _b64e(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
+b64url_decode, b64url_encode = _b64d, _b64e
+
+
 def _check_registered(claims: dict, issuer: str, audience: str, now: float, leeway: float = 30) -> None:
     if "exp" not in claims or now > float(claims["exp"]) + leeway:
         raise AuthError("token expired")
@@ -195,17 +199,66 @@ class HmacJwtVerifier:
         return Principal.from_claims(claims)
 
 
-class JwksJwtVerifier:
-    """Adapter for an OIDC identity provider (RS256/ES256 keys from its JWKS URL)."""
+class S3Jwks:
+    """The identity provider's public keys from the S3 mirror (infra/cdk: JwksMirror), for pods with
+    no route to the internet. Refreshed every `refresh_s`, and at once (at most every 30 s) when a
+    token names a key the cached set lacks, which is what an identity provider key rotation looks
+    like. Public keys only; nothing here is secret."""
 
-    def __init__(self, jwks_url: str, issuer: str, audience: str, revocations: Revocations | None = None):
+    def __init__(self, url: str, loader: Callable[[], dict] | None = None, clock: Callable[[], float] = time.time,
+                 refresh_s: float = 300):
+        bucket, _, key = url[len("s3://"):].partition("/")
+        if not bucket or not key:
+            raise ValueError("FINBOT_AUTH_JWKS_URL must be s3://bucket/key or https://...")
+        self._load = loader or self._s3_loader(bucket, key)
+        self.clock, self.refresh_s = clock, refresh_s
+        self._keys: dict[str, Any] = {}
+        self._fetched = self._missed = float("-inf")
+
+    @staticmethod
+    def _s3_loader(bucket: str, key: str) -> Callable[[], dict]:
+        import boto3
+        s3 = boto3.client("s3")
+        return lambda: json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read(65536))
+
+    def _refresh(self) -> None:
         import jwt  # lazy: pip install pyjwt[crypto]
-        self._jwt, self._keys = jwt, jwt.PyJWKClient(jwks_url, cache_keys=True)
+        doc = self._load()
+        self._keys = {k.key_id: k.key for k in jwt.PyJWKSet.from_dict(doc).keys if k.key_id}
+        self._fetched = self.clock()
+
+    def key_for(self, token: str) -> Any:
+        import jwt
+        kid = jwt.get_unverified_header(token).get("kid")
+        now = self.clock()
+        if now - self._fetched > self.refresh_s:
+            self._refresh()
+        if kid not in self._keys and now - self._missed > 30:
+            self._missed = now
+            self._refresh()
+        if kid not in self._keys:
+            raise AuthError("unknown signing key")
+        return self._keys[kid]
+
+
+class JwksJwtVerifier:
+    """Adapter for an OIDC identity provider (RS256/ES256 keys from its JWKS). The keys come from
+    the provider's https URL, or from the S3 mirror (s3://...) when pods have no internet route."""
+
+    def __init__(self, jwks_url: str, issuer: str, audience: str, revocations: Revocations | None = None,
+                 s3_loader: Callable[[], dict] | None = None):
+        import jwt  # lazy: pip install pyjwt[crypto]
+        self._jwt = jwt
+        if jwks_url.startswith("s3://"):
+            self._key_for = S3Jwks(jwks_url, loader=s3_loader).key_for
+        else:
+            client = jwt.PyJWKClient(jwks_url, cache_keys=True)
+            self._key_for = lambda token: client.get_signing_key_from_jwt(token).key
         self.issuer, self.audience, self.revocations = issuer, audience, revocations
 
     def verify(self, token: str) -> Principal:
         try:
-            key = self._keys.get_signing_key_from_jwt(token).key
+            key = self._key_for(token)
             claims = self._jwt.decode(token, key, algorithms=["RS256", "ES256"],
                                       audience=self.audience, issuer=self.issuer)
         except Exception as e:  # noqa: BLE001

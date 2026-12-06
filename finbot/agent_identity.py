@@ -17,18 +17,22 @@ lets the bot read accounts and nothing else, however the model is prompted.
 
 Remote tool services (MCP servers, internal APIs) verify the same grant with
 `GrantIssuer.verify`, so the check holds at the data owner too, not only in the bot.
-Production: sign with an asymmetric KMS key (kms:Sign) and publish the public key, so
-tool services verify without holding a secret. HS256 here keeps the code dependency-free.
+Production signs with an asymmetric KMS key (finbot/keys.py, KmsGrantSigner: ES256 through
+kms:Sign), so tool services verify with the public key and hold nothing that can mint a grant.
+HS256 with an in-memory key (HmacSigner) is for development, tests and a single process.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from .security import AuthError, hs256_decode, hs256_sign
+from .keys import HmacSigner, Signer
+from .security import b64url_decode as _b64d
+from .security import b64url_encode as _b64e
 
 AGENT = "finbot-agent"
 AUDIENCE = "finbot-tools"
@@ -95,28 +99,50 @@ class Grant:
 
 
 class GrantIssuer:
+    """Mints and verifies grants. `signer` is a finbot.keys Signer: KmsGrantSigner in production,
+    HmacSigner in development. `previous` are verifiers for keys being retired (a grant lives
+    minutes, so they are needed only briefly after a key change)."""
+
     def __init__(self, key: bytes | None = None, ttl_s: int = 300, clock: Callable[[], float] = time.time,
-                 kid: str = "g1"):
-        # No key configured: a random per-process key. Grants are then checked in-process only,
-        # which is all a single worker needs; remote tool services need a shared or KMS key.
-        self.key = key if key else os.urandom(32)
-        if len(self.key) < 32:
-            raise ValueError("FINBOT_GRANT_KEY must be at least 32 bytes")
-        self.ttl_s, self.clock, self.kid = ttl_s, clock, kid
+                 kid: str = "g1", signer: Signer | None = None, previous: Sequence[Signer] = ()):
+        # No key and no signer: a random per-process key. Grants are then checked in-process only,
+        # which is all a single worker needs; remote tool services need the KMS public key.
+        self.signer: Signer = signer or HmacSigner(key if key else os.urandom(32), kid)
+        self._verifiers = {v.kid: v for v in (*previous, self.signer)}
+        self.ttl_s, self.clock = ttl_s, clock
+
+    def _encode(self, claims: dict) -> str:
+        head = _b64e(json.dumps({"alg": self.signer.alg, "typ": "JWT", "kid": self.signer.kid}).encode())
+        payload = _b64e(json.dumps(claims, separators=(",", ":")).encode())
+        return f"{head}.{payload}.{_b64e(self.signer.sign(f'{head}.{payload}'.encode()))}"
+
+    def _decode(self, token: str) -> dict:
+        try:
+            head, payload, sig = token.split(".")
+            header, claims = json.loads(_b64d(head)), json.loads(_b64d(payload))
+            signature = _b64d(sig)
+        except Exception:  # noqa: BLE001
+            raise GrantDenied("malformed grant") from None
+        if not isinstance(header, dict) or not isinstance(claims, dict):
+            raise GrantDenied("malformed grant")
+        verifier = self._verifiers.get(str(header.get("kid", "")))
+        # The algorithm is the verifier's, never the header's: no alg=none, no HS/ES confusion.
+        if verifier is None or header.get("alg") != verifier.alg:
+            raise GrantDenied("unknown grant key or algorithm")
+        if not verifier.verify(f"{head}.{payload}".encode(), signature):
+            raise GrantDenied("bad grant signature")
+        return claims
 
     def mint(self, subject: str, tenant_id: str, session_id: str, scopes: Iterable[str]) -> str:
         now = int(self.clock())
         claims = {"sub": subject or "anonymous", "act": {"sub": AGENT}, "tenant_id": tenant_id, "sid": session_id,
                   "scope": " ".join(sorted(delegate(scopes))), "aud": AUDIENCE, "iat": now,
                   "exp": now + self.ttl_s, "jti": uuid.uuid4().hex}
-        return hs256_sign(self.key, self.kid, claims)
+        return self._encode(claims)
 
     def verify(self, token: str, *, tool: str, tenant_id: str, session_id: str) -> Grant:
         """The grant, if it lets this tool run for this tenant and session; else GrantDenied."""
-        try:
-            c = hs256_decode(token, {self.kid: self.key}, self.kid)
-        except AuthError as e:
-            raise GrantDenied(str(e)) from None
+        c = self._decode(token)
         if c.get("aud") != AUDIENCE or float(c.get("exp", 0)) < self.clock():
             raise GrantDenied("grant expired or not for tools")
         if c.get("tenant_id") != tenant_id or c.get("sid") != session_id:

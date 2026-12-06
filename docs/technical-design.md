@@ -394,9 +394,11 @@ client ─HTTPS─► ALB + WAF (per-IP rate rule, TLS) ─► api pods (http_ap
   session data. A tenant-specific support-desk model would require a different ticket contract.
 - Namespace with the restricted Pod Security standard; containers non-root with a read-only
   root filesystem.
-- Network policy denies by default; workers take no inbound traffic; egress only to DNS and AWS
-  endpoints.
-- No secrets in the cluster: signing keys come from KMS or the environment of the IAM role.
+- No internet route from the app subnets (no NAT). Pod security groups allow outbound HTTPS only
+  to VPC endpoints and the S3 / DynamoDB prefix lists; the network policy denies by default and
+  repeats the limit; workers take no inbound traffic. Identity provider keys come from an S3 mirror.
+- No secrets in the cluster: grants are signed and audit records MACed by KMS keys that never
+  leave KMS; `FINBOT_REQUIRE_KMS_KEYS=1` refuses env-var keys and shared secrets at startup.
 - Infrastructure is defined in `infra/cdk` (Python); `tests/test_infra.py` asserts its security
   properties on the synthesized template. Kubernetes manifests are in `deploy/k8s`. None of it
   has been applied to a live account or cluster.
@@ -536,7 +538,7 @@ starting point.
 
 | Suite | What it covers | Result (offline) |
 |---|---|---|
-| Unit and integration tests | 475 tests; includes the review regressions below | all pass where the production packages are installed |
+| Unit and integration tests | 925 tests; includes the review regressions below | all pass where the production packages are installed |
 | Release gate | `scripts/release_check.py`: every gate with fixed thresholds | see [release.md](release.md) |
 | Permission changes | same-subject reduced scopes, role/group changes, old-reply replay, equivalent token renewal and fresh-session access | `test_layers.SessionPermissions` |
 | Release and retention | overlapping release/commit and renewal, local thread exclusion, real adapter update shape, TTL deletion simulation, fixed session horizon and legacy migration | `test_store_contract`, `test_deployment.ReleaseExclusion` |

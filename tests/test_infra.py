@@ -68,7 +68,14 @@ class Stack(unittest.TestCase):
         )
 
     def test_keys_rotate_and_encrypt_everything(self):
-        self.t.all_resources_properties("AWS::KMS::Key", {"EnableKeyRotation": True})
+        # Encryption keys rotate automatically. KMS cannot rotate signing or MAC keys; those are
+        # replaced by a new key (a grant names its key by kid), so they are checked for usage.
+        for key in self.t.find_resources("AWS::KMS::Key").values():
+            props = key["Properties"]
+            if props.get("KeySpec", "SYMMETRIC_DEFAULT") == "SYMMETRIC_DEFAULT":
+                self.assertTrue(props.get("EnableKeyRotation"))
+            else:
+                self.assertIn(props["KeyUsage"], ("SIGN_VERIFY", "GENERATE_VERIFY_MAC"))
         self.t.has_resource_properties(
             "AWS::DynamoDB::GlobalTable",
             {"SSESpecification": Match.object_like({"SSEEnabled": True, "SSEType": "KMS"})},
@@ -145,6 +152,35 @@ class Stack(unittest.TestCase):
             self.assertEqual(desk.resolve(support, ticket.id, DONE, "completed").status, DONE)
             with self.assertRaises(PermissionError):
                 table.get("S#m_200.s1", "META")
+
+    def test_signing_keys_stay_in_kms(self):
+        # The grant key signs ES256 and the audit key MACs; pods may use them, never read them.
+        self.t.has_resource_properties("AWS::KMS::Key", {"KeySpec": "ECC_NIST_P256", "KeyUsage": "SIGN_VERIFY"})
+        self.t.has_resource_properties("AWS::KMS::Key", {"KeySpec": "HMAC_256", "KeyUsage": "GENERATE_VERIFY_MAC"})
+        for action in ("kms:Sign", "kms:GenerateMac"):
+            self.assertIn(action, self.json)
+        self.assertIn("ECDSA_SHA_256", self.json)    # kms:SigningAlgorithm condition
+        self.assertIn("HMAC_SHA_256", self.json)     # kms:MacAlgorithm condition
+
+    def test_pods_cannot_reach_the_internet(self):
+        self.t.resource_count_is("AWS::EC2::NatGateway", 0)
+        routes = self.t.find_resources("AWS::EC2::Route")
+        to_igw = [r for r in routes.values() if "GatewayId" in r["Properties"]]
+        public = [r for r in to_igw if "public" in json.dumps(r["Properties"]["RouteTableId"]).lower()]
+        self.assertEqual(len(to_igw), len(public))    # only the ALB's public subnets route out
+        for sg in self.t.find_resources("AWS::EC2::SecurityGroup").values():
+            for rule in sg["Properties"].get("SecurityGroupEgress", []):
+                self.assertNotEqual(rule.get("CidrIp"), "0.0.0.0/0", sg["Properties"]["GroupDescription"])
+        for ep in self.t.find_resources("AWS::EC2::VPCEndpoint").values():
+            if ep["Properties"].get("VpcEndpointType") == "Interface":
+                self.assertIn("EndpointSg", json.dumps(ep["Properties"]["SecurityGroupIds"]))
+
+    def test_identity_keys_are_mirrored_for_isolated_pods(self):
+        outputs = self.t.to_json()["Outputs"]
+        self.assertIn("s3://", json.dumps(outputs["JwksUrl"]["Value"]))
+        self.t.has_resource_properties("AWS::Events::Rule", {"ScheduleExpression": "rate(15 minutes)"})
+        fn = next(iter(self.t.find_resources("AWS::Lambda::Function").values()))["Properties"]
+        self.assertNotIn("VpcConfig", fn)    # runs outside the VPC: the only code that reaches the IdP
 
     def test_tenant_role_is_exported_for_the_manifest(self):
         outputs = self.t.to_json()["Outputs"]
