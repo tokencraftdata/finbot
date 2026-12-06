@@ -51,7 +51,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Role boundary | A role's scopes are listed in the spec and held by name. A token can narrow them, never widen them. The model is shown only the tools the caller may use; a call to any other tool is refused |
 | Tenant boundary | A handler receives the `Caller`. The model cannot name a tenant, and a record in another tenant is "not found" |
 | Grants | Each round of tool calls gets a signed, short-lived grant for this tenant, session, agent and scope set. A grant for one agent opens no other agent's tools, and the support bot's grant opens none of them |
-| Writes | A `:write` tool runs only when the approver says yes. No approver, a "no", or an approver that fails all mean the change is not made |
+| Writes | A `:write` tool runs only when the approver returns `True`. No approver, any other answer, or an approver that fails all mean the change is not made. `finbot/approvals.py` is an approver that keeps approvals in the ticket store |
 | Arguments | Checked against the JSON schema before the handler runs |
 | Tool results | Cut to the tool's field list, screened for planted instructions, masked for card and personal data, size-capped, wrapped in a per-turn delimiter. A miss or refusal carries no payload. A handler that raises becomes "error" with no internals |
 | Answer | Masked; withheld if it repeats the instructions |
@@ -198,6 +198,37 @@ grant can be used again until it expires (five minutes) by whoever holds it; and
 pod share its `/tmp`, so tenants that must not share a hostile tool need a Deployment each.
 Every call (an INFO line; the runner turns INFO on when the pod starts it, `LOG_LEVEL` changes
 it) and every refused grant is logged, without arguments.
+
+## Approval that lasts
+
+`TicketApprover` (`finbot/approvals.py`) is an approver backed by the ticket store, so a yes
+survives a restart and has a name on it.
+
+```python
+from finbot.approvals import TicketApprover
+from finbot.tickets import DynamoTickets
+
+platform.register(triage_spec(data), model, approver=TicketApprover(DynamoTickets(table), events=platform.events))
+```
+
+The first time a change is asked for, a ticket is opened and the change is not made; the model
+is given the ticket id to pass on. Someone else in the same tenant, with the support or admin
+role, resolves it at the ticket desk. The next time that exact change is asked for in that
+session, it runs.
+
+| One approval covers | How |
+|---|---|
+| One change | The ticket is named after tenant, session, agent, tool and a hash of the arguments. Changed arguments are a different ticket |
+| One session and person | Another session, or another person, opens their own ticket |
+| A limited time | 15 minutes from the approval by default (`ttl_s`); after that it is asked for again |
+| One run | Using it is a compare-and-swap on the ticket, so two workers cannot both run on it. Asking again reopens the ticket |
+
+The person who asked cannot approve, and a rejected ticket stays rejected for that session. A
+call waiting on a ticket does not count toward the session's refusal limit; a flat no does. In
+the agent service a message that is run again answers from the write journal, so it neither
+repeats the change nor asks for the approval a second time. Not done: the agent service has no
+route for listing or resolving approvals; a person uses `TicketDesk`, as for the support bot's
+tickets. The reviewer sees the arguments with card and personal data masked.
 
 ## What the kit leaves out
 

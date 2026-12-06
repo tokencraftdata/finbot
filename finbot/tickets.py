@@ -12,8 +12,11 @@ Ticket ids are derived from (tenant, session, kind, transaction), so asking twic
 in a session does not open two tickets, and a crashed turn that is re-run finds
 the ticket it already created.
 
-Nothing in finbot executes a ticket. A person does the change in the real system
-(payment console, back office) and records the outcome here.
+The support bot executes no ticket. A person does the change in the real system (payment
+console, back office) and records the outcome here. One kind of ticket is different: an
+"approval:" ticket holds a single tool call. Resolving it "done" lets exactly that call run,
+for the support bot's held lookups (finbot/security_gateway.py) and for an agent's write tool
+(finbot/approvals.py). The decision is still a person's, and never the person who asked.
 """
 from __future__ import annotations
 

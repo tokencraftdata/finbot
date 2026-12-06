@@ -78,6 +78,11 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   logging on when the pod starts it. The liveness probe is a TCP check, so a pod that is busy
   is not restarted. Calls in one pod share its `/tmp`, so tenants that must not share a hostile
   tool need a Deployment each.
+- Approval that lasts (`finbot/approvals.py`): an approver for the agent kit that keeps approvals
+  as tickets. An approval covers one exact change (tenant, session, agent, tool, arguments), is
+  given by someone other than the requester, expires, and lets one run through. The kit asks for
+  approval only when a call is about to be made, and gives the model the ticket id. A call
+  waiting on a ticket no longer counts toward the session's refusal limit.
 - `docs/agent-platform-security.md`: the security of the agent platform in one document.
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - Threat model (`docs/threat-model.md`).
@@ -136,7 +141,8 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - With `FINBOT_DISPATCH=queue`, clients must handle `202 Accepted` and resend the same `msg_id`.
 - Agent service: `POST /v1/agents/<agent>/sessions/<id>/handoff` now requires `msg_id` in its
   body, next to `to`; a request without it is a 400. Code that passes `once=` to `Agent.ask`
-  receives `(tool, n, args, run)`, where `n` is the write call's place in the turn.
+  receives `(tool, n, args, run)`, where `n` is the write call's place in the turn. An approver
+  must return `True` to approve; any other value, including other truthy ones, holds the call.
 - Production uses `FINBOT_GRANT_KMS_KEY_ID`, `FINBOT_AUDIT_KMS_KEY_ID` and
   `FINBOT_REQUIRE_KMS_KEYS=1`; remove `FINBOT_GRANT_KEY` and `FINBOT_AUDIT_KEY`. Audit logs written
   before the switch verify with the old key, later ones with `FINBOT_AUDIT_KMS_KEY_ID`.

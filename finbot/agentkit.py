@@ -230,12 +230,14 @@ def _chars(history: list) -> int:
 
 
 class Agent:
-    """Runs one AgentSpec. `approver(caller, tool, args) -> bool` decides write calls; without one
-    every write is refused. `events` and `audit_path` share the support bot's audit streams."""
+    """Runs one AgentSpec. `approver(caller, tool, args)` decides write calls: only `True` lets
+    one run. Anything else holds it, and a string is given back as a reference (a ticket id) the
+    person can quote; finbot/approvals.py is an approver that lasts. Without one every write is
+    refused. `events` and `audit_path` share the support bot's audit streams."""
 
     def __init__(self, spec: AgentSpec, llm: LLMClient, *, grants: GrantIssuer | None = None,
                  events: SecurityEvents | None = None, screen: ToolResultScreen | None = None,
-                 approver: Callable[[Caller, str, dict], bool] | None = None, audit_path: str | None = None,
+                 approver: Callable[[Caller, str, dict], bool | str] | None = None, audit_path: str | None = None,
                  revoked: Callable[[Principal], bool] | None = None, clock: Callable[[], float] = time.time):
         """`revoked(principal)` is asked at the start of every turn and before every tool call
         and is yours to supply (for example a lookup of the token id and the user in the
@@ -453,17 +455,30 @@ class Agent:
                                needed=tool.scope, actor=self.spec.name, audience=self.spec.audience, exact=True)
         except GrantDenied:
             return deny("grant")
-        if tool.writes:
+        held: list[dict] = []
+
+        def approve() -> dict | None:
+            """None if a person has approved this exact call; else the refusal to give the model."""
             try:
-                approved = bool(self.approver and self.approver(caller, name, dict(args)))
+                answer = self.approver(caller, name, dict(args)) if self.approver else False
             except Exception:  # noqa: BLE001 - an approver that fails has not approved
-                approved = False
-            if not approved:
-                session.denials += 1
-                self._event(caller, "held_for_approval", "medium", "deny", ["not_approved"], resource=name)
-                return {"status": "refused", "source": "platform", "data": None,
-                        "note": "this change needs a person's approval and was not made"}
+                answer = False
+            if answer is True:
+                return None
+            ref = f" (reference {answer[:40]})" if isinstance(answer, str) and answer else ""
+            if not ref:
+                session.denials += 1                   # waiting on a ticket is not a strike; a flat no is
+            self._event(caller, "held_for_approval", "low" if ref else "medium", "deny", ["not_approved"],
+                        resource=name)
+            held.append({"status": "refused", "source": "platform", "data": None,
+                         "note": f"this change needs a person's approval and was not made{ref}"})
+            return held[0]
+
         def run() -> Any:
+            # Approval is asked for only when the call is about to be made: a call that `once`
+            # answers from an earlier run needs no second approval.
+            if tool.writes and (refusal := approve()) is not None:
+                return refusal
             # A handler that sends the call elsewhere (finbot/tool_runner.py) takes the grant too,
             # so the far side can check it for itself.
             if getattr(tool.handler, "wants_grant", False):
@@ -475,6 +490,8 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - a tool's failure is a result, not a crash; no internals leak
             self._event(caller, "tool_error", "low", "error", [type(e).__name__], resource=name)
             return {"status": "error", "source": name, "data": None, "note": "the tool failed; nothing is known"}
+        if held and env is held[0]:
+            return env                                 # the platform's own refusal, note and all
         return self._clean_result(caller, tool, env)
 
     def _clean_result(self, caller: Caller, tool: Tool, env: Any) -> dict:

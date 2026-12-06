@@ -192,6 +192,10 @@ class ScriptedSecOps:
                     f"Last sign-in {access['last_sign_in']}.")
         if not alert:
             why = bad[0] if bad else {"status": "not_found"}
+            ticket = re.search(r"reference (TCK-[0-9A-F]{16})", str(why.get("note", "")))
+            if why["status"] == "refused" and ticket:
+                return (f"That change needs a person's approval first (ticket {ticket.group(1)}). "
+                        "Nothing was changed.")
             return {"not_found": "I could not find that in your organisation.",
                     "refused": "That was not permitted, and nothing was changed.",
                     "error": "The lookup failed, so I cannot say anything about it."}[why["status"]]
