@@ -103,8 +103,8 @@ def architecture() -> Drawing:
           ("load balancer and firewall, signed tokens, rate limits, input screened and masked",
            "in the reference deployment"))
     d.box(900, 262, 740, 96, "edge", "Agent API   finbot/agent_service.py",
-          ("list agents, start a session, send a message, hand off",
-           "built and tested; not yet in the deployment"), dashed=True)
+          ("list agents, start a session, send a message, hand off; a resend is safe",
+           "store calls run in the caller's tenant scope; built and tested, not yet deployed"), dashed=True)
     d.arrow(220, 204, 220, 262)
     d.arrow(1060, 204, 1060, 262)
 
@@ -130,16 +130,18 @@ def architecture() -> Drawing:
     # the agent platform
     d.box(900, 420, 740, 372, "agent", "Agent platform: any team's agent   finbot/agentkit.py")
     cells = [("Agent kit", ("a spec: tools, schemas,", "scopes per role, limits;", "unsafe specs refused")),
-             ("Grants", ("signed for each round:", "tenant, session, agent,", "scopes; 5 minutes")),
+             ("Identity and grants", ("the person as verified in", "this request; a signed grant",
+                                      "per round: tenant, session,", "agent, scopes; 5 minutes")),
              ("Tools", ("in process, sandboxed,", "or a tool pod that holds", "only the public key")),
-             ("Agent to agent", ("hand off, or ask:", "read only, 3 deep,", "answer screened")),
-             ("Write once", ("journal by place in the", "message; a rerun never", "repeats a change")),
+             ("Agent to agent", ("hand off, or ask (read", "only); the current token's", "scopes; 4 agents at most;",
+                                 "answer screened")),
+             ("Write once", ("one journal place per write", "in a message; a rerun never", "repeats or adds a change,",
+                             "even after a pod dies")),
              ("Approval", ("a ticket: exact change,", "another person, expires,", "one run"))]
     for i, (title, lines) in enumerate(cells):
-        d.box(918 + (i % 3) * 240, 468 + (i // 3) * 112, 228, 100, "step", title, lines, 13)
-    d.box(918, 696, 708, 78, "gap", "Gap: the paper's check does not cover agents yet", (
-        "An agent's answer is screened and masked, but its claims are not traced to tool results.",
-        "Agents may also change things (with approval); the support bot stays read-only."), 13)
+        d.box(918 + (i % 3) * 240, 464 + (i // 3) * 122, 228, 112, "step", title, lines, 13)
+    d.box(918, 710, 708, 66, "gap", "Gap: the paper's check does not cover agents yet", (
+        "An agent's answer is screened and masked, but not traced claim by claim to its tool results.",), 13)
     d.arrow(1270, 358, 1270, 420)
     d.arrow(1480, 204, 1480, 262)
 
