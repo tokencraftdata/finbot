@@ -252,6 +252,12 @@ class QueueConsumer:
             return
         except Exception:  # noqa: BLE001 - keep the consumer alive; redeliver, then DLQ
             log.exception("turn failed for session %s msg %s", b.get("session_id"), b.get("msg_id"))
+            # This process is alive, so give the lease back: left held, every redelivery bounces
+            # off it (LeaseHeld) until the message is dead-lettered without one real retry.
+            try:
+                self.worker.store.release(b["session_id"], self.worker.id)
+            except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
+                log.warning("lease release after a failed turn did not work: %s", type(e).__name__)
             self.source.retry_later(m, self._jitter(min(300, 10 * 2 ** m.receive_count)))
             self.stats.retried += 1
             return

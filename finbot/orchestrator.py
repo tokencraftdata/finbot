@@ -119,6 +119,11 @@ def recap(history: list, previous: list[str], keep: int) -> list[str]:
     return [*previous, *short][-keep:] if keep else []
 
 
+def _plain(value: Any) -> Any:
+    """A JSON-safe copy of remembered facts (they come from tool results, so they nearly are)."""
+    return json.loads(json.dumps(value, default=str))
+
+
 def _mask_blocks(content: list) -> list:
     """Mask card data in the model's text blocks before they enter history (persisted and
     replayed). Other blocks (tool_use, thinking with signatures) are kept untouched."""
@@ -306,9 +311,9 @@ class Chatbot:
                         # The thread fitted when the turn began and outgrew the window while its
                         # tool results arrived. Putting the old thread back would make every later
                         # turn fail the same way, so start a fresh thread and run the turn again.
-                        risk = cs.memory.risk
+                        # The rerun scores this turn's signals again, so it starts from the
+                        # score the turn began with (carrying the first run's would count twice).
                         cs.memory = snapshot[1]
-                        cs.memory.risk = max(cs.memory.risk, risk)
                         cs.memory.recap = recap(snapshot[0], cs.memory.recap, self.settings.recap_requests)
                         cs.memory.turns_in_thread = 0
                         cs.history = []
@@ -462,9 +467,15 @@ class Chatbot:
             self.settings.policy_verification)
         notices = [n for n in (cs.pending_focus_notice, cs.pending_notice, policy_instruction, support_instruction) if n]
 
+        cs.nonce = ToolResultScreen.new_nonce()  # spotlighting delimiter for this turn's tool data
+
+        def state() -> str:
+            # Remembered record fields go inside the same delimiter as fresh tool results.
+            return cs.memory.render(lambda facts: ToolResultScreen.wrap(_plain(facts), cs.nonce or ""))
+
         def request_messages():
             return [{"role": "user", "content": text},
-                    {"role": "system", "content": "\n".join([cs.memory.render(), *notices])}]
+                    {"role": "system", "content": "\n".join([state(), *notices])}]
 
         # Account for the imminent question, state, system prompt and tool schemas.
         # Only complete previous turns are removed; current tool exchanges stay intact.
@@ -482,7 +493,6 @@ class Chatbot:
 
         tool_log: list[dict] = []
         run_tool = self.toolbox.handler(cs.session)
-        cs.nonce = ToolResultScreen.new_nonce()  # spotlighting delimiter for this turn's tool data
         engine = self.engine()
         cs.deadline = engine.clock() + self.settings.turn_deadline_s
         # Model routing is decided in code: optional cheap tier for simple turns,
