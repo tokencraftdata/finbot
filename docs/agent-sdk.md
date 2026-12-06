@@ -66,7 +66,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | A turn names a different person or tenant than the one that opened the session | Refused (`another_caller`) |
 | The same person arrives with a different role | Refused (`role_changed`): start a session under the new role |
 | The token now allows less than the session was opened with | Refused (`scopes_narrowed`) |
-| The token or the user was revoked | Refused at the start of the turn and again before each round of tool calls, so a revocation during a turn stops the next call |
+| The token or the user was revoked | Refused at the start of the turn, before every tool call (also between two calls the model asked for together) and before an answer built on records is returned. A turn stopped this way keeps nothing it read. A linked agent runs the same checks. What cannot be undone is a tool call already running when access ended |
 | The revocation store cannot be reached | Refused: an unanswered check is treated as revoked |
 | The session was idle for 30 minutes, or is 8 hours old | Refused (`session_expired`) |
 | No subject, or no tenant | No session is created |
@@ -133,6 +133,8 @@ Three things keep a change from being made twice:
 
 - The lease is renewed before each model call and again right before a write tool runs, so a
   long turn keeps its session, and a turn that has lost its lease stops with 409.
+- The lease is per worker, and the threads of one process are one worker. The service therefore
+  also lets only one request at a time run a session inside a process; a second gets the same 409.
 - Every write tool call is journaled before it runs, under its place in the message (the first
   write the model asked for, the second, and so on). If that message is run again, by this
   worker or another, each place answers from the journal and the tool is not called a second

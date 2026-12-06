@@ -410,6 +410,45 @@ class StoredSessions(ServiceCase):
         self.assertNotEqual(self.service.hand_off(t, "triage", sid, "hand-0002", "access_review"), first)
 
 
+class OneTurnAtATime(ServiceCase):
+    """Threads of one process share a worker id, and the store lets a worker renew its own lease."""
+
+    def test_a_second_request_in_the_same_process_waits_its_turn(self):
+        t, seen = self.token(), []
+        model = ScriptedSecOps()
+        svc = self.build(model)
+        sid = svc.start(t, "triage")
+        real = model.create
+
+        def busy(system, messages, tools):
+            if not seen:                               # while the first message is being answered
+                seen.append(1)
+                for call in (lambda: svc.send(t, "triage", sid, "msg-0002", "and alr_9P3C6VBN?"),
+                             lambda: svc.hand_off(t, "triage", sid, "msg-0003", "access_review")):
+                    with self.assertRaises(LeaseHeld):
+                        call()
+            return real(system, messages, tools)
+        model.create = busy
+        first = svc.send(t, "triage", sid, "msg-0001", "what is alr_7H2K9QDM about?")
+        self.assertIsNone(first["blocked_by"])
+        self.assertEqual(self.store.load(sid)[1]["turns"], 1)          # the second message ran nothing
+        second = svc.send(t, "triage", sid, "msg-0002", "and alr_9P3C6VBN?")   # and is welcome afterwards
+        self.assertIn("bulk object download", second["answer"])
+
+    def test_the_session_is_given_back_however_the_request_ends(self):
+        t = self.token()
+        sid = self.service.start(t, "triage")
+        with self.assertRaises(NotFound):                               # someone else's session
+            self.service.send(self.token(sub="bo"), "triage", sid, "msg-0001", "hello there")
+        self.store.commit_turn, real = (lambda *a, **k: (_ for _ in ()).throw(StaleWrite("lost"))), \
+            self.store.commit_turn
+        with self.assertRaises(StaleWrite):
+            self.service.send(t, "triage", sid, "msg-0001", "what is alr_7H2K9QDM about?")
+        self.store.commit_turn = real
+        self.assertEqual(self.service._busy, set())
+        self.assertIsNone(self.service.send(t, "triage", sid, "msg-0001", "what is alr_7H2K9QDM about?")["blocked_by"])
+
+
 class StoredSessionsOnDynamo(StoredSessions):
     store_kind = "dynamo"
 

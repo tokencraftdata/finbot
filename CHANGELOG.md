@@ -94,6 +94,10 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - The whole architecture as an editable Excalidraw file (`docs/diagrams/finbot-service.excalidraw`,
   drawn by `docs/diagrams/make_excalidraw.py`; `finbot-service.png` is a plain rendering of it).
   It marks what is built but not deployed.
+- Agents: revocation is checked before every tool call, not only each round, and before an
+  answer built on records is returned; a turn stopped this way keeps nothing it read. Two
+  requests for one session in the same process no longer run together (the store's lease is per
+  worker, and threads share a worker).
 - The answer check for agents (`finbot/agent_evidence.py`): every answer from a kit agent is
   compared with the data its tools returned this turn. An identifier, number, date, amount, link
   or listed value word that no record holds gets one guided rewrite; after that code states the

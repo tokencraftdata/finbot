@@ -1,4 +1,5 @@
 """The agent kit and the two security agents built on it: boundaries and edge cases."""
+import dataclasses
 import json
 import os
 import sys
@@ -338,6 +339,71 @@ class Identity(Base):
         model.create = slow
         turn = agent.ask(s, "what is alr_9P3C6VBN about?", ANA)
         self.assertEqual((turn.blocked_by, turn.tools_called), ("identity", []))
+
+    def test_revocation_between_two_tools_of_one_round_stops_the_second(self):
+        revoked: set[str] = set()
+        self.platform.revoked = lambda who: who.subject in revoked
+        ran = []
+
+        def first(who, args):
+            ran.append("first")
+            revoked.add("ana")                         # access ends while the first tool runs
+            return {"status": "found", "source": "t", "data": {"id": "thing_1"}}
+
+        def second(who, args):
+            ran.append("second")
+            return {"status": "found", "source": "t", "data": {"id": "thing_2"}}
+        spec = AgentSpec("pair", "Look.", (Tool("one", "One.", OBJ, "things:read", first),
+                                           Tool("two", "Two.", OBJ, "things:read", second)),
+                         {"analyst": frozenset({"things:read"})})
+        agent = self.platform.register(spec, Script(calls(("one", {}), ("two", {})), text("thing_1 and thing_2")))
+        s = agent.new_session(ANA)
+        turn = agent.ask(s, "look at both", ANA)
+        self.assertEqual((ran, turn.blocked_by, turn.reasons), (["first"], "identity", ["revoked"]))
+        self.assertNotIn("thing_1", json.dumps(s.history))             # what was read is not kept
+
+    def test_revocation_while_the_answer_is_written_withholds_it(self):
+        revoked: set[str] = set()
+        self.platform.revoked = lambda who: who.subject in revoked
+        model = ScriptedSecOps()
+        agent = self.triage(model)
+        s = agent.new_session(ANA)
+        real, n = model.create, []
+
+        def slow(system, messages, tools):
+            n.append(1)
+            if len(n) == 3:                            # the model call that writes the answer
+                revoked.add("ana")
+            return real(system, messages, tools)
+        model.create = slow
+        turn = agent.ask(s, "what is alr_7H2K9QDM about?", ANA)
+        self.assertEqual((turn.blocked_by, turn.reasons), ("identity", ["revoked"]))
+        self.assertNotIn("impossible", turn.answer)
+        self.assertNotIn("impossible", json.dumps(s.history))
+        self.assertEqual([m["role"] for m in s.history], ["user", "assistant"])
+
+    def test_a_linked_agent_stops_when_access_ends_during_the_question(self):
+        revoked: set[str] = set()
+        self.platform.revoked = lambda who: who.subject in revoked
+        ran = []
+
+        def access(who, args):
+            ran.append(1)
+            return self.data.get_access(who, args)
+        review = access_review_spec(self.data)
+        review = dataclasses.replace(review, tools=(dataclasses.replace(review.tools[0], handler=access),))
+        self.platform.register(review, ScriptedSecOps())
+        agent = self.triage(Script(calls(("get_alert", {"alert_id": "alr_7H2K9QDM"})),
+                                   calls(("ask_access_review", {"question": "what can user_ravi.k reach?"})),
+                                   text("done")))
+        self.platform.link("triage", "access_review", roles=["analyst"])
+        # access ends as the question is passed on: the other agent reads nothing
+        ask = agent.tools["ask_access_review"]
+        agent.tools["ask_access_review"] = dataclasses.replace(
+            ask, handler=lambda who, args: (revoked.add("ana"), ask.handler(who, args))[1])
+        turn = agent.ask(agent.new_session(ANA), "what can the person behind alr_7H2K9QDM reach?", ANA)
+        self.assertEqual(ran, [])
+        self.assertEqual(turn.blocked_by, "identity")                  # and nothing triage read is released
 
     def test_if_revocation_cannot_be_checked_the_caller_is_refused(self):
         def down(who):

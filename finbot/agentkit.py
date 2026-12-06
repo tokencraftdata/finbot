@@ -262,7 +262,8 @@ class Agent:
                  events: SecurityEvents | None = None, screen: ToolResultScreen | None = None,
                  approver: Callable[[Caller, str, dict], bool | str] | None = None, audit_path: str | None = None,
                  revoked: Callable[[Principal], bool] | None = None, clock: Callable[[], float] = time.time):
-        """`revoked(principal)` is asked at the start of every turn and before every tool call
+        """`revoked(principal)` is asked at the start of every turn, before every tool call and
+        before an answer built on records is returned
         and is yours to supply (for example a lookup of the token id and the user in the
         revocation list the API uses); if it cannot answer, the call is refused."""
         self.spec, self.llm, self.clock = spec, llm, clock
@@ -388,6 +389,7 @@ class Agent:
               who: Principal, before_step: Callable[[], None] | None = None,
               once: Once | None = None) -> AgentTurn:
         caller, writes = session.caller, 0
+        start = len(session.history) - 1               # this turn's question
         draft_at: int | None = None                    # where a refused draft sits in the history
 
         def hold() -> None:
@@ -401,6 +403,16 @@ class Agent:
             if draft_at is not None:
                 del session.history[draft_at:draft_at + 2]
 
+        def revoked_now() -> AgentTurn:
+            """Access ended during the turn. Nothing read so far is kept or returned: the turn's
+            own messages are replaced by the question and a fixed reply."""
+            self._event(caller, "authz", "high", "deny", ["revoked"])
+            del session.history[start:]
+            session.history += [{"role": "user", "content": turn.asked},
+                                {"role": "assistant", "content": SIGN_IN_AGAIN}]
+            turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", ["revoked"]
+            return turn
+
         for _ in range(self.spec.max_steps):
             hold()
             turn.steps += 1
@@ -409,6 +421,8 @@ class Agent:
             calls = [b for b in blocks if _block(b, "type") == "tool_use"]
             if not calls:
                 answer = "".join(_block(b, "text", "") or "" for b in blocks if _block(b, "type") == "text").strip()
+                if turn.evidence and self._is_revoked(who):
+                    return revoked_now()             # records were read: they are not released to a revoked caller
                 unsupported = self._unsupported(turn, answer)
                 if unsupported and draft_at is None and turn.steps < self.spec.max_steps:
                     # One guided repair. The draft and this note are removed again below: neither
@@ -428,15 +442,13 @@ class Agent:
             # Access is checked again for each round of tool calls: a token or user revoked while
             # the model was thinking gets no further call, and a grant never outlives one round.
             if self._is_revoked(who):
-                self._event(caller, "authz", "high", "deny", ["revoked"])
-                del session.history[-1]
-                turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", ["revoked"]
-                session.history.append({"role": "assistant", "content": SIGN_IN_AGAIN})
-                return turn
+                return revoked_now()
             grant = self.grants.mint(caller.subject, caller.tenant_id, caller.session_id, caller.scopes,
                                      actor=self.spec.name, audience=self.spec.audience, exact=True,
                                      via=caller.via)
-            for c in calls:
+            for n, c in enumerate(calls):
+                if n and self._is_revoked(who):      # revoked by, or during, an earlier call of this round
+                    return revoked_now()
                 if len(turn.tools_called) >= self.spec.max_calls:
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
                 else:
