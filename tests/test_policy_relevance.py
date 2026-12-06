@@ -98,7 +98,7 @@ class PolicyRelevance(unittest.TestCase):
         good = page("Code 88 means the issuer needs a fresh authorization.", "88", 1)
         wrong = page("Code 93 means the card has expired.", "93", 20)
         class Retrieval:
-            def search(self, *args, **kwargs):
+            def search(self, query, k=4, groups=None, tenant=""):
                 return [wrong, good]
         bot = Chatbot(FakeLLM(), LocalGuardrail(),
                       ToolBox(InMemoryTxns([]), InMemoryLogs([]), Retrieval(), domains=["payments"]),

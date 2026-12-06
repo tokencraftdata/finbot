@@ -50,7 +50,8 @@ class LogSearch(Protocol):
 
 
 class KnowledgeSearch(Protocol):
-    def search(self, query: str, k: int = 4, groups: list[str] | None = None, **kw) -> list[dict]: ...
+    # Only pages owned by `tenant` or shared with every tenant, and readable by `groups`.
+    def search(self, query: str, k: int = 4, groups: list[str] | None = None, tenant: str = "") -> list[dict]: ...
 
 
 Embedder = Callable[[str], list[float]]

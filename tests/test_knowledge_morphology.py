@@ -36,6 +36,20 @@ class KnowledgeMorphology(unittest.TestCase):
         self.assertEqual(index.search("credit card surcharge", groups=["support"]), [])
         self.assertTrue(index.search("credit card surcharge", groups=["private"]))
 
+    def test_a_page_is_read_only_by_its_owner_and_nothing_is_public_unless_it_says_so(self):
+        mine = {**copy.deepcopy(DEMO_DOCS[1]), "tenant_id": "m_100"}
+        theirs = {**copy.deepcopy(DEMO_DOCS[1]), "tenant_id": "m_200", "html": "<p>Credit card surcharge is 9.</p>"}
+        index = Index()
+        index.upsert_page(mine)
+        index.upsert_page(theirs)                              # same page id, another owner: both kept
+        self.assertEqual(len({c.tenant_id for c in index.chunks}), 2)
+        self.assertNotIn("9", " ".join(h["text"] for h in index.search("credit card surcharge", tenant="m_100")))
+        self.assertEqual(index.search("credit card surcharge"), [])
+        for missing in ({"tenant_id": ""}, {"access": []}):    # no owner, or no access list: nobody
+            index = Index()
+            index.upsert_page({**copy.deepcopy(DEMO_DOCS[1]), **missing})
+            self.assertEqual(index.search("credit card surcharge", groups=["support"], tenant="m_100"), [])
+
     def test_reingestion_updates_normalized_index(self):
         page = copy.deepcopy(DEMO_DOCS[1])
         page["html"] = "<p>Mortgage prepayment penalties.</p>"

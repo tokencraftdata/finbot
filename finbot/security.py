@@ -61,6 +61,8 @@ class Principal:
     # (finbot/agent_identity.py ROLE_SCOPES). A token can narrow a role, never widen it.
     scopes: tuple[str, ...] = field(default_factory=tuple)
     token_id: str = ""      # jti, for revocation
+    issued_at: float = 0.0  # iat and exp, so work queued for this caller can be checked again
+    expires_at: float = 0.0  # when it runs (queue.py)
 
     @classmethod
     def from_claims(cls, c: dict) -> Principal:
@@ -81,7 +83,13 @@ class Principal:
         jti = c.get("jti", "")
         if not isinstance(jti, str):
             raise AuthError("claim jti must be a string")
-        return cls(c["sub"], c["tenant_id"], c["role"], tuple(groups), _scopes(c), jti)
+        return cls(c["sub"], c["tenant_id"], c["role"], tuple(groups), _scopes(c), jti,
+                   _when(c, "iat"), _when(c, "exp"))
+
+
+def _when(c: dict, name: str) -> float:
+    v = c.get(name, 0)
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else 0.0
 
 
 def _scopes(c: dict) -> tuple[str, ...]:
@@ -138,15 +146,24 @@ class Revocations:
             return doc
         self._cached = (now, self.store.update_control(self.KEY, edit))
 
-    def revoke_token(self, jti: str, expires_at: float = 0) -> float:
+    def revoke_token(self, jti: str, expires_at: float = 0, tenant_id: str = "") -> float:
         """Deny this token id until it would have expired. An unknown, past or absurd expiry is
         not trusted: the entry is then kept for the longest lifetime a token can have, so a
-        revocation is never dropped the moment it is written. Returns when the entry lapses."""
+        revocation is never dropped the moment it is written. Returns when the entry lapses.
+
+        With `tenant_id` the entry denies that tenant's token of this id only: token ids are
+        issued per identity provider, so one tenant's admin must not be able to cancel a token
+        of another tenant by naming its id."""
         now = self.clock()
         if not math.isfinite(expires_at) or not now < expires_at <= now + self.max_ttl_s:
             expires_at = now + self.max_ttl_s
-        self._update(lambda doc: doc["jti"].__setitem__(jti, expires_at))
+        key = self._token_key(tenant_id, jti) if tenant_id else jti
+        self._update(lambda doc: doc["jti"].__setitem__(key, expires_at))
         return expires_at
+
+    @staticmethod
+    def _token_key(tenant_id: str, jti: str) -> str:
+        return f"{tenant_id}/{jti}"            # a tenant id cannot contain "/"
 
     def revoke_subject(self, subject: str, tenant_id: str) -> None:
         """Deny every token this user was issued before now. Users are named per tenant: the same
@@ -160,9 +177,12 @@ class Revocations:
 
     def check(self, claims: dict) -> None:
         doc = self._load()
-        if claims.get("jti") and claims["jti"] in doc["jti"]:
-            raise AuthError("token revoked")
         sub, tenant = claims.get("sub"), claims.get("tenant_id")
+        jti = claims.get("jti")
+        # the bare id is how entries were written before they were scoped to a tenant
+        if jti and (jti in doc["jti"] or (isinstance(tenant, str)
+                                         and self._token_key(tenant, jti) in doc["jti"])):
+            raise AuthError("token revoked")
         if not isinstance(sub, str) or not isinstance(tenant, str):
             return                                 # from_claims refuses the token next
         iat = claims.get("iat", 0)

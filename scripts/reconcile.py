@@ -25,6 +25,8 @@ def main() -> int:
     ap.add_argument("--source", default="", help="help-page source spec for the index job")
     ap.add_argument("--store", default="", help="vector store spec for the index job")
     ap.add_argument("--tenant", help="operator-authorized tenant for the audit job (required)")
+    ap.add_argument("--owner", default="*", help='whose pages the index job checks: a tenant id, or "*" '
+                                                 "for the pages shared with every tenant (the default)")
     a = ap.parse_args()
     if "audit" in a.jobs and (not a.tenant or not a.audit):
         ap.error("audit requires --audit and --tenant; tenant authority is never inferred from logs")
@@ -39,7 +41,9 @@ def main() -> int:
         if "index" in a.jobs:
             from finbot.ingestion import IngestionPipeline, source_from, store_from
             src, store = source_from(a.source), store_from(a.store)
-            reports.append(reconcile_index(src, store, IngestionPipeline(src, None, None, store).screen))
+            owner = a.owner
+            reports.append(reconcile_index(src, store, IngestionPipeline(src, None, None, store,
+                                                                         tenant_id=owner).screen, tenant_id=owner))
     finally:
         c.close()
     out = summary(reports)

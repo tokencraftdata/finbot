@@ -134,23 +134,30 @@ def key_of(*parts: Any) -> str:
 
 class CachedKnowledge:
     """Help-page search with a cache in front. The key covers the normalised query, k, the
-    caller's groups (restricted pages differ by group) and the index generation, so a
-    re-ingest invalidates every entry at once. Results are cached before screening;
-    ToolResultScreen still screens every hit on every turn."""
+    caller's tenant and groups (pages differ by both) and the index generation, so a
+    re-ingest, or a change of who may read a page, invalidates every entry at once.
+    A backend that cannot say what generation it is at is not cached: an entry could
+    otherwise outlive an access change by the whole TTL. Results are cached before
+    screening; ToolResultScreen still screens every hit on every turn."""
 
     def __init__(self, kb, cache: Cache, ttl_s: float = 300):
+        from .knowledge import require_tenant_aware
+        require_tenant_aware(kb)
         self.kb, self.cache, self.ttl_s = kb, cache, ttl_s
 
     def __getattr__(self, name):          # everything else (upsert_page, save, ...) goes to the index
         return getattr(self.kb, name)
 
-    def search(self, query: str, k: int = 4, groups: list[str] | None = None, **kw):
+    def search(self, query: str, k: int = 4, groups: list[str] | None = None, tenant: str = "", **kw):
+        generation = getattr(self.kb, "generation", None)
+        if generation is None:
+            return self.kb.search(query, k=k, groups=groups, tenant=tenant, **kw)
         norm = " ".join(query.lower().split())
-        key = "kb:" + key_of(norm, k, sorted(groups or []), getattr(self.kb, "generation", None), sorted(kw.items()))
+        key = "kb:" + key_of(norm, k, tenant, sorted(groups or []), generation, sorted(kw.items()))
         hit = self.cache.get(key)
         if hit is not None:
             return hit
-        result = self.kb.search(query, k=k, groups=groups, **kw)
+        result = self.kb.search(query, k=k, groups=groups, tenant=tenant, **kw)
         self.cache.set(key, result, self.ttl_s)
         return result
 

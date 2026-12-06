@@ -1,11 +1,19 @@
-"""Ingest any source into any vector store (re-runs are incremental by document version).
+"""Ingest any source into any vector store (re-runs are incremental by document version and
+by who may read the document).
 
-  # local folder -> local JSON vectors, offline embedder (demo)
-  python scripts/ingest.py --source local:data/kb_pages.json --store local:kb_vectors.json --embed hashing
+Every run ingests for one owner, and says who may read what it ingests:
 
-  # S3 -> OpenSearch Serverless, Titan v2 embeddings, Claude context per chunk
-  python scripts/ingest.py \
-      --source s3:my-bucket/policies/ --store opensearch:https://abc.us-east-1.aoss.amazonaws.com/finbot-kb \
+  --tenant   the tenant that owns these documents, or "*" for pages shared with every tenant
+  --groups   who may read documents that carry no access list of their own: group names,
+             or "*" for everyone the owner allows. A document with neither is not indexed.
+
+  # the bundled help pages (they state their own owner and access) -> local JSON vectors (demo)
+  python scripts/ingest.py --tenant '*' --source local:data/kb_pages.json --store local:kb_vectors.json \
+      --embed hashing
+
+  # one tenant's S3 prefix -> OpenSearch Serverless, Titan v2 embeddings, Claude context per chunk
+  python scripts/ingest.py --tenant m_100 --groups support \
+      --source s3:my-bucket/m_100/policies/ --store opensearch:https://abc.us-east-1.aoss.amazonaws.com/finbot-kb \
       --embed bedrock:amazon.titan-embed-text-v2:0@1024 --contextualize bedrock:anthropic.claude-haiku-5-5
 
   # SharePoint / web
@@ -40,7 +48,9 @@ def main():
     p.add_argument("--source", action="append", default=[], help="repeatable source spec")
     p.add_argument("--store", default="local:kb_vectors.json")
     p.add_argument("--embed", default="bedrock:amazon.titan-embed-text-v2:0@1024")
-    p.add_argument("--groups", default="", help="access groups for sources without their own ACLs")
+    p.add_argument("--tenant", default="", help='owner of the documents: a tenant id, or "*" for shared pages')
+    p.add_argument("--groups", default="", help='who may read documents without their own access list: '
+                                                'group names, or "*"; none: such documents are refused')
     p.add_argument("--contextualize", default="", help="provider:model for Claude chunk context, e.g. "
                                                        "bedrock:anthropic.claude-haiku-5-5")
     p.add_argument("--full-sync", action="store_true", help="delete docs that vanished from the source")
@@ -53,6 +63,8 @@ def main():
         print(json.dumps(BedrockKnowledgeBase(a.bedrock_kb, s.aws_region).sync(a.data_source), indent=2, default=str))
         return
 
+    if not a.tenant:
+        p.error('--tenant is required: a tenant id, or "*" for pages shared with every tenant')
     embedder = embedder_from(a.embed, region=s.aws_region)
     store = store_from(a.store, region=s.aws_region, dims=getattr(embedder, "dims", 1024))
     chunker = HeadingChunker()
@@ -63,7 +75,7 @@ def main():
     groups = [g for g in a.groups.split(",") if g]
     for spec in a.source or [f"local:{os.path.join(s.data_dir, 'kb_pages.json')}"]:
         rep = IngestionPipeline(source_from(spec, access=groups, region=s.aws_region), chunker, embedder,
-                                store).run(full_sync=a.full_sync)
+                                store, tenant_id=a.tenant).run(full_sync=a.full_sync)
         print(spec, json.dumps(asdict(rep), indent=2))
 
 

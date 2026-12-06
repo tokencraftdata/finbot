@@ -83,7 +83,10 @@ class ChatService:
         if not text or len(text) > MAX_TEXT:
             raise BadRequest(f"text must be 1-{MAX_TEXT} characters")
         text, inbound = dlp.scan(text)
-        who = {"subject": p.subject, "role": p.role, "groups": list(p.groups), "scopes": list(p.scopes) or None}
+        # The token's id and times go with the request: a worker that runs it later checks them
+        # against the revocation list again (queue.py).
+        who = {"subject": p.subject, "role": p.role, "groups": list(p.groups), "scopes": list(p.scopes) or None,
+               "jti": p.token_id, "iat": p.issued_at, "exp": p.expires_at}
         result, outbound = dlp.scan(self.dispatch.run(p.tenant_id, session_id, msg_id, text, principal=who))
         self._audit_dlp(p, session_id, msg_id, inbound, outbound)
         if inbound.found:
@@ -135,17 +138,19 @@ class ChatService:
             # Never guess the tenant: defaulting to the caller's would report success while
             # revoking a different person, or nobody.
             raise BadRequest("give tenant_id with subject")
-        tenant = tenant_id
-        if subject:
+        # A tenant's admin revokes a token id within that tenant only. An operator admin who
+        # names no tenant revokes the id everywhere.
+        tenant = tenant_id or ("" if subject or self.authz.is_operator(p) else p.tenant_id)
+        if tenant:
             self.authz.can_revoke(p, tenant)
-        until = self.revocations.revoke_token(jti, expires_at) if jti else None
+        until = self.revocations.revoke_token(jti, expires_at, tenant) if jti else None
         if subject:
             self.revocations.revoke_subject(subject, tenant)
         auditlog.write(self.audit_path, "control", {"actor": p.subject, "actor_tenant": p.tenant_id, "op": "revoke",
                                                     "jti": jti, "subject": subject,
-                                                    "tenant_id": tenant if subject else ""})
+                                                    "tenant_id": tenant})
         # `until` tells the operator the revocation really is in force, and for how long
-        return {"revoked": {"jti": jti, "subject": subject, **({"tenant_id": tenant} if subject else {}),
+        return {"revoked": {"jti": jti, "subject": subject, "tenant_id": tenant,
                             **({"until": until} if until else {})}}
 
     def _own(self, p: Principal, session_id: str) -> dict:

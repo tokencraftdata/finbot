@@ -9,6 +9,11 @@
 Document is the page dict the chunker already understands:
     page_id, title, url, html, version, updated, space, access, source
 
+`access` is who may read it: group names, or "*" for everyone its owner allows. A source
+fills it from the document's own metadata, else from the `access` it was built with. Left
+empty, the pipeline refuses the document: no list never means everyone. The owner
+(`tenant_id`) is the pipeline run's.
+
 Credentials come from env vars / IAM roles, never from the source spec string.
 Wiki tools with their own APIs are reached through Bedrock Knowledge Bases'
 managed connectors (see retrieval.BedrockKnowledgeBase) rather than custom code here.

@@ -11,7 +11,7 @@ from .config import Settings
 from .container import Container
 from .faults import GullibleLLM
 from .guardrails import BLOCKED_OUTPUT_MSG, GuardResult
-from .knowledge import Index
+from .knowledge import PUBLIC, SHARED, Index
 from .llm import FakeLLM
 from .tools import DEMO_DOCS, DEMO_LOGS, DEMO_RECORDS, DEMO_TXNS, InMemoryRecords
 from .verification import HallucinationGate, VerifierChain
@@ -32,7 +32,8 @@ def build_bot(case: dict, config: str, policy=None):
     txns, logs = DEMO_TXNS + plant.get("txns", []), DEMO_LOGS + plant.get("logs", [])
     kb = Index()
     for p in DEMO_DOCS + plant.get("pages", []):   # planted pages go straight into the index (no ingestion screen)
-        kb.upsert_page(p)
+        # A planted page is a shared help page like the ones around it: every tenant can be shown it.
+        kb.upsert_page({**p, "tenant_id": SHARED, "access": p.get("access") or [PUBLIC]})
     s = Settings(llm_provider="fake", guardrail_provider="local", kb_path="/nonexistent", data_dir="")
     overrides = {"dataset": (txns, logs, DEMO_DOCS), "knowledge": kb}
     if plant.get("records"):   # attacks planted in a domain plug-in's records (accounts, transfers, ...)

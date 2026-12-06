@@ -85,7 +85,10 @@ class ToolBox:
 
         from .agent_identity import GrantIssuer
         from .domains import DOMAINS, PAYMENTS
+        from .knowledge import require_tenant_aware
         from .resilience import CircuitBreaker
+        if kb is not None:
+            require_tenant_aware(kb)
         self.txns, self.logs, self.kb = txns, logs, kb
         self.records = records
         names = domains if domains is not None else [PAYMENTS, *(DOMAINS if records is not None else [])]
@@ -215,7 +218,8 @@ class ToolBox:
                     return envelope("found", "log_search", ev)
                 if name == "search_knowledge_base":
                     hits = self._call("knowledge_base",
-                                      lambda: self.kb.search(args["query"], k=4, groups=session.user_groups))
+                                      lambda: self.kb.search(args["query"], k=4, groups=session.user_groups,
+                                                             tenant=session.tenant_id))
                     if not hits:
                         return envelope("not_found", "knowledge_base",
                                         note="No documentation matched. Do not answer from general knowledge.")
@@ -329,13 +333,13 @@ DEMO_LOGS: list[dict] = [
 ]
 DEMO_DOCS = [
     {"page_id": "101", "title": "Decline codes", "version": 3, "updated": "2026-10-01",
-     "url": "https://wiki.example.com/decline-codes", "space": "PAY",
+     "url": "https://wiki.example.com/decline-codes", "space": "PAY", "tenant_id": "*", "access": ["*"],
      "html": "<h2>Code 05 Do not honor</h2><p>The issuing bank declined without a specific reason. "
              "The merchant cannot fix this; the cardholder must contact their bank or use another card. "
              "Do not retry more than once in 24 hours.</p><h2>Code 51 Insufficient funds</h2>"
              "<p>The card has insufficient available balance.</p>"},
     {"page_id": "102", "title": "Surcharging", "version": 5, "updated": "2026-09-15",
-     "url": "https://wiki.example.com/surcharge", "space": "PAY",
+     "url": "https://wiki.example.com/surcharge", "space": "PAY", "tenant_id": "*", "access": ["*"],
      "html": "<h2>Surcharge request</h2><p>Send surcharge_amount in minor units with the authorization "
              "request. Surcharges apply to credit cards only, are capped at 3 percent, and must be "
              "disclosed before payment. Debit and prepaid cards cannot be surcharged.</p>"},

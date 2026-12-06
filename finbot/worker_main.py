@@ -93,7 +93,8 @@ def main() -> None:  # pragma: no cover - wiring only; Runner is tested
         raise SystemExit("FINBOT_QUEUE_URL and FINBOT_DLQ_URL are required")
     c = Container(s, audit_path=os.environ.get("FINBOT_AUDIT"))
     source = SqsQueue(s.queue_url, os.environ["FINBOT_DLQ_URL"], s.aws_region, int(visibility))
-    runner = Runner(lambda q: QueueConsumer(q, c.worker, s.max_receives, require_principal=True), source,
+    runner = Runner(lambda q: QueueConsumer(q, c.worker, s.max_receives, require_principal=True,
+                                           revocations=c.revocations), source,
                     os.environ.get("FINBOT_HEARTBEAT_FILE", HEARTBEAT))
     signal.signal(signal.SIGTERM, runner.stop)
     signal.signal(signal.SIGINT, runner.stop)

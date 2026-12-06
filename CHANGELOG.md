@@ -110,6 +110,20 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   records, or says it cannot answer. A tool lists the fields a third party writes
   (`Tool(untrusted=...)`) and a spec lists value words (`AgentSpec(vocabulary=...)`). What a
   linked agent said is not evidence; the records it read are.
+- Access is checked again when a queued request runs (`finbot/queue.py`). The message carries the
+  token's id and times and a `run_by` limit; the worker checks the revocation list on every
+  delivery, and a directory where one is connected (`QueueConsumer(current_access=...)`). A
+  request whose caller's access ended is not run: it gets a fixed reply, stored like a turn, so
+  the client stops waiting. If the check cannot be made the message waits on the queue.
+- Knowledge is searched per tenant. A page names its owner (`tenant_id`, or `"*"` for pages
+  shared with every tenant) and its readers (`access`, or `"*"`); a page with neither is read by
+  nobody. Every backend filters both inside its query, and one that would ignore the tenant is
+  refused at start-up. Ids, sync and deletion are per owner.
+- A change of who may read a page is applied even when its text and version are the same: the
+  old chunks are deleted first, then the page is indexed again. Search results are cached under
+  the tenant and a fingerprint of the index, and not at all for a backend that has none.
+  `reconcile_index` reports `access_differs`.
+- A tenant's admin revokes a token id within that tenant only.
 - Threat model (`docs/threat-model.md`).
 
 ### Changed
@@ -158,6 +172,18 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Tokens without `iat`, with a lifetime over 24 hours or issued ahead of the clock are refused.
   Check the identity provider's token lifetime before upgrading. After a user is revoked, a new
   sign-in is accepted 30 seconds later, not at once.
+- **Rebuild the help-page index.** Chunks written before this release name no owner and are shown
+  to nobody. `scripts/ingest.py` now requires `--tenant` (`"*"` for shared pages), and a page
+  with no access list is refused: pass `--groups "*"` for pages everyone may read. The bundled
+  `data/kb_pages.json` states both. A pgvector table needs the new `tenant_id` and `acl`
+  columns (`PgVectorStore.ddl()`); an OpenSearch index needs the two new keyword fields.
+- A custom search backend must take `tenant` in `search()`, and a vector store `tenant` in
+  `query()` and `doc_index()`.
+- Workers refuse a queue message with no `run_by`, which only the new API sends: drain the
+  queue, or deploy the API first. A queued request runs for at most 15 minutes after it was
+  accepted, and never past its token.
+- An operator admin who revokes a token id for one tenant names it with `tenant_id`; without it
+  the id is revoked for every tenant, as before. Other admins revoke within their own tenant.
 - A kit agent's answer is now checked against its tool results. An answer that states something
   no record holds is rewritten once or replaced, with `blocked_by="evidence"`. An agent whose
   tools return third-party text should list those fields as `untrusted`.

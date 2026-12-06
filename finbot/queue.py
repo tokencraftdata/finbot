@@ -31,6 +31,18 @@ already had: the role is the less privileged of the two, groups and scopes the
 intersection. A principal naming another user is dead-lettered. A body without one
 keeps the session's stored access, unless require_principal is set (the worker sets it).
 
+That access was true when the request was accepted. It is checked again when the request
+runs, on every delivery, because a queue can hold a message for minutes:
+
+    run_by passed                         the request waited too long, or the token expired
+    token or user revoked                 the revocation list (security.Revocations)
+    account gone, group or scope removed  `current_access`, where a directory is connected
+
+A request that fails one of these is not run. It gets a fixed reply, committed like any
+turn, so the client stops waiting and a resend gets the same reply. If the revocation list
+or the directory cannot be read, the message stays on the queue and is tried again: a
+request is never run because the check could not be made.
+
 Only the text is masked at enqueue. Ids are left alone: an id that happens to look like a
 card number would otherwise be rewritten, and the caller would wait for an answer filed
 under a different id.
@@ -47,6 +59,7 @@ from dataclasses import dataclass, field
 
 from .pii import mask_pii
 from .runtime import Worker
+from .security import AuthError
 from .store import LeaseHeld, SessionExpired, StaleWrite
 from .tenancy import TenantViolation, tenant_scope
 
@@ -186,11 +199,21 @@ def narrowed(stored: dict, given: dict) -> dict:
     return {"role": role, "groups": groups, "scopes": scopes}
 
 
+class AccessUnknown(Exception):
+    """Whether the caller may still run this request could not be established."""
+
+
 class QueueConsumer:
     def __init__(self, source, worker: Worker, max_receives: int = 5,
-                 on_result: Callable[[dict, dict], None] | None = None, require_principal: bool = False):
+                 on_result: Callable[[dict, dict], None] | None = None, require_principal: bool = False,
+                 revocations=None, current_access: Callable[[str, str], dict | None] | None = None,
+                 clock: Callable[[], float] = time.time):
         self.source, self.worker, self.max_receives = source, worker, max_receives
         self.require_principal = require_principal
+        # revocations: security.Revocations, the list the API checks tokens against.
+        # current_access(tenant_id, subject): the user's access now, from a directory, as
+        # {"role", "groups", "scopes"}; None when the account is disabled or gone.
+        self.revocations, self.current_access, self.clock = revocations, current_access, clock
         self.on_result = on_result or (lambda body, result: None)  # e.g. push to a websocket / write to a table
         self.rng = random.Random()
         self.stats = ConsumerStats()
@@ -205,6 +228,28 @@ class QueueConsumer:
         for m in msgs:
             self._process(m)
         return len(msgs)
+
+    def _ended(self, b: dict, given: dict, owner: str) -> tuple[str, dict | None]:
+        """Why this request may no longer run ("" if it may), and the user's access as it is
+        now where a directory is connected. Raises AccessUnknown if that cannot be established."""
+        run_by = b.get("run_by")
+        if isinstance(run_by, (int, float)) and not isinstance(run_by, bool):
+            if self.clock() > run_by:
+                return "authorization_expired", None
+        elif self.require_principal:
+            return "authorization_expired", None      # no stated limit: not ours to run
+        try:
+            if self.revocations is not None:
+                self.revocations.check({"jti": given.get("jti"), "sub": owner, "tenant_id": b["tenant_id"],
+                                        "iat": given.get("iat")})
+            if self.current_access is None:
+                return "", None
+            now = self.current_access(b["tenant_id"], owner)
+        except AuthError:
+            return "revoked", None
+        except Exception as e:  # noqa: BLE001 - any failure to check is "unknown", never "allowed"
+            raise AccessUnknown(type(e).__name__) from e
+        return ("", now) if now is not None else ("account_disabled", None)
 
     def _process(self, m: Message) -> None:
         b = m.body
@@ -223,12 +268,30 @@ class QueueConsumer:
                 if isinstance(b.get("principal"), dict):
                     stored = self.worker.store.load(b["session_id"])[1].get("session", {})
                     principal = narrowed(stored, b["principal"])
+                    owner = stored.get("subject") or ""
+                    ended, now = self._ended(b, b["principal"], owner)
+                    if now is not None:           # never more than the user has today either
+                        principal = narrowed({"subject": owner, "role": principal["role"],
+                                              "user_groups": principal["groups"], "scopes": principal["scopes"]},
+                                             {**now, "subject": owner})
                 elif self.require_principal:
                     self.source.dead_letter(m, "no principal")
                     self.stats.dead_lettered += 1
                     return
-                r = self.worker.handle(b["session_id"], b["msg_id"], b["text"],   # handle() masks card data
-                                       principal=principal)
+                else:
+                    ended = ""
+                if ended:
+                    log.warning("queued request not run for session %s: %s", b.get("session_id"), ended)
+                    r = self.worker.refuse(b["session_id"], b["msg_id"], b["text"], ended)
+                else:
+                    r = self.worker.handle(b["session_id"], b["msg_id"], b["text"],   # handle() masks card data
+                                           principal=principal)
+        except AccessUnknown as e:
+            # Fail closed and keep the job: it runs once the check can be made again.
+            log.warning("queued request held for session %s: access check failed (%s)", b.get("session_id"), e)
+            self.source.retry_later(m, self._jitter(min(300, 10 * 2 ** m.receive_count)))
+            self.stats.retried += 1
+            return
         except PrincipalMismatch:
             log.warning("queue message refused: principal is not the owner of session %s", b.get("session_id"))
             self.source.dead_letter(m, "principal mismatch")
