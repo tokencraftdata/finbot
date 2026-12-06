@@ -19,7 +19,7 @@ Start with the one-page diagram, then read in the order that fits your question.
 | Crash recovery, the session store, hallucination control | [reliability.md](reliability.md) |
 | Adding a product area, and where the design does not fit | [domains.md](domains.md) |
 | Scaling to many agents and many tenants | [platform-design.md](platform-design.md) |
-| Building another agent on the same controls; the two security agents | [agent-sdk.md](agent-sdk.md) |
+| Building another agent on the same controls; agents as a service, agents asking each other, the tool sandbox | [agent-sdk.md](agent-sdk.md) |
 | Assets, attackers, trust boundaries and the control for each threat | [threat-model.md](threat-model.md) |
 | The two papers and what each one claims | [papers/README.md](papers/README.md) |
 | The design and its evaluation as a paper (KDD 2027) | [papers/kdd-2027/paper/main.tex](papers/kdd-2027/paper/main.tex) |
@@ -29,7 +29,7 @@ Start with the one-page diagram, then read in the order that fits your question.
 | What changed in each version | [../CHANGELOG.md](../CHANGELOG.md) |
 
 Diagrams (SVG and 2x PNG, drawn by `diagrams/make.py`): the whole system, the turn pipeline,
-the hallucination gate, a domain plug-in, and the security layers.
+the hallucination gate, a domain plug-in, the security layers, and the agents as a service.
 
 The evidence inspector runs offline with a scripted model and synthetic data. Core
 live-model evaluation artifacts are available in `results/live_*`; they do not establish

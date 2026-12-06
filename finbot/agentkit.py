@@ -34,6 +34,7 @@ the kit: it is specific to answering customers about financial records.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import time
@@ -55,6 +56,7 @@ NAME = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 SCOPE = re.compile(r"^[a-z][a-z0-9_]{1,31}:(read|write)$")
 ENVELOPE = {"found", "not_found", "error", "refused"}      # the statuses a tool result may carry
 MAX_RESULT_CHARS = 20_000
+MAX_CHAIN = 3                    # agents one request may pass through
 
 REFUSED_INPUT = "I can't help with that request."
 NO_ACCESS = "Your account has no access to this assistant."
@@ -63,6 +65,8 @@ LOCKED = "This session has been stopped after repeated refused requests. Please 
 OVER_BUDGET = "I could not finish this within the limits for one request. Please ask a narrower question."
 WITHHELD = "I can't share that."
 NO_ANSWER = "I could not produce an answer for that."
+PARTIAL = ("A change was made, but I could not finish my answer. Check the record before asking for the "
+           "change again.")
 RULES = (
     "- Use only the tools you are given. State facts only from tool results in this conversation.\n"
     "- If a tool returns not_found, refused or error, say so plainly; do not guess.\n"
@@ -84,6 +88,12 @@ class Caller:
     agent: str
     scopes: frozenset[str]
     via: tuple[str, ...] = ()          # agents this request passed through before this one
+    token_scopes: tuple[str, ...] = () # what the caller's token carried, kept so that another agent
+    token_id: str = ""                 # asked on their behalf sees the same person, no wider
+
+    def principal(self) -> Principal:
+        return Principal(self.subject, self.tenant_id, self.role, scopes=self.token_scopes,
+                         token_id=self.token_id)
 
 
 @dataclass(frozen=True)
@@ -173,9 +183,28 @@ class AgentSession:
     history: list = field(default_factory=list)
     denials: int = 0
     turns: int = 0
-    token_id: str = ""                 # the token that opened it (jti), for revocation
     created: float = 0.0
     last_used: float = 0.0
+
+    def dump(self) -> dict:
+        """Plain JSON for the session store. The history already holds only masked, screened text."""
+        c = self.caller
+        return {"kind": "agentkit", "agent": c.agent, "history": self.history, "denials": self.denials,
+                "turns": self.turns, "created": self.created, "last_used": self.last_used,
+                "caller": {"tenant_id": c.tenant_id, "subject": c.subject, "role": c.role,
+                           "session_id": c.session_id, "scopes": sorted(c.scopes), "via": list(c.via),
+                           "token_scopes": list(c.token_scopes), "token_id": c.token_id}}
+
+    @staticmethod
+    def load(d: dict) -> AgentSession:
+        c = d["caller"]
+        caller = Caller(c["tenant_id"], c["subject"], c["role"], c["session_id"], d["agent"],
+                        frozenset(c["scopes"]), tuple(c["via"]), tuple(c["token_scopes"]), c["token_id"])
+        return AgentSession(caller, d["history"], d["denials"], d["turns"], d["created"], d["last_used"])
+
+
+class _Interrupted(Exception):
+    """The caller's `before_step` stopped the turn (the session's lease was lost, for example)."""
 
 
 @dataclass
@@ -185,6 +214,7 @@ class AgentTurn:
     reasons: list[str] = field(default_factory=list)
     tools_called: list[dict] = field(default_factory=list)   # {"name", "status"}; no arguments, no data
     steps: int = 0
+    changed: bool = False              # a write tool ran this turn: the turn must not be run again
 
 
 def _block(b: Any, key: str, default: Any = None) -> Any:
@@ -225,10 +255,10 @@ class Agent:
             raise ValueError("a session needs a named caller: no anonymous or shared identity")
         now = self.clock()
         return AgentSession(Caller(who.tenant_id, who.subject, who.role, f"{who.tenant_id}.{uuid.uuid4()}",
-                                   self.spec.name, scopes, tuple(via)), token_id=who.token_id,
+                                   self.spec.name, scopes, tuple(via), tuple(who.scopes), who.token_id),
                             created=now, last_used=now)
 
-    def _identity_problem(self, session: AgentSession, who: Principal) -> str | None:
+    def identity_problem(self, session: AgentSession, who: Principal) -> str | None:
         """Why this caller may not continue this session, or None. The session was opened by one
         person with one role; the token presented now must still be that person, may not carry
         more than the session was opened with, and must not have been revoked since."""
@@ -256,15 +286,18 @@ class Agent:
 
     # ------------------------------------------------------------------ one turn
 
-    def ask(self, session: AgentSession, user_text: str, who: Principal) -> AgentTurn:
-        """One turn. `who` is the caller verified for THIS request, not remembered from the first."""
+    def ask(self, session: AgentSession, user_text: str, who: Principal,
+            before_step: Callable[[], None] | None = None) -> AgentTurn:
+        """One turn. `who` is the caller verified for THIS request, not remembered from the first.
+        `before_step` runs before each model call; whatever it raises ends the turn and is raised
+        here with the turn undone. A service uses it to keep its hold on a stored session."""
         t0, caller = self.clock(), session.caller
-        problem = self._identity_problem(session, who)
+        problem = self.identity_problem(session, who)
         if problem:
             self._event(caller, "authz", "high", "deny", [problem])
             turn = AgentTurn(SIGN_IN_AGAIN, "identity", [problem])
         else:
-            turn = self._ask(session, user_text, who)
+            turn = self._ask(session, user_text, who, before_step)
             session.last_used = self.clock()
         session.turns += 1
         auditlog.write(self.audit_path, "agent_turn", {
@@ -274,7 +307,8 @@ class Agent:
             "tools": turn.tools_called, "ms": int((self.clock() - t0) * 1000)})
         return turn
 
-    def _ask(self, session: AgentSession, user_text: str, who: Principal) -> AgentTurn:
+    def _ask(self, session: AgentSession, user_text: str, who: Principal,
+             before_step: Callable[[], None] | None = None) -> AgentTurn:
         caller = session.caller
         if session.denials >= self.spec.max_denials:
             return AgentTurn(LOCKED, "locked", ["denials"])
@@ -293,21 +327,35 @@ class Agent:
 
         tools = self.visible_tools(caller)
         nonce = ToolResultScreen.new_nonce()
-        before = len(session.history)
         self._trim(session)
+        before = len(session.history)                  # after trimming: this is where the turn starts
         session.history.append({"role": "user", "content": text})
         turn = AgentTurn("")
         try:
-            return self._loop(session, turn, tools, nonce, who)
+            return self._loop(session, turn, tools, nonce, who, before_step)
+        except _Interrupted as stop:
+            del session.history[before:]
+            raise stop.__cause__ from None  # type: ignore[misc]
         except Exception as e:  # noqa: BLE001 - the model or a dependency failed: undo the turn
-            del session.history[min(before, len(session.history)):]
+            del session.history[before:]
+            if turn.changed:
+                # A change was already made. Undoing the turn would let a resend make it again, so
+                # the turn is kept, with a fixed answer in place of the one that was never written.
+                session.history += [{"role": "user", "content": text}, {"role": "assistant", "content": PARTIAL}]
+                turn.answer, turn.blocked_by, turn.reasons = PARTIAL, "partial", [type(e).__name__]
+                return turn
             return AgentTurn("The assistant is unavailable right now. Please try again shortly.", "unavailable",
                              [type(e).__name__], turn.tools_called, turn.steps)
 
     def _loop(self, session: AgentSession, turn: AgentTurn, tools: list[dict], nonce: str,
-              who: Principal) -> AgentTurn:
+              who: Principal, before_step: Callable[[], None] | None = None) -> AgentTurn:
         caller = session.caller
         for _ in range(self.spec.max_steps):
+            if before_step is not None:
+                try:
+                    before_step()
+                except Exception as e:
+                    raise _Interrupted from e
             turn.steps += 1
             resp = self.llm.create(self.system, session.history, tools)
             blocks = list(_block(resp, "content", []) or [])
@@ -332,7 +380,10 @@ class Agent:
                 if len(turn.tools_called) >= self.spec.max_calls:
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
                 else:
-                    env = self._call(session, grant, str(_block(c, "name", "")), _block(c, "input", None))
+                    name = str(_block(c, "name", ""))
+                    env = self._call(session, grant, name, _block(c, "input", None))
+                    # "refused" is the only status that says the handler changed nothing
+                    turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
                     turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
                 results.append({"type": "tool_result", "tool_use_id": _block(c, "id", ""),
                                 "content": ToolResultScreen.wrap(env, nonce)})
@@ -483,6 +534,47 @@ class Platform:
         self.agents[spec.name] = agent
         return agent
 
+    def link(self, source: str, target: str, roles: Iterable[str], max_question_chars: int = 500) -> None:
+        """Let agent `source` ask agent `target` a question while it works, for callers in `roles`.
+        The source gets a tool `ask_<target>` under the scope `<target>:read`. The question runs on
+        the target as the same person, under the target's own role table, with the chain of agents
+        in the grant, and with the target's read scopes only: a question never changes anything on
+        the target. The reply comes back as tool data, screened like any other. A chain cannot
+        revisit an agent, so two linked agents cannot call each other in a loop."""
+        src, dst = self.agents[source], self.agents[target]
+        if source == target:
+            raise SpecError("an agent cannot be linked to itself")
+        scope, name = f"{target}:read", f"ask_{target}"
+
+        def ask(caller: Caller, args: dict) -> dict:
+            if (target == caller.agent or target in caller.via or len(caller.via) >= MAX_CHAIN
+                    or len(args["question"]) > max_question_chars):
+                return {"status": "refused", "source": target}
+            who = caller.principal()
+            asked = dst.new_session(who, via=(caller.agent, *caller.via))
+            # A question is a read. Whatever the person may change on the target, an agent asking
+            # on their behalf may not: text in a tool result could otherwise steer a change there.
+            asked.caller = dataclasses.replace(asked.caller, scopes=frozenset(
+                s for s in asked.caller.scopes if s.endswith(":read")))
+            turn = dst.ask(asked, args["question"], who)
+            if turn.blocked_by in ("no_access", "identity", "locked"):
+                return {"status": "refused", "source": target}
+            if turn.blocked_by:
+                return {"status": "error", "source": target}
+            sentences = [p.strip() for p in re.split(r"(?<=[.!?])\s+", turn.answer) if p.strip()]
+            return {"status": "found", "source": target, "data": {"agent": target, "answer": sentences}}
+
+        tool = Tool(name, f"Ask the {target} agent a question. {dst.spec.instructions.split('.')[0]}.",
+                    {"type": "object", "additionalProperties": False, "required": ["question"],
+                     "properties": {"question": {"type": "string", "maxLength": max_question_chars}}},
+                    scope, ask)
+        unknown = sorted(set(roles) - set(src.spec.roles))
+        if unknown:
+            raise SpecError(f"role(s) {unknown} do not exist on agent {source}")
+        new_roles = {r: (frozenset({*s, scope}) if r in set(roles) else s) for r, s in src.spec.roles.items()}
+        src.spec = dataclasses.replace(src.spec, tools=(*src.spec.tools, tool), roles=new_roles)
+        src.tools[name] = tool
+
     def hand_off(self, source: AgentSession, to: str, who: Principal) -> AgentSession:
         """A session on agent `to` for the same person. It gets what that person's role allows on
         the target agent and nothing more; the chain of agents is recorded in the grant."""
@@ -493,6 +585,6 @@ class Platform:
         if (who.tenant_id, who.subject, who.role) != (source.caller.tenant_id, source.caller.subject,
                                                       source.caller.role):
             raise PermissionError("a hand-off keeps the same person, tenant and role")
-        if self.agents[source.caller.agent]._identity_problem(source, who):
+        if self.agents[source.caller.agent].identity_problem(source, who):
             raise PermissionError("the source session is no longer valid for this caller")
         return self.agents[to].new_session(who, via=(source.caller.agent, *source.caller.via))

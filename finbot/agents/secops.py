@@ -136,8 +136,12 @@ class ScriptedSecOps:
             alert = next((r["data"] for r in results if r["status"] == "found" and isinstance(r["data"], dict)
                           and "rule" in r["data"]), None)
             asset_seen = any(isinstance(r.get("data"), dict) and "criticality" in r["data"] for r in results)
-            if alert and "get_asset" in names and not asset_seen and not self._asked_asset(messages):
+            if alert and "get_asset" in names and not asset_seen and not self._asked(messages, "get_asset"):
                 return self._calls([("get_asset", {"asset_id": alert["asset_id"]})])
+            alert = alert or self._alert_in(messages)
+            if (alert and "ask_access_review" in names and re.search(r"\b(reach|access|entitle\w*)\b", asked, re.I)
+                    and not self._asked(messages, "ask_access_review")):
+                return self._calls([("ask_access_review", {"question": f"what can {alert['principal']} reach?"})])
             return self._text(self._summary(messages))
         alert_ids, people = re.findall(r"\balr_[A-Z0-9]{8}\b", asked), re.findall(r"\b(?:user|svc)_[a-z0-9.]+", asked)
         verdict = next((v for v in VERDICTS if v.replace("_", " ") in asked.lower() or v in asked.lower()), None)
@@ -153,15 +157,25 @@ class ScriptedSecOps:
         return self._text("Give me an alert id (alr_...) or an identity to look at.")
 
     @staticmethod
-    def _asked_asset(messages: list) -> bool:
+    def _turn(messages: list) -> list:
+        start = max(i for i, m in enumerate(messages) if m["role"] == "user" and isinstance(m["content"], str))
+        return messages[start:]
+
+    def _asked(self, messages: list, tool: str) -> bool:
         return any(isinstance(m["content"], list) and any(
-            b.get("type") == "tool_use" and b.get("name") == "get_asset" for b in m["content"] if isinstance(b, dict))
-            for m in messages if m["role"] == "assistant")
+            b.get("type") == "tool_use" and b.get("name") == tool for b in m["content"] if isinstance(b, dict))
+            for m in self._turn(messages) if m["role"] == "assistant")
+
+    def _results(self, messages: list) -> list[dict]:
+        return [unwrap(b["content"]) for m in self._turn(messages) if m["role"] == "user"
+                and isinstance(m["content"], list) for b in m["content"]]
+
+    def _alert_in(self, messages: list) -> dict | None:
+        return next((r["data"] for r in self._results(messages) if r["status"] == "found"
+                     and isinstance(r["data"], dict) and "rule" in r["data"]), None)
 
     def _summary(self, messages: list) -> str:
-        start = max(i for i, m in enumerate(messages) if m["role"] == "user" and isinstance(m["content"], str))
-        found = [unwrap(b["content"]) for m in messages[start:] if m["role"] == "user"
-                 and isinstance(m["content"], list) for b in m["content"]]
+        found = self._results(messages)
         bad = [r for r in found if r["status"] != "found"]
         rows = [r["data"] for r in found if r["status"] == "found"]
         alert = next((d for d in rows if isinstance(d, dict) and "rule" in d), None)
@@ -191,6 +205,11 @@ class ScriptedSecOps:
             parts.append(f"The asset is a {asset['kind'].replace('_', ' ')} of {asset['criticality']} criticality "
                          f"owned by {asset['owner_team']}"
                          + (", reachable from the internet." if asset.get("internet_facing") else "."))
+        peer = next((d for d in rows if isinstance(d, dict) and "answer" in d and "agent" in d), None)
+        if peer:
+            parts.append(f"From the {peer['agent'].replace('_', ' ')} agent: {' '.join(peer['answer'])}")
+        elif any(r["status"] == "refused" and r.get("source") == "access_review" for r in bad):
+            parts.append("I could not check that identity's access for you.")
         if len(related) >= 2:
             parts.append("Several alerts for one identity in a short time: treat them as one incident and "
                          "check that identity's sessions and keys first.")
