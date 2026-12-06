@@ -19,6 +19,7 @@ from __future__ import annotations
 from ..registry import Registry
 from .chunkers import ClaudeContextualizer, HeadingChunker
 from .embedders import BedrockEmbedder, HashingEmbedder
+from .holds import Holds, MemoryHolds
 from .pipeline import IngestionPipeline, IngestReport
 from .retrieval import BedrockKnowledgeBase, VectorKnowledge
 from .sources import LocalSource, S3Source, SharePointSource, WebSource
@@ -88,4 +89,4 @@ __all__ = ["IngestionPipeline", "IngestReport", "HeadingChunker", "ClaudeContext
            "HashingEmbedder", "VectorKnowledge", "BedrockKnowledgeBase", "LocalSource",
            "S3Source", "SharePointSource", "WebSource", "LocalVectorStore", "OpenSearchVectorStore",
            "PgVectorStore", "ChromaVectorStore", "SOURCES", "VECTOR_STORES", "INGEST_EMBEDDERS",
-           "source_from", "store_from", "embedder_from"]
+           "source_from", "store_from", "embedder_from", "Holds", "MemoryHolds"]

@@ -190,7 +190,26 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   removed when it ends (`sandbox.Scratch`). Calls at the same moment in one pod are still not
   separated. Tests: `tests/test_tool_runner.py`.
 
+- From a review of PR 70. A turn stops when its authorization ends while it runs, not only
+  when it is revoked: the token's end (plus the clock leeway) and the queued request's limit
+  are checked before each model call, each tool call and the commit, for queued and inline
+  turns. An OpenSearch bulk delete that was refused, throttled or failed for some ids now
+  raises. A page whose old access could not be removed, or whose removal has not reached
+  searches, is put on hold in the shared store and left out of every search until a later run
+  confirms it (`finbot/ingestion/holds.py`, `scripts/ingest.py --holds store`); a page removed at
+  the source goes the same way. The worker process connects a directory through
+  `FINBOT_DIRECTORY` and says at start when none is connected.
+
 ### Upgrade notes
+- `scripts/ingest.py` exits non-zero when access could not be removed from a page and no hold
+  was placed. Run it with `--holds store`; the job then needs read and write access to the
+  session store's control values. With the vector knowledge provider, searches read the holds
+  on every query and are no longer cached.
+- Set `FINBOT_DIRECTORY=package.module:factory` on workers to check a person's current groups
+  and role while a request runs, and `FINBOT_REQUIRE_DIRECTORY=1` to refuse to start without it.
+  Without a directory, disable or regroup a person by revoking them (`POST /v1/admin/revoke`).
+- A queued request may now run until its token's `exp` plus 30 seconds, as the API accepts it,
+  and is stopped at that point even mid-turn.
 - A tool pod does not start without `FINBOT_TOOL_TENANTS`: list the tenants it serves, or `"*"`
   for a tool trusted with all of them. `deploy/k8s/tool-runner.yaml` sets it, with
   `FINBOT_TOOL_SCRATCH=/tmp` and `FINBOT_TOOL_SWEEP=/dev/shm`; a scratch folder must be the

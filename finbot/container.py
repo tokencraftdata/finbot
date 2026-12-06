@@ -19,6 +19,7 @@ Each component is built lazily, once (singleton per container):
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
 from functools import cached_property
 from typing import Any
@@ -67,9 +68,12 @@ class Container:
             from .knowledge import Index
             s = self.settings
             if s.kb_provider == "vector":
-                from .ingestion import VectorKnowledge, embedder_from, store_from
+                from .ingestion import Holds, VectorKnowledge, embedder_from, store_from
+                # Pages whose old access is still being removed are withheld through the shared
+                # store, where the ingestion job marks them (ingestion/holds.py).
                 return VectorKnowledge(store_from(s.vector_store, region=s.aws_region),
-                                       embedder_from(s.vector_embedder, region=s.aws_region))
+                                       embedder_from(s.vector_embedder, region=s.aws_region),
+                                       holds=Holds(self.store))
             if s.kb_provider == "bedrock_kb":
                 from .ingestion import BedrockKnowledgeBase
                 return BedrockKnowledgeBase(s.bedrock_kb_id, s.aws_region)
@@ -280,7 +284,7 @@ class Container:
         def build():
             s = self.settings
             if s.dispatch == "inline":
-                return InlineDispatcher(self.worker, self.revocations)
+                return InlineDispatcher(self.worker, self.revocations, self.clock or time.time)
             if s.dispatch != "queue":
                 raise ValueError(f"unknown FINBOT_DISPATCH {s.dispatch!r} (known: inline, queue)")
             if not s.queue_url:

@@ -28,7 +28,7 @@ spec:
               # Help pages shared with every tenant ("*"), readable by every group unless an
               # object's access-groups metadata names some. A tenant's own documents get a
               # job of their own, with --tenant <tenant id> and that tenant's prefix.
-              command: ["python", "scripts/ingest.py", "--tenant", "*", "--groups", "*",
+              command: ["python", "scripts/ingest.py", "--holds", "store", "--tenant", "*", "--groups", "*",
                         "--source", "s3:REPLACE_ME-help-docs/",
                         "--store", "opensearch:https://REPLACE_ME.us-east-1.aoss.amazonaws.com/finbot-kb",
                         "--embed", "bedrock:amazon.titan-embed-text-v2:0@1024"]
@@ -73,7 +73,7 @@ spec:
           containers:
             - name: ingest
               image: REGISTRY/finbot:VERSION
-              command: ["python", "scripts/ingest.py", "--full-sync", "--tenant", "*", "--groups", "*",
+              command: ["python", "scripts/ingest.py", "--holds", "store", "--full-sync", "--tenant", "*", "--groups", "*",
                         "--source", "s3:REPLACE_ME-help-docs/",
                         "--store", "opensearch:https://REPLACE_ME.us-east-1.aoss.amazonaws.com/finbot-kb",
                         "--embed", "bedrock:amazon.titan-embed-text-v2:0@1024"]

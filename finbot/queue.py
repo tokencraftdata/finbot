@@ -262,8 +262,11 @@ class QueueConsumer:
 
     def _still_allowed(self, b: dict, given: dict, owner: str, using: dict) -> Callable[[], str]:
         """The check a running turn makes before each model call, tool call and its commit:
-        the same as before it started, plus that the access it runs with has not been cut."""
+        the same as before it started, plus that the access it runs with has not been cut.
+        `run_by` is the end of what the caller's token allows, so a turn does not outlive it."""
         def allowed() -> str:
+            if self._waited_too_long(b):
+                return "authorization_expired"
             ended, now = self._ended(b, given, owner)
             if ended or now is None:
                 return ended

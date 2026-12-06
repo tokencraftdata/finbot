@@ -28,12 +28,15 @@ Model-written answers are never a source: the human review queue
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 
 from ..guardrails import INJECTION
 from ..knowledge import Chunk, acl_of
 from ..pii import mask_pii
+
+log = logging.getLogger("finbot.ingest")
 
 
 @dataclass
@@ -47,15 +50,18 @@ class IngestReport:
     masked_pii: int = 0
     access_changed: int = 0                           # re-indexed because who may read it changed
     still_readable: list = field(default_factory=list)   # doc ids whose old access could not be removed
+    withheld: list = field(default_factory=list)      # doc ids kept out of every search until cleanup is confirmed
     seconds: float = 0.0
 
 
 class IngestionPipeline:
-    def __init__(self, source, chunker, embedder, store, batch_size: int = 32, *, tenant_id: str):
+    def __init__(self, source, chunker, embedder, store, batch_size: int = 32, *, tenant_id: str, holds=None):
+        """`holds` (holds.Holds): where a page is marked "not to be found" while its old access
+        is being removed. Without it, a failed removal is reported and the page stays readable."""
         if not tenant_id:
             raise ValueError('an ingestion run needs an owner: a tenant id, or "*" for shared pages')
         self.source, self.chunker, self.embedder, self.store = source, chunker, embedder, store
-        self.batch_size, self.tenant_id = batch_size, tenant_id
+        self.batch_size, self.tenant_id, self.holds = batch_size, tenant_id, holds
 
     def screen(self, doc: dict) -> str | None:
         """Reason to quarantine, or None. Retrieved text is untrusted input to the model."""
@@ -65,15 +71,48 @@ class IngestionPipeline:
         return None
 
     def _pull(self, have: dict, doc_id: str, rep: IngestReport) -> None:
-        """Remove a document's indexed chunks because they must no longer be read. If the store
-        refuses, say so in the report: the page is still readable as it was."""
+        """Remove a document's indexed chunks because they must no longer be read.
+
+        With holds, the page is first withheld from every search, and stays so until the store
+        has removed the chunks and none can still be found: a delete that fails, half happens
+        or has not reached searches yet leaves it withheld (`rep.withheld`), not readable.
+        Without holds, or if the hold itself could not be placed, the page is still readable
+        as it was, and the report says so (`rep.still_readable`)."""
         if not have:
             return
+        held = False
+        if self.holds is not None:
+            try:
+                self.holds.place(self.tenant_id, doc_id, have["ids"], have.get("acl"))
+                held = True
+            except Exception as e:  # noqa: BLE001 - go on to the delete; the report says which protection held
+                log.error("could not withhold %s before removing its access: %s", doc_id, type(e).__name__)
+        unsure = rep.withheld if held else rep.still_readable
         try:
             self.store.delete_ids(have["ids"])
+            lingering = getattr(self.store, "lingering", None)
+            found = bool(lingering(have["ids"], have.get("acl"))) if lingering else False
         except Exception:
-            rep.still_readable.append(doc_id)
+            unsure.append(doc_id)
             raise
+        if found:                                  # deleted, but searches have not caught up
+            unsure.append(doc_id)
+        elif held:
+            self.holds.lift(self.tenant_id, doc_id)
+
+    def _finish_holds(self, rep: IngestReport) -> None:
+        """Holds an earlier run left: try the removal again, and lift what is now clean."""
+        if self.holds is None:
+            return
+        lingering = getattr(self.store, "lingering", None)
+        for doc_id, hold in self.holds.held(self.tenant_id).items():
+            try:
+                if lingering and not lingering(hold["ids"], hold.get("acl")):
+                    self.holds.lift(self.tenant_id, doc_id)    # the earlier delete has reached searches
+                    continue
+                self._pull(hold, doc_id, rep)
+            except Exception as e:  # noqa: BLE001 - it stays withheld; the next run tries again
+                rep.failed.append((doc_id, f"{type(e).__name__}: {e}"[:200]))
 
     def to_record(self, doc: dict, c: Chunk, vector: list[float]) -> dict:
         return {"id": c.id, "doc_id": doc["page_id"], "tenant_id": self.tenant_id,
@@ -84,6 +123,7 @@ class IngestionPipeline:
 
     def run(self, full_sync: bool = False) -> IngestReport:
         t0, rep = time.time(), IngestReport()
+        self._finish_holds(rep)                    # before reading the index: this may remove chunks
         existing = self.store.doc_index(self.tenant_id)
         seen: set[str] = set()
         for doc in self.source.documents():
@@ -141,7 +181,10 @@ class IngestionPipeline:
         if full_sync:
             for doc_id, info in existing.items():
                 if doc_id not in seen:
-                    self.store.delete_ids(info["ids"])
-                    rep.deleted_docs += 1
+                    try:
+                        self._pull(info, doc_id, rep)      # a page that is gone must stop being read
+                        rep.deleted_docs += 1
+                    except Exception as e:  # noqa: BLE001 - reported; the other pages still go
+                        rep.failed.append((doc_id, f"{type(e).__name__}: {e}"[:200]))
         rep.seconds = round(time.time() - t0, 2)
         return rep

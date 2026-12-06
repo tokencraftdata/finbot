@@ -261,6 +261,49 @@ class AccessWhileItRuns(Queued):
         self.in_model = lambda resp: resp.stop_reason != "tool_use" and self.revoke()
         self.refused(self.run_one())
 
+    def short_lived(self, ttl_s=1):
+        self.token = self.api.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"}, ttl_s=ttl_s)
+        self.sid = self.api.service.start(self.token)
+
+    def expire(self, *_):
+        self.in_model = self.in_tool = None
+        self.clock.t += 32                         # past the token's end and the clock leeway
+
+    def test_a_token_that_runs_out_while_the_model_writes_stops_the_turn_before_any_tool(self):
+        self.short_lived()
+        self.in_model = self.expire
+        self.refused(self.run_one(), "authorization_expired")
+        self.assertEqual(self.tools, [])
+
+    def test_a_token_that_runs_out_between_tools_stops_the_turn_there(self):
+        self.short_lived()
+        self.in_tool = self.expire
+        self.refused(self.run_one(), "authorization_expired")
+        self.assertEqual(len(self.tools), 1)
+
+    def test_a_token_that_runs_out_before_the_commit_keeps_the_answer_back(self):
+        self.short_lived()
+        self.in_model = lambda resp: resp.stop_reason != "tool_use" and self.expire()
+        self.refused(self.run_one(), "authorization_expired")
+
+    def test_a_turn_does_not_outlive_the_time_a_queued_request_may_run(self):
+        self.dispatch.run_within_s = 60            # a long token; the request's own limit ends first
+        self.in_model = lambda resp: setattr(self.clock, "t", self.clock.t + 61)
+        self.refused(self.run_one(), "authorization_expired")
+        self.assertEqual(self.tools, [])
+
+    def test_a_turn_that_ends_inside_the_clock_leeway_is_answered(self):
+        self.short_lived()
+        self.in_model = lambda resp: setattr(self.clock, "t", self.clock.t + 5)
+        self.assertIn("declined", self.run_one()["answer"])
+
+    def test_a_person_revoked_while_it_runs_stops_it(self):
+        """With no directory connected, this is how a disabled account or a removed group
+        reaches a running turn: whatever handles the event revokes the person."""
+        self.in_model = lambda resp: self.workers.revocations.revoke_subject("u1", "m_100")
+        self.refused(self.run_one())
+        self.assertEqual(self.tools, [])
+
     def test_a_group_removed_while_it_runs_stops_it(self):
         now = {"role": "customer", "groups": [], "scopes": None}
         self.consumer.current_access = lambda tenant, subject: now
@@ -335,6 +378,44 @@ class InlineMode(unittest.TestCase):
         r = c.service.send(token, sid, "msg-0001", f"why did {DECLINED} fail?")
         self.assertEqual((r["answer"], r["blocked_by"], r["tools"]), (replies.SIGN_IN_AGAIN, "identity", []))
 
+    def expiring(self, when):
+        """One inline turn with a one-second token; `when(response)` says at which model reply
+        the clock jumps past the token's end and the leeway. Returns (reply, tools run)."""
+        clock = Clock()
+        c = container(clock)
+        self.addCleanup(c.close)
+        token = c.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"}, ttl_s=1)
+        sid = c.service.start(token)
+        engine, tools = c.chatbot.engine(), []
+        create, runner = engine.create, c.toolbox._runner
+
+        def model(*a, **k):
+            resp = create(*a, **k)
+            if when(resp):
+                clock.t += 32
+            return resp
+
+        def recording(session):
+            run = runner(session)
+            return lambda name, args: (tools.append(name), run(name, args))[1]
+        engine.create, c.toolbox._runner = model, recording
+        return c.service.send(token, sid, "msg-0001", f"why did {DECLINED} fail?"), tools
+
+    def test_a_token_that_runs_out_while_the_turn_runs_stops_it(self):
+        for at, when in (("during generation", lambda resp: True),
+                         ("before the commit", lambda resp: resp.stop_reason != "tool_use")):
+            with self.subTest(at):
+                r, tools = self.expiring(when)
+                self.assertEqual((r["answer"], r["blocked_by"], r["reasons"]),
+                                 (replies.SIGN_IN_AGAIN, "identity", ["authorization_expired"]))
+                if at == "during generation":
+                    self.assertEqual(tools, [])
+
+    def test_a_token_with_time_left_is_answered(self):
+        r, tools = self.expiring(lambda resp: False)
+        self.assertIn("declined", r["answer"])
+        self.assertTrue(tools)
+
     def test_the_turn_runs_with_the_access_in_the_token(self):
         c = container(Clock())
         self.addCleanup(c.close)
@@ -354,6 +435,31 @@ class Wiring(unittest.TestCase):
         self.addCleanup(c.close)
         with self.assertRaises(ValueError):
             _ = c.dispatcher
+
+    def worker_consumer(self, env):
+        from finbot.worker_main import consumer_factory
+        c = container(Clock())
+        self.addCleanup(c.close)
+        return consumer_factory(c.worker, c.revocations, 5, env)(InMemoryQueue()), c
+
+    def test_the_worker_process_asks_the_directory_it_is_given(self):
+        consumer, c = self.worker_consumer({"FINBOT_DIRECTORY": "directory_stub:connect"})
+        self.assertEqual(consumer.current_access("m_100", "a1"),
+                         {"role": "support", "groups": ["risk"], "scopes": None})
+        self.assertIsNone(consumer.current_access("m_100", "gone"))         # a disabled account runs nothing
+        self.assertIs(consumer.revocations, c.revocations)
+        self.assertTrue(consumer.require_principal)
+
+    def test_without_a_directory_the_worker_says_what_is_not_checked_or_refuses_to_start(self):
+        with self.assertLogs("finbot.worker", "WARNING") as seen:
+            consumer, c = self.worker_consumer({})
+        self.assertIn("no directory connected", "\n".join(seen.output))
+        self.assertIsNone(consumer.current_access)
+        self.assertIs(consumer.revocations, c.revocations)                 # revoking the person still stops them
+        for env in ({"FINBOT_REQUIRE_DIRECTORY": "1"}, {"FINBOT_DIRECTORY": "os:system; rm"},
+                    {"FINBOT_DIRECTORY": "directory_stub"}, {"FINBOT_DIRECTORY": "directory_stub:broken"}):
+            with self.assertRaises(ValueError):
+                self.worker_consumer(env)
 
     def test_inline_is_the_default(self):
         c = container(Clock())
