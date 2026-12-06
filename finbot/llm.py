@@ -140,6 +140,16 @@ class OpenAICompatLLM:
         self.temperature = temperature if temperature is not None else (float(t) if t else None)
         self.timeout_s, self.max_tokens = timeout_s, max_tokens
         self.transport = transport or self._post
+        self.response_format: dict | None = None
+
+    @classmethod
+    def local_structured(cls, model: str, schema: dict, *, max_tokens: int, timeout_s: float):
+        """Constrain a tool-free local model to a JSON schema. Never forward a hosted API key."""
+        client = cls(model, base_url="http://127.0.0.1:11434/v1", temperature=0,
+                     max_tokens=max_tokens, timeout_s=timeout_s)
+        client.api_key = ""
+        client.response_format = {"type": "json_schema", "json_schema": {"name": "result", "schema": schema}}
+        return client
 
     def _post(self, url: str, body: dict, headers: dict) -> dict:
         import json
@@ -207,6 +217,8 @@ class OpenAICompatLLM:
 
     def create(self, system: str, messages: list, tools: list[dict]):
         body: dict = {"model": self.model, "messages": self.to_openai(system, messages), "max_tokens": self.max_tokens}
+        if self.response_format:
+            body["response_format"] = self.response_format
         if self.temperature is not None:
             body["temperature"] = self.temperature
         if tools:

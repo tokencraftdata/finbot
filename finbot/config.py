@@ -27,6 +27,11 @@ class Settings:
     guardrail_id: str = field(default_factory=lambda: _env("FINBOT_GUARDRAIL_ID"))
     guardrail_version: str = field(default_factory=lambda: _env("FINBOT_GUARDRAIL_VERSION", "DRAFT"))
 
+    # Research comparison: off | top (best interpretation) | all (every plausible reading).
+    return_readings: str = field(default_factory=lambda: _env("FINBOT_RETURN_READINGS", "off"))
+
+    return_readings_model: str = field(default_factory=lambda: _env("FINBOT_RETURN_READINGS_MODEL"))
+
     # Optional paid semantic check inside the repair/fallback gate. Dedicated
     # grounding-only guardrail, pinned published version; default needs no AWS.
     semantic_verification: str = field(default_factory=lambda: _env("FINBOT_SEMANTIC_VERIFICATION", "off"))
@@ -158,6 +163,8 @@ class Settings:
     recap_requests: int = 8   # user requests carried into a fresh thread (each cut to 200 characters)
 
     def __post_init__(self) -> None:
+        if self.return_readings not in {"off", "top", "all"}:
+            raise ValueError("FINBOT_RETURN_READINGS must be off, top or all")
         from .context import ContextBudget
         ContextBudget(self.context_window_tokens, self.context_output_reserve_tokens, self.context_margin_tokens)
         if self.store_provider == "dynamodb" and self.auth_mode == "jwks" and not self.tenant_role_arn:

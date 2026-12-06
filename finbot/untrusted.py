@@ -196,7 +196,20 @@ class ToolResultScreen:
         rep = ScreenReport()
         data = env["data"]
         if tool == "get_transaction" and isinstance(data, dict):
+            hold = data.get("authorization_hold")
             data = {k: v for k, v in data.items() if k in TXN_FIELDS}
+            if isinstance(hold, dict):
+                from .domains.base import CURRENCY, WORD
+                # Only scalar ledger values belong here. Preserve an invalid explicit currency
+                # as unknown; dropping it could silently substitute the transaction currency.
+                fields = {}
+                for key, pattern in (("status", WORD), ("currency", CURRENCY),
+                                     ("amount", re.compile(r"\d+(?:\.\d{1,2})?"))):
+                    if key in hold:
+                        value = hold[key]
+                        valid = type(value) in (str, int, float) and pattern.fullmatch(str(value))
+                        fields[key] = value if valid else None
+                data["authorization_hold"] = fields
         if tool == "search_knowledge_base" and isinstance(data, list):
             kept = []
             for i, hit in enumerate(data):

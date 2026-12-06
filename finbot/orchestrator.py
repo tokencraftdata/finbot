@@ -481,6 +481,11 @@ class Chatbot:
         answer = self._loop(cs, run_tool, tool_log, tier, route["models"])
 
         def regenerate(feedback: str):  # repair always runs on the strong tier
+            if "return_readings:" in feedback:
+                feedback += ("\nName the specific event the record supports. Use 'The <currency> <amount> hold was "
+                             "released.' or 'The merchant issued a <currency> <amount> refund.' Fill in the actual "
+                             "event values. Say 'No separate merchant refund is recorded.' only when "
+                             "the record explicitly shows none. Avoid promising when funds will appear.")
             if policy_instruction:
                 feedback += "\n" + policy_instruction
             if support_instruction:
@@ -494,10 +499,17 @@ class Chatbot:
         from .requested_fields import RequestedInformationVerifier, complete_record_answer
         comparison = ComparisonCoverageVerifier(text)
         requested = RequestedInformationVerifier(text)
-        fallback = None
-        if self.settings.record_fallback:
-            fallback = (lambda log: comparison_record_answer(log, comparison.required_ids)) if comparison.required_ids else (
-                lambda log: complete_record_answer(log, cs.memory.focus, requested.roles, text) or policy_passage_answer(log, text))
+        reading_check = None
+        if self.settings.return_readings != "off":
+            from .return_readings import ReturnReadings
+            reading_check = ReturnReadings(text, self.settings.return_readings, self.settings.return_readings_model)
+
+        def fallback(log):
+            if reading_check and reading_check.active:
+                return reading_check.fallback(log, cs.memory.focus)
+            if comparison.required_ids:
+                return comparison_record_answer(log, comparison.required_ids)
+            return complete_record_answer(log, cs.memory.focus, requested.roles, text) or policy_passage_answer(log, text)
 
         def review_policy(payload: dict) -> str:
             # Isolated review: no conversation history, no tools, and the same turn deadline.
@@ -519,8 +531,10 @@ class Chatbot:
 
         with self.telemetry.span("finbot.verify") as sp:
             from .semantic_verification import configured_verifier
-            gate = self.gate.run(answer, tool_log, lambda: cs.memory.focus, regenerate, fallback,
-                                 extra_verifiers=(comparison, requested, PolicyDocumentVerifier(self.settings.policy_verification,
+            reading_checks = (reading_check,) if reading_check else ()
+            gate = self.gate.run(answer, tool_log, lambda: cs.memory.focus, regenerate,
+                                 fallback if self.settings.record_fallback else None,
+                                 extra_verifiers=(*reading_checks, comparison, requested, PolicyDocumentVerifier(self.settings.policy_verification,
                                                                          review_policy, as_of=self.today(),
                                                                          max_age_days=self.settings.kb_max_age_days,
                                                                          question=text),
