@@ -137,6 +137,7 @@ class SessionMemory:
                          + " | ".join(r[:200] for r in self.recap[-8:]))
         if self.tickets:
             lines.append("tickets_opened_this_session (a person will act; nothing has been executed): "
-                         + ", ".join(f"{t['id']} {t['kind']} {t.get('txn_id') or ''}".strip() for t in self.tickets[-8:]))
+                         + ", ".join(f"{t['id']} {t['kind']} {t.get('txn_id') or ''}".strip()
+                                     for t in self.tickets[-8:]))
         lines.append("</session_state>")
         return "\n".join(lines)

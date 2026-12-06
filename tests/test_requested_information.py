@@ -5,8 +5,7 @@ import unittest
 from finbot.clarification_conversation import record_rows, run_conversation, support_question
 from finbot.demo import ROLE_RECORD, run_demo
 from finbot.financial_roles import FinancialRoleVerifier
-from finbot.requested_fields import (RequestedInformationVerifier, complete_record_answer,
-                                     requested_roles)
+from finbot.requested_fields import RequestedInformationVerifier, complete_record_answer, requested_roles
 from finbot.verification import VerifierChain
 
 
@@ -129,7 +128,8 @@ class ConversationKeepsTheQuestion(unittest.TestCase):
         self.assertEqual(result["question"]["requested"], ["refund_amount"])
 
     def test_refund_question_about_a_record_without_refund_says_so(self):
-        result = self.run_events(message("How much was refunded on my bank transfer to Willow Repairs?"), confirm(WILLOW_TRANSFER))
+        result = self.run_events(message("How much was refunded on my bank transfer to Willow Repairs?"),
+                confirm(WILLOW_TRANSFER))
         answer = result["financial"]["final"]["answer"]
         self.assertIn("does not show a refund amount", answer)
         self.assertEqual(result["financial"]["outcome"], "passed")
@@ -206,7 +206,8 @@ class ConversationKeepsTheQuestion(unittest.TestCase):
         self.assertEqual(requested_roles("Has the refund for txn_X come through yet?"), ())
         self.assertEqual(requested_roles("Was txn_X refunded?"), ())
         self.assertEqual(requested_roles("When did txn_X actually settle?"), ("actual_settlement_date",))
-        self.assertEqual(requested_roles("For txn_X: what was the payment amount, the refund, and the settlement date?"),
+        self.assertEqual(requested_roles("For txn_X: what was the payment amount, the refund, "
+                                         "and the settlement date?"),
                          ("refund_amount", "actual_settlement_date", "payment_amount"))
         self.assertEqual(requested_roles("Did I get my money back for txn_X, and how much?"), ("refund_amount",))
         self.assertEqual(requested_roles("Compare the refunds on txn_A and txn_B."), ("refund_amount",))
@@ -215,7 +216,8 @@ class ConversationKeepsTheQuestion(unittest.TestCase):
         record = {k: v for k, v in ROLE_RECORD.items() if k != "refund"}
         from finbot.guardrails import evidence_check
         self.assertIn("ungrounded_refund_claim",
-                         evidence_check("The transaction txn_ROLE0001 was not refunded.", [envelope(record)], None).reasons)
+                         evidence_check("The transaction txn_ROLE0001 was not refunded.", [envelope(record)],
+                                 None).reasons)
         self.assertIn("ungrounded_refund_claim",
                       evidence_check("The transaction txn_ROLE0001 was refunded.", [envelope(record)], None).reasons)
 

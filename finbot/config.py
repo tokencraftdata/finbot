@@ -156,7 +156,8 @@ class Settings:
     # Minimum context capacity across writer/reviewer/failover models. Admission uses a
     # conservative UTF-8 estimate, not an exact provider token count. Keep output headroom.
     context_window_tokens: int = field(default_factory=lambda: int(_env("FINBOT_CONTEXT_WINDOW_TOKENS", "131072")))
-    context_output_reserve_tokens: int = field(default_factory=lambda: int(_env("FINBOT_CONTEXT_OUTPUT_RESERVE_TOKENS", "16000")))
+    context_output_reserve_tokens: int = field(default_factory=lambda: int(_env("FINBOT_CONTEXT_OUTPUT_RESERVE_TOKENS",
+            "16000")))
     context_margin_tokens: int = field(default_factory=lambda: int(_env("FINBOT_CONTEXT_MARGIN_TOKENS", "1024")))
     # Cache (finbot/cache.py): help-page searches and model breaker health only, never records.
     cache: str = field(default_factory=lambda: _env("FINBOT_CACHE", "memory"))   # memory | redis | none

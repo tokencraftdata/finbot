@@ -2,10 +2,11 @@ import copy
 import unittest
 from unittest.mock import patch
 
+from test_currency_binding import evidence
+
 from finbot.comparison import ComparisonCoverageVerifier, comparison_record_answer
 from finbot.demo import run_demo
 from finbot.llm import FakeLLM
-from test_currency_binding import evidence
 
 QUESTION = "Compare txn_CURR0001 and txn_CURR0002: amounts, currencies and statuses?"
 COMPLETE = "Transaction txn_CURR0001 was approved for 210.00 EUR. Transaction txn_CURR0002 was approved for 47.25 GBP."
@@ -40,7 +41,8 @@ class ComparisonCoverage(unittest.TestCase):
 
     def test_only_requested_fields_are_required(self):
         checker = ComparisonCoverageVerifier("Compare the statuses of txn_CURR0001 and txn_CURR0002.")
-        self.assertEqual(checker.check("txn_CURR0001 was approved. txn_CURR0002 was approved.", evidence(), None).action, "allow")
+        self.assertEqual(checker.check("txn_CURR0001 was approved. txn_CURR0002 was approved.", evidence(),
+                None).action, "allow")
 
     def test_unavailable_record_must_be_explicit_and_cannot_carry_money_claim(self):
         log = evidence()

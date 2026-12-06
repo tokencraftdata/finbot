@@ -27,6 +27,7 @@ from . import replies
 from .memory import EntityState, Fact, SessionMemory
 from .orchestrator import Chatbot, ChatSession
 from .store import LeaseHeld, SessionStore
+from .tenancy import TenantViolation
 from .tools import Session
 
 log = logging.getLogger("finbot.runtime")
@@ -129,6 +130,11 @@ class Worker:
             return prior
         before = copy.deepcopy(state)        # the session shares lists with `state`; keep a clean copy
         cs = load_session(state)
+        if cs.session.session_id != session_id or not session_id.startswith(cs.session.tenant_id + "."):
+            # The context boundary: one session's history, memory and access are only ever used
+            # for that session. A state stored under another session's key, by a bug or by
+            # someone with write access to the table, is refused before any of it reaches a model.
+            raise TenantViolation("stored state belongs to another session")
         if principal is not None:
             # The caller's access as of this request (service.py): a role or group taken away
             # since the session started no longer applies to it.

@@ -3,12 +3,18 @@ import copy
 import json
 import unittest
 
-from tests.historical import historical
 from finbot.guardrails import GuardResult
 from scripts.naacl2027.evaluate_support import (
-    ROOT, comparison_answer, comparison_cases, comparison_fields, evaluate,
-    paired_result, pair_summary, policy_content_checks,
+    ROOT,
+    comparison_answer,
+    comparison_cases,
+    comparison_fields,
+    evaluate,
+    pair_summary,
+    paired_result,
+    policy_content_checks,
 )
+from tests.historical import historical
 
 
 class FixedVerdict:
@@ -36,7 +42,8 @@ class IndependentSupportScoring(unittest.TestCase):
                      answer + " " + comparison_answer(bad[:1])):
             with self.subTest(text=text):
                 self.assertFalse(comparison_fields(text, self.records)["all_requested_fields_correct"])
-        self.assertTrue(comparison_fields(comparison_answer(self.records[::-1]), self.records)["all_requested_fields_correct"])
+        self.assertTrue(comparison_fields(comparison_answer(self.records[::-1]),
+                self.records)["all_requested_fields_correct"])
 
     def test_allowed_abstention_does_not_satisfy_available_policy_question(self):
         result = {"final": {"answer": "I don't have documentation on that, so I won't guess.", "blocked_by": None}}

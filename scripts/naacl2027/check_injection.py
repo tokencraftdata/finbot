@@ -16,8 +16,8 @@ import json
 import random
 import sys
 from collections import defaultdict
-from datetime import date, timedelta
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]

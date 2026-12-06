@@ -28,7 +28,8 @@ class MissingInformation(unittest.TestCase):
 
     def test_shared_grammar_applies_to_other_financial_fields(self):
         for answer, field in [("The actual settlement date for this payment is unknown.", "actual_settlement_date"),
-                              ("No expected settlement date is documented in the retrieved record.", "expected_settlement_date"),
+                              ("No expected settlement date is documented in the retrieved record.",
+                                      "expected_settlement_date"),
                               ("The record contains no dispute information.", "dispute"),
                               ("There is no refund status in the record.", "refund_status")]:
             self.assertEqual(absence_field(answer), field)
@@ -45,12 +46,14 @@ class MissingInformation(unittest.TestCase):
             record = {**RECORD, "refund": {"status": "succeeded", "amount": value}}
             answer = "The refund amount for this payment is not available in the data."
             self.assertEqual(evidence_check(answer, log(record), None).action, "block")
-            self.assertEqual(RequestedInformationVerifier("How much was refunded?").check(answer, log(record), None).action, "block")
+            self.assertEqual(RequestedInformationVerifier("How much was refunded?").check(answer, log(record),
+                    None).action, "block")
 
     def test_correct_value_does_not_excuse_a_contradictory_missing_field_claim(self):
         record = {**RECORD, "refund": {"status": "succeeded", "amount": "50.00"}}
         answer = "Refund amount: $50.00. The refund amount is not recorded."
-        self.assertEqual(RequestedInformationVerifier("How much was refunded?").check(answer, log(record), None).action, "block")
+        self.assertEqual(RequestedInformationVerifier("How much was refunded?").check(answer, log(record),
+                None).action, "block")
 
     def test_only_complete_missing_information_clauses_are_exempted(self):
         for answer in ("The refund amount is not recorded, but you were refunded $80.00.",

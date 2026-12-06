@@ -131,7 +131,7 @@ class Simulator:
                         "https://openrouter.ai/api/v1/chat/completions", data=body, method="POST",
                         headers={"Content-Type": "application/json",
                                  "Authorization": "Bearer " + os.environ.get("OPENROUTER_API_KEY", "sk-or-proxy")})
-                    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - fixed https URL
+                    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310 - fixed https URL
                         data = json.load(response)
                     text = data["choices"][0]["message"]["content"]
                     usage = data.get("usage") or {}

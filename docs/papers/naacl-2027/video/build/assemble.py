@@ -1,5 +1,8 @@
-import json,subprocess,re
+import json
 import os
+import re
+import subprocess
+
 R='rec/';A=os.environ.get('AUD','audio/');C='cards/';EXT=os.environ.get('EXT','aiff')
 m=dict(json.load(open(R+'marks.json')))
 import os; v0=float(os.environ.get('SYNC','85'))/30+0.1-m['sync']  # video time = mark + v0

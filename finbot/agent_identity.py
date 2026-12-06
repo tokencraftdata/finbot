@@ -44,16 +44,21 @@ TOOL_SCOPES: dict[str, str] = {
     "get_transaction": "payments:read",
     "search_transaction_logs": "payments:read",
     "get_routing_trace": "payments:read",
-    "get_processor_health": "payments:read",
+    "get_processor_health": "ops:read",        # platform-wide operations data: staff only
 }
 
-# A role's scopes when the token carries none. The agent may only ever read.
+# Scopes "read:*" does not cover. They open data about the platform, not about the user's own
+# records, so a role gets one only by having it listed, and a token cannot ask its way in.
+STAFF_ONLY = frozenset({"ops:read"})
+
+# A role's scopes when the token carries none. The agent may only ever read. This table is the
+# role boundary: a role not listed here gets no tool at all.
 ROLE_SCOPES: dict[str, frozenset[str]] = {
-    "support": frozenset({ALL_READ}),
+    "support": frozenset({ALL_READ, "ops:read"}),
     "customer": frozenset({ALL_READ}),
     "merchant": frozenset({ALL_READ}),
 }
-AGENT_CEILING = frozenset({ALL_READ})   # nothing the agent does may write, whoever asks
+AGENT_CEILING = frozenset({ALL_READ, *STAFF_ONLY})   # nothing the agent does may write, whoever asks
 
 
 class GrantDenied(Exception):
@@ -69,12 +74,13 @@ def scope_for_tool(tool: str) -> str | None:
 
 
 def allows(scopes: Iterable[str], needed: str) -> bool:
-    """`needed` is "<resource>:<action>"; "read:*" grants every read."""
+    """`needed` is "<resource>:<action>"; "read:*" grants every read except the STAFF_ONLY ones,
+    which must be held by name."""
     have = set(scopes)
     _, sep, action = needed.partition(":")
     if not sep:                      # not "<resource>:<action>": it names nothing we grant
         return False
-    return needed in have or f"{action}:*" in have
+    return needed in have or (f"{action}:*" in have and needed not in STAFF_ONLY)
 
 
 def effective_scopes(role: str, token_scopes: Iterable[str] | None) -> frozenset[str]:

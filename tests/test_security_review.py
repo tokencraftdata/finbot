@@ -466,6 +466,70 @@ class DemoServer(unittest.TestCase):
                          "203.0.113.9")
 
 
+class LongConversations(unittest.TestCase):
+    def test_a_thread_that_outgrows_the_window_rolls_over_instead_of_refusing_forever(self):
+        """The thread fitted when a turn began, and the turn's own tool results pushed it over.
+        The old thread was then put back, so every later turn failed the same way."""
+        import json
+        with open(os.path.join(os.path.dirname(__file__), "..", "data", "transactions.jsonl")) as f:
+            txn = next(r["txn_id"] for r in map(json.loads, f)
+                       if r["tenant_id"] == "m_100" and r["status"] == "declined")
+        from finbot.context import estimate_tokens
+        from finbot.orchestrator import SYSTEM_PROMPT
+        c = container(Clock(), max_turns_per_thread=1000, max_history_chars=10 ** 9)
+        self.addCleanup(c.close)
+        cs = c.chatbot.new_session("m_100", [], "customer")
+        self.assertIsNone(c.chatbot.ask(cs, f"why did {txn} fail?").blocked_by)
+        # Fill the thread to just under the limit: the next question fits, its tool result does not.
+        room = c.chatbot._context_budget().input_limit - estimate_tokens(
+            SYSTEM_PROMPT, cs.history, c.toolbox.schemas())
+        cs.history += [{"role": "user", "content": "x" * (room - 2500)}, {"role": "assistant", "content": "ok"}]
+        blocked = [c.chatbot.ask(cs, f"why did {txn} fail?").blocked_by for _ in range(3)]
+        self.assertEqual(blocked, [None, None, None])
+        self.assertTrue(cs.memory.recap)                         # it rolled over, and kept the requests
+        self.assertEqual(cs.memory.focus, txn)
+
+
+class RoleAndContextBoundaries(unittest.TestCase):
+    def test_platform_data_is_for_staff_and_a_token_cannot_ask_for_it(self):
+        self.assertTrue(allows(effective_scopes("support", None), "ops:read"))
+        for role in ("customer", "merchant"):
+            self.assertFalse(allows(effective_scopes(role, None), "ops:read"))
+            self.assertFalse(allows(effective_scopes(role, ["ops:read"]), "ops:read"))
+            self.assertFalse(allows(effective_scopes(role, ["read:*"]), "ops:read"))
+            self.assertTrue(allows(effective_scopes(role, None), "payments:read"))
+        self.assertEqual(effective_scopes("auditor", None), frozenset())      # an unlisted role gets nothing
+
+    def test_the_model_is_shown_only_the_tools_the_caller_may_use(self):
+        from finbot.agent_identity import scope_for_tool
+        from finbot.tools import Session
+        c = container(Clock())
+        self.addCleanup(c.close)
+        names = lambda role, scopes=None: {s["name"] for s in c.toolbox.schemas(   # noqa: E731
+            Session("m_100.s1", "m_100", [], role, "u1", scopes))}
+        everything = {s["name"] for s in c.toolbox.schemas()}
+        self.assertEqual(names("support"), everything)
+        staff_only = {n for n in everything if scope_for_tool(n) == "ops:read"}
+        self.assertEqual(names("customer"), everything - staff_only)
+        self.assertEqual(names("customer", ["kb:read"]), {"search_knowledge_base"})
+        self.assertEqual(names("admin"), set())
+        run = c.toolbox.handler(Session("m_100.s1", "m_100", [], "customer", "u1", None))
+        for tool in staff_only:                                               # and the call itself is refused
+            self.assertEqual(run(tool, {})["source"], "authz")
+
+    def test_state_stored_under_another_sessions_key_is_refused(self):
+        from finbot.tenancy import TenantViolation, tenant_scope
+        c = container(Clock())
+        self.addCleanup(c.close)
+        with tenant_scope("m_100"):
+            theirs = c.worker.start_session("m_100", [], "support", "agent-1", None)
+            _, state = c.store.load(theirs)
+            c.store.create("m_100.copied", "m_100", state)       # a support session's state under a new key
+            with self.assertRaises(TenantViolation):
+                c.worker.handle("m_100.copied", "msg-00001", "hello")
+            self.assertIn("answer", c.worker.handle(theirs, "msg-00002", "hello"))
+
+
 class HmacVerifierStillWorks(unittest.TestCase):
     def test_normal_tokens_verify(self):
         v = HmacJwtVerifier(SECRET, clock=Clock())

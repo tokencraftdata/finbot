@@ -9,10 +9,9 @@ from finbot.guardrails import LocalGuardrail
 from finbot.knowledge import Index
 from finbot.llm import FakeLLM
 from finbot.memory import SessionMemory
-from finbot.orchestrator import Chatbot, SYSTEM_PROMPT
+from finbot.orchestrator import Chatbot
 from finbot.resilience import ServiceUnavailable
 from finbot.tools import InMemoryLogs, InMemoryTxns, ToolBox
-
 
 RECORD = {"txn_id": "txn_CTX00001", "tenant_id": "m_100", "status": "approved",
           "amount": "66.50", "currency": "USD", "refund": {"status": "succeeded", "amount": "14.50"}}

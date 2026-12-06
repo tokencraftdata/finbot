@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,7 +25,8 @@ class BaselineEvaluation(unittest.TestCase):
 
     def test_missing_cache_never_runs_compute_or_changes_outcome_denominator(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "cache.jsonl"; path.write_text("")
+            path = Path(directory) / "cache.jsonl"
+            path.write_text("")
             cache = ReadOnlyCache(path)
             with self.assertRaises(MissingCachedReply):
                 cache.get_or("missing", lambda: self.fail("Must never call provider"))

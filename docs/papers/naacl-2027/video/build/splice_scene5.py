@@ -1,5 +1,7 @@
 # Splice the new scene 5 (refund role check) into the November 24 video.
-import subprocess,sys
+import subprocess
+import sys
+
 # Usage: python splice_scene5.py NOV24_CUT.mp4 OLD_CAPTIONS.srt s5_audio.wav out.mp4 [tail_s]
 # Needs screen5.mp4 and V.txt (scene start in screen5.mp4, from the magenta sync flash) in the cwd.
 SRC=sys.argv[1]; OLDSRT=sys.argv[2]

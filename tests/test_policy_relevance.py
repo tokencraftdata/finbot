@@ -33,9 +33,11 @@ class PolicyRelevance(unittest.TestCase):
             wrong = {**page(f"Code {other} means the card has expired.", "codes"), "chunk_id": "other"}
             log = doc_log(good, wrong)
             for mode in ("extractive", "strict"):
-                checker = PolicyDocumentVerifier(mode, question=f"Please explain code {target}.", as_of=date(2026, 11, 24))
+                checker = PolicyDocumentVerifier(mode, question=f"Please explain code {target}.", as_of=date(2026, 11,
+                        24))
                 self.assertEqual(checker.check(quoted(good), log, None).action, "allow")
-                self.assertIn(f"policy_requested_code_missing:{target}", checker.check(quoted(wrong), log, None).reasons)
+                self.assertIn(f"policy_requested_code_missing:{target}", checker.check(quoted(wrong), log,
+                        None).reasons)
 
     def test_heading_is_evidence_but_a_page_title_or_url_cannot_label_every_chunk(self):
         good = {**page("The issuer needs a fresh authorization.", "codes-88"),
@@ -84,7 +86,8 @@ class PolicyRelevance(unittest.TestCase):
 
     def test_explicit_abstention_remains_available(self):
         checker = PolicyDocumentVerifier(question="What does code 777 mean?")
-        self.assertEqual(checker.check("I couldn't verify that from the retrieved policy documents.", [], None).action, "allow")
+        self.assertEqual(checker.check("I couldn't verify that from the retrieved policy documents.", [], None).action,
+                "allow")
 
     def test_real_controller_recovers_from_persistently_wrong_code_drafts(self):
         from finbot.config import Settings

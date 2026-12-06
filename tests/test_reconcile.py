@@ -16,7 +16,7 @@ from finbot.ingestion import HeadingChunker, IngestionPipeline, LocalVectorStore
 from finbot.ingestion.embedders import HashingEmbedder  # noqa: E402
 from finbot.reconcile import reconcile_audit, reconcile_index, reconcile_tickets, toolbox_lookup  # noqa: E402
 from finbot.security import Principal  # noqa: E402
-from finbot.tickets import DONE, TicketDesk  # noqa: E402
+from finbot.tickets import DONE  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 LEAD = Principal("lead", "m_100", "support", ())

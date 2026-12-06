@@ -143,12 +143,18 @@ class OpenAICompatLLM:
 
     def _post(self, url: str, body: dict, headers: dict) -> dict:
         import json
+        import urllib.parse
         import urllib.request
         if not url.startswith(("http://", "https://")):
             raise ValueError("FINBOT_OPENAI_BASE_URL must be an http(s) URL")
+        host = urllib.parse.urlparse(url).hostname or ""
+        if url.startswith("http://") and host not in ("localhost", "127.0.0.1", "::1"):
+            # Plain http is for a model server on this machine. Anywhere else, the API key and the
+            # conversation would cross the network unencrypted.
+            raise ValueError("FINBOT_OPENAI_BASE_URL must be https unless it points at localhost")
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers,  # noqa: S310
                                      method="POST")
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:  # noqa: S310 - configured endpoint
+        with urllib.request.urlopen(req, timeout=self.timeout_s) as r:  # noqa: S310  # nosec B310 - scheme checked above
             return json.loads(r.read())
 
     @staticmethod
@@ -306,8 +312,8 @@ class FakeLLM:
                     from .requested_fields import missing_statements, requested_roles
                     if missing := missing_statements(d, requested_roles(getattr(self, "question", ""))):
                         parts.append(missing)
-                    from .support_coverage import supplement
                     from .provenance import trusted_view
+                    from .support_coverage import supplement
                     if extra := supplement(getattr(self, "question", ""), trusted_view(d), " ".join(parts)):
                         parts.append(extra)
             elif r["source"] == "routing" and r["status"] == "found":

@@ -11,7 +11,7 @@ import re
 _ID = r"(?:[a-z]+_[A-Za-z0-9]{6,})"
 _OBJECT = rf"(?:(?:the|this|that|your|my)\s+)?(?:payment|transaction|transfer|record)(?:\s+{_ID})?"
 _ABOUT = rf"(?:\s+(?:for|on|of)\s+{_OBJECT})?"
-_SOURCE = rf"(?:(?:the|this|that|our|current|retrieved|available|latest)\s+){{0,2}}(?:records?|data|information){_ABOUT}"
+_SOURCE = rf"(?:(?:the|this|that|our|current|retrieved|available|latest)\s+){{0,2}}(?:records?|data|information){_ABOUT}"  # noqa: E501
 _TAIL = rf"(?:\s+(?:in|on|from)\s+{_SOURCE})?"
 _ARTICLE = r"(?:(?:the|a|an|any|its|your)\s+)?"
 _FIELDS = {
@@ -34,14 +34,15 @@ _FIELD = "|".join(f"(?P<{name}>{pattern})" for name, pattern in _FIELDS.items())
 _TARGET = rf"{_ARTICLE}(?:{_FIELD}){_ABOUT}"
 _RECORDED = r"(?:recorded|shown|listed|included|documented|provided|known|present|available)"
 _PATTERNS = [
-    re.compile(rf"{_SOURCE}\s+(?:does not|doesn't|do not|don't)\s+(?:show|record|list|include|contain|provide)\s+{_TARGET}", re.I),
+    re.compile(rf"{_SOURCE}\s+(?:does not|doesn't|do not|don't)\s+(?:show|record|list|include|contain|provide)\s+{_TARGET}", re.I),  # noqa: E501
     re.compile(rf"{_SOURCE}\s+(?:shows?|records?|lists?|includes?|contains?|provides?)\s+no\s+{_TARGET}", re.I),
     re.compile(rf"{_TARGET}\s+(?:is|was|are|were)\s+(?:not\s+{_RECORDED}|unavailable|unknown|missing){_TAIL}", re.I),
     re.compile(rf"no\s+{_TARGET}\s+(?:(?:is|was|are|were)\s+)?{_RECORDED}{_TAIL}", re.I),
     re.compile(rf"there\s+(?:is|are)\s+no\s+{_TARGET}\s+(?:in|on)\s+{_SOURCE}", re.I),
 ]
 _COVERS = {"refund": {"refund_amount", "refund_status", "expected_refund_date", "refund_reason"},
-           "settlement": {"actual_settlement_date", "expected_settlement_date", "settlement_status", "settlement_reason"}}
+           "settlement": {"actual_settlement_date", "expected_settlement_date", "settlement_status",
+                   "settlement_reason"}}
 
 
 def absence_field(clause: str) -> str | None:
@@ -68,7 +69,7 @@ def clauses(text: str) -> list[str]:
 
 
 def states_absent(text: str, role: str) -> bool:
-    return any((field := absence_field(clause)) == role or role in _COVERS.get(field, set())
+    return any((field := absence_field(clause)) == role or role in _COVERS.get(field or "", set())
                for clause in clauses(text))
 
 
@@ -111,7 +112,7 @@ def check_absence(answer: str, tool_log: list[dict]) -> tuple[str, list[str], li
             continue
         if rid is None and len(latest) == 1:
             rid = next(iter(latest))
-        result = latest.get(rid, {})
+        result = latest.get(rid or "", {})
         data = result.get("data")
         verified = result.get("status") == "found" and isinstance(data, dict) and id_of(data) == rid
         available = verified and value_for_field(data, field) is not None

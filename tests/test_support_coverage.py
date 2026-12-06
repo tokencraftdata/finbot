@@ -1,14 +1,20 @@
 import copy
 import unittest
 
-from finbot.demo import run_demo
 from finbot.clarification_conversation import run_conversation
+from finbot.demo import run_demo
 from finbot.requested_fields import RequestedInformationVerifier, complete_record_answer, requested_roles
-from finbot.support_coverage import (MEANING_TEXT, NAVIGATION_TEXT, CAPABILITY_TEXT,
-                                     RESOLUTION_TEXT, RETURN_TEXT, instruction, requirements)
+from finbot.support_coverage import (
+    CAPABILITY_TEXT,
+    MEANING_TEXT,
+    NAVIGATION_TEXT,
+    RESOLUTION_TEXT,
+    RETURN_TEXT,
+    instruction,
+    requirements,
+)
 from finbot.verification import HallucinationGate, VerifierChain
 from scripts.naacl2027.evaluate_support import component_chain
-
 
 RECORD = {"txn_id": "txn_COVER123", "tenant_id": "m_100", "status": "approved", "amount": "97.20",
           "currency": "USD", "refund": {"status": "pending", "amount": "17.20", "expected_date": "2026-12-05"},
@@ -31,7 +37,8 @@ class SupportCoverage(unittest.TestCase):
                        "Refund status: pending?", "Refund status: not pending."):
             self.assertEqual(checker.check(answer, log(RECORD), None).action, "block", answer)
         self.assertEqual(checker.check("Refund status: pending.", log(RECORD), None).action, "allow")
-        self.assertEqual(checker.check("The refund for transaction txn_COVER123 is pending.", log(RECORD), None).action, "allow")
+        self.assertEqual(checker.check("The refund for transaction txn_COVER123 is pending.", log(RECORD),
+                None).action, "allow")
 
     def test_contradictory_and_stale_statuses_cannot_hide_behind_a_correct_clause(self):
         checker = chain("Where is my refund?")
@@ -83,7 +90,8 @@ class SupportCoverage(unittest.TestCase):
         gate = HallucinationGate(chain(question), observer=events.append)
         result = gate.run("Refund amount: 17.20.", log(RECORD), lambda: RECORD["txn_id"],
                           lambda feedback: ("Refund amount: 17.20.", log(RECORD)),
-                          lambda evidence: complete_record_answer(evidence, RECORD["txn_id"], requested_roles(question), question))
+                          lambda evidence: complete_record_answer(evidence, RECORD["txn_id"],
+                                  requested_roles(question), question))
         self.assertEqual([e.action for e in events], ["block", "block", "allow"])
         self.assertTrue(result.records_only)
         self.assertIn("Refund status: pending", result.answer)
@@ -111,7 +119,8 @@ class SupportCoverage(unittest.TestCase):
         self.assertIn("actual value", text)
 
     def test_negated_completion_question_respects_the_record_stage(self):
-        for question in ("Why has it not cleared?", "Why hasn't that gone through?", "Why did the payment not go through?"):
+        for question in ("Why has it not cleared?", "Why hasn't that gone through?",
+                "Why did the payment not go through?"):
             # Auxiliaries with a subject between negation and completion verbs.
             self.assertIn("settlement_reason", requirements(question, RECORD))
             self.assertNotIn("settlement_reason", requirements(question, {**RECORD, "status": "declined"}))
@@ -126,7 +135,8 @@ class SupportCoverage(unittest.TestCase):
                     checker = chain(question)
                     self.assertEqual(checker.check(partial, log(record), None).action, "block")
                     self.assertEqual(checker.check(partial + " " + NAVIGATION_TEXT, log(record), None).action, "allow")
-                    self.assertEqual(checker.check(partial + ' "' + NAVIGATION_TEXT + '"', log(record), None).action, "block")
+                    self.assertEqual(checker.check(partial + ' "' + NAVIGATION_TEXT + '"', log(record), None).action,
+                            "block")
 
     def test_reason_variants_require_the_recorded_reason_or_explicit_absence(self):
         known = copy.deepcopy(RECORD)
@@ -167,7 +177,8 @@ class SupportCoverage(unittest.TestCase):
             self.assertIn(RESOLUTION_TEXT, answer)
             self.assertNotIn("settlement date", answer)
             checker = RequestedInformationVerifier(question)
-            self.assertEqual(checker.check(answer.replace(RESOLUTION_TEXT, ""), result["evidence"], None).action, "block")
+            self.assertEqual(checker.check(answer.replace(RESOLUTION_TEXT, ""), result["evidence"], None).action,
+                    "block")
         both = "When will it be fixed, and when will my payment settle?"
         self.assertIn("expected_settlement_date", requested_roles(both))
         self.assertIn("resolution_timing", requirements(both, RECORD))
@@ -176,7 +187,8 @@ class SupportCoverage(unittest.TestCase):
         self.assertNotIn("expected_refund_date", requirements("When will my refund issue be fixed?", RECORD))
 
     def test_returned_payment_requires_clarification_without_assuming_refund(self):
-        for question in ("When will my returned transaction show up?", "My transfer was returned. When will it arrive?"):
+        for question in ("When will my returned transaction show up?",
+                "My transfer was returned. When will it arrive?"):
             self.assertNotIn("expected_settlement_date", requested_roles(question))
             self.assertNotIn("expected_refund_date", requirements(question, RECORD))
             for record in (RECORD, {k: v for k, v in RECORD.items() if k not in {"refund", "settlement"}}):
@@ -192,7 +204,8 @@ class SupportCoverage(unittest.TestCase):
         # The clarification exemption cannot hide an assertion without a refund record.
         missing = {k: v for k, v in RECORD.items() if k != "refund"}
         for answer in (RETURN_TEXT + " Your refund was processed.", "Your refund was processed? " + RETURN_TEXT):
-            self.assertEqual(chain("When will my returned payment arrive?").check(answer, log(missing), None).action, "block")
+            self.assertEqual(chain("When will my returned payment arrive?").check(answer, log(missing), None).action,
+                    "block")
 
     def test_statement_limit_survives_draft_repair_and_fallback(self):
         question = "Can I check my recent refund in my statement?"

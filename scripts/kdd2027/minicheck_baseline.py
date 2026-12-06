@@ -59,8 +59,10 @@ def fact_sentences(text: str) -> list[str]:
 
 class MiniCheck:
     def __init__(self, name: str = MODEL, max_doc_tokens: int = 400):
-        self.tok = AutoTokenizer.from_pretrained(name)
-        self.model = AutoModelForSeq2SeqLM.from_pretrained(name).eval()
+        # FINBOT_MINICHECK_REVISION pins the model commit, so a rerun scores with the same weights.
+        revision = os.environ.get("FINBOT_MINICHECK_REVISION") or None
+        self.tok = AutoTokenizer.from_pretrained(name, revision=revision)  # nosec B615 - pinned by the variable
+        self.model = AutoModelForSeq2SeqLM.from_pretrained(name, revision=revision).eval()  # nosec B615
         self.max_doc = max_doc_tokens
         self.one, self.zero = self.tok("1").input_ids[0], self.tok("0").input_ids[0]
 

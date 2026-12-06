@@ -52,6 +52,10 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   on retry, session use by another user in the tenant, unreleased leases, two threads running one
   session, enumeration risk on repeats, and more; see docs/requirements.md).
 - Leaked SQLite connections in tests.
+- A conversation that outgrew the model's context window while a turn's tool results arrived was
+  refused on every later turn; it now rolls to a fresh thread and continues.
+- `ruff`, `mypy` and Bandit are clean again (study scripts are held to a narrower rule set).
+- An OpenAI-compatible endpoint must be https unless it is on localhost.
 
 ### Security
 - Fixes from a three-part security review (request boundary, data and storage, deployment); the
@@ -64,6 +68,10 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - AWS stack: endpoint policies, CloudTrail, alarms, an audit delivery path that pods cannot write
   to, narrower pod permissions. Release pipeline: actions pinned to commits, tags must be on
   `main`, signature verified before production.
+
+- Role boundary: processor health and incidents need the staff-only scope `ops:read` (support
+  only); the model is shown only the tools the caller may use. Context boundary: state stored
+  under another session's key is refused.
 
 ### Upgrade notes
 - Set `FINBOT_PLATFORM_TENANT` and `FINBOT_ENCRYPTION_REQUIRED=1`; with `FINBOT_REQUIRE_KMS_KEYS=1`

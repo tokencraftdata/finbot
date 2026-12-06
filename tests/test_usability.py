@@ -51,11 +51,13 @@ class UsabilityProtocol(unittest.TestCase):
 
     def test_invalid_times_and_missing_consent_are_rejected(self):
         for changes in ({"consent": False}, {"effort": True}, {"elapsed_ms": float("nan")}):
-            row = export(); row.update(changes)
+            row = export()
+            row.update(changes)
             with self.assertRaises(ValueError):
                 validate_export(row, allow_rehearsal=True)
         for value in (-1, float("nan"), 6000):
-            row = export(); row["events"][1]["at_ms"] = value
+            row = export()
+            row["events"][1]["at_ms"] = value
             with self.assertRaises(ValueError):
                 validate_export(row, allow_rehearsal=True)
 

@@ -40,12 +40,12 @@ from .actions import detect as detect_write_request
 from .adaptive.policy import BASELINE, GuardPolicy
 from .adaptive.risk import next_score
 from .adaptive.source import PolicySource, StaticPolicySource
+from .context import ContextBudget, ContextBudgetExceeded
 from .domains import by_id, find_ids, id_of
 from .freshness import stale_dates
 from .guardrails import BLOCKED_INPUT_MSG, BLOCKED_OUTPUT_MSG
 from .language import detect as detect_language
 from .memory import SessionMemory
-from .context import ContextBudget, ContextBudgetExceeded
 from .models import ModelOrchestrator, ModelTarget
 from .pii import CARD_REASONS, mask_pii, mask_value
 from .policy_documents import (
@@ -298,7 +298,23 @@ class Chatbot:
             with self.telemetry.span("finbot.turn", gen_ai__conversation__id=tel.session_ref(cs.session.session_id),
                                      finbot__tenant=cs.session.tenant_id, finbot__role=cs.session.role) as sp:
                 try:
-                    reply = self._run(cs, ctx)
+                    try:
+                        reply = self._run(cs, ctx)
+                    except ContextBudgetExceeded:
+                        if not snapshot[0]:
+                            raise              # this one request is too large on its own
+                        # The thread fitted when the turn began and outgrew the window while its
+                        # tool results arrived. Putting the old thread back would make every later
+                        # turn fail the same way, so start a fresh thread and run the turn again.
+                        risk = cs.memory.risk
+                        cs.memory = snapshot[1]
+                        cs.memory.risk = max(cs.memory.risk, risk)
+                        cs.memory.recap = recap(snapshot[0], cs.memory.recap, self.settings.recap_requests)
+                        cs.memory.turns_in_thread = 0
+                        cs.history = []
+                        cs.pending_notice, cs.pending_focus_notice = snapshot[2], snapshot[3]
+                        snapshot = [], copy.deepcopy(cs.memory), snapshot[2], snapshot[3]
+                        reply = self._run(cs, ctx)
                 except SessionLocked as e:
                     # Behaviour crossed the threshold mid-turn. Drop the turn's model output, keep
                     # the raised risk (it is committed), and hand the session to a person.
@@ -455,7 +471,7 @@ class Chatbot:
         if (cs.memory.turns_in_thread >= self.settings.max_turns_per_thread
                 or history_chars(cs.history) >= self.settings.max_history_chars
                 or not self._context_budget().fits(SYSTEM_PROMPT, cs.history + request_messages(),
-                                                   self.toolbox.schemas())):
+                                                   self.toolbox.schemas(cs.session))):
             cs.memory.recap = recap(cs.history, cs.memory.recap, self.settings.recap_requests)
             cs.history = []  # roll to a fresh thread; typed state and the recap carry continuity
             cs.memory.turns_in_thread = 0
@@ -572,9 +588,9 @@ class Chatbot:
             engine = self.engine()
             with self.telemetry.span("chat", gen_ai__operation__name="chat") as sp:
                 budget = self._context_budget()
-                estimated = budget.require_fit(SYSTEM_PROMPT, cs.history, self.toolbox.schemas())
+                estimated = budget.require_fit(SYSTEM_PROMPT, cs.history, self.toolbox.schemas(cs.session))
                 sp.set(finbot__context_estimated_tokens=estimated, finbot__context_input_limit=budget.input_limit)
-                resp = engine.create(SYSTEM_PROMPT, cs.history, self.toolbox.schemas(), tier=tier,
+                resp = engine.create(SYSTEM_PROMPT, cs.history, self.toolbox.schemas(cs.session), tier=tier,
                                      deadline=cs.deadline)
                 target = engine.last_target
                 usage = getattr(resp, "usage", None)
@@ -599,9 +615,9 @@ class Chatbot:
                 with self.telemetry.span(f"execute_tool {b.name}", gen_ai__operation__name="execute_tool",
                                          gen_ai__tool__name=b.name) as sp:
                     turn = current_turn()
-                    budget = turn.calls if turn else tool_log     # the whole turn, the repair pass included
+                    seen = turn.calls if turn else tool_log       # the whole turn, the repair pass included
                     res = self._provenance(cs, b.name, dict(b.input)) or \
-                        self.security.check(cs, b.name, dict(b.input), budget) or \
+                        self.security.check(cs, b.name, dict(b.input), seen) or \
                         self.screen.sanitize(b.name, run_tool(b.name, dict(b.input)))
                     sp.set(finbot__tool__status=res["status"],
                            finbot__tool__refused_by=res.get("source") if res["status"] == "refused" else None,
@@ -611,7 +627,7 @@ class Chatbot:
                 cs.memory.ingest_tool_result(b.name, dict(b.input), res)
                 call = {"name": b.name, "input": dict(b.input), "result": res}
                 tool_log.append(call)
-                if turn is not None and budget is not tool_log:
+                if turn is not None and seen is not tool_log:
                     turn.calls.append(call)
                 if self.security.locked(cs, threshold):
                     raise SessionLocked(f"risk:{cs.memory.risk:g}")   # stop now: no more tools, no answer

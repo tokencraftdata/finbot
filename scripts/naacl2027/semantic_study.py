@@ -15,7 +15,7 @@ import math
 import statistics
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -179,7 +179,7 @@ def evaluate_cases(cases, *, config=None, client=None):
         sdk_version = importlib.metadata.version("boto3")
     except importlib.metadata.PackageNotFoundError:
         sdk_version = None
-    return {"schema_version": 1, "created_at": datetime.now(timezone.utc).isoformat(), "sources": sources(),
+    return {"schema_version": 1, "created_at": datetime.now(UTC).isoformat(), "sources": sources(),
             "environment": {"python": sys.version.split()[0], "boto3": sdk_version},
             "summary": {m: metrics(rows, m) for m in ("deterministic", "semantic", "combined")},
             "latency": latency, "latency_basis": "uncached wall time; combined is the sequential sum, not end-to-end chat latency",
@@ -217,7 +217,7 @@ def generate(plan, prompts, client, *, model_metadata):
                      "error_type": error, "generation_ms": (time.perf_counter() - started) * 1000})
     return {"plan_sha256": digest(plan), "prompts_sha256": digest(prompts), "writer": model_metadata,
             "writer_prompt_sha256": digest(WRITER_SYSTEM), "status": "awaiting_source_based_author_labels",
-            "generated_at": datetime.now(timezone.utc).isoformat(), "rows": rows}
+            "generated_at": datetime.now(UTC).isoformat(), "rows": rows}
 
 
 def labelled_cases(generated, labels):
@@ -266,7 +266,7 @@ def main():
         writer = config["writer"]
         if writer["provider"] not in ("openai", "converse") or not writer.get("model"):
             p.error("Freeze a real writer provider/model; scripted writers cannot generate fresh LLM data.")
-        write_new(args.out, {"created_at": datetime.now(timezone.utc).isoformat(), "config": config,
+        write_new(args.out, {"created_at": datetime.now(UTC).isoformat(), "config": config,
                             "sources": sources(), "development_data": "fresh-wording-v1 (32 inspected pairs)",
                             "protocol": "finbot-semantic-v1", "writer_system": WRITER_SYSTEM})
         return

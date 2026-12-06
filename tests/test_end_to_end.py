@@ -22,14 +22,16 @@ class IndependentAnswerScoring(unittest.TestCase):
         self.assertEqual(score([row], [audit])["end_to_end_success_rate"], 0)
 
     def test_correct_answer_about_wrong_record_is_not_success(self):
-        row = self.row(); row["selected_id"] = "txn_B"
+        row = self.row()
+        row["selected_id"] = "txn_B"
         audit = prepare([row])[0]
         audit.update(reviewer="R1", supported=True, complete=True)
         self.assertEqual(score([row], [audit])["outcomes"][0]["outcome"], "wrong_record")
 
     def test_changed_answer_invalidates_previous_audit(self):
         row = self.row()
-        audit = prepare([row])[0]; audit.update(reviewer="R1", supported=True, complete=True)
+        audit = prepare([row])[0]
+        audit.update(reviewer="R1", supported=True, complete=True)
         row["answer"] = "Different answer"
         with self.assertRaises(ValueError):
             score([row], [audit])

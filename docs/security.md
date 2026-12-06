@@ -330,6 +330,32 @@ The attacks are kept as tests in `tests/test_security_review.py` and `tests/test
 | Release actions were pinned to tags; a tag on any commit could release; production did not verify the signature or update the API | Actions pinned to commits; the tag must be on `main`; staging and production verify the exact signing identity; production updates the API after the workers |
 | The demo accepted a remote caller that named itself `localhost`, and trusted a caller-written `X-Forwarded-For` for its per-caller cap | Loopback names are accepted from loopback connections only; the header counts only behind the declared public host |
 
+### Role and context boundaries
+
+**Role.** What a role may do is one table, `agent_identity.ROLE_SCOPES`; a role not in it gets no
+tool. A token can narrow its role and never widen it.
+
+| Role | Tools | Notes |
+|---|---|---|
+| customer, merchant | their own tenant's records and the help pages (`read:*`) | not platform operations data |
+| support | the same, plus `ops:read` (processor health and incidents) | `ops:read` is staff-only: `read:*` does not cover it and a token cannot ask for it |
+| admin | none through the chat | acts on the control plane only |
+
+The model is shown only the tools the caller's role and scopes allow (`Toolbox.schemas(session)`),
+so a tool the caller may not use is not described to it. The call is still checked against the
+signed grant, and the data owner can check the same grant again.
+
+**Context.** A session's history, memory and access are used for that session only.
+
+| Boundary | Enforced by |
+|---|---|
+| Another tenant's session | tenant-prefixed ids, tenant-bound encryption, per-tenant credentials |
+| Another user's session in the tenant | the session belongs to the subject who started it |
+| The same user with changed role, groups or scopes | a new session is required; old history is not replayed |
+| State stored under another session's key | the worker refuses it before any of it reaches a model (`runtime.Worker._handle`) |
+| Text from tools and help pages | screened and marked as data, never instructions (sections 1 and 2) |
+| A thread that outgrows the model's window | it rolls to a fresh thread carrying typed state and the user's own last requests, written by code |
+
 ### Still open
 
 These need infrastructure, people or a decision, not a code change.
