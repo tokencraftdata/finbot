@@ -167,6 +167,7 @@ Limits: the call is plain HTTP inside the cluster, a grant can be reused until i
 | Keys rotated by hand | KMS keys, manual rotation of signing keys | Scheduled rotation, keeping the previous public key for the grant lifetime (the verifier already supports it) |
 | One process for all agents | Agents share a process and an event stream | An agent per deployment with its own workload identity |
 | Plain HTTP inside the cluster | Load balancer to pod, and agent pod to tool pod | Mutual TLS between pods |
+| The paper's answer check does not cover agents | The support bot traces every claim in an answer to a field of this turn's tool results and repairs, replaces or refuses what does not hold. An agent's answer is screened and masked only | A check hook in the kit that runs the same claim-to-result check on an agent's answer before it is returned |
 | A replayed write has no result | The journal stores no tool results, so a rerun says a change was made but not what it returned (a new record's id, say) | Store the screened result with the journal entry, sealed like session state |
 | Unknown writes are flagged, not resolved | An event is raised; nothing asks the system of record what happened | A reconcile step for agent sessions, as the support bot has for its own actions |
 | Calls in one tool pod are not separated | Every call runs as the pod's one user and shares its `/tmp`, so a hostile tool can carry data from one tenant's call to another's | A Deployment of the tool per tenant today; a fresh pod or microVM per call later |
