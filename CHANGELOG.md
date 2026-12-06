@@ -53,7 +53,28 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   session, enumeration risk on repeats, and more; see docs/requirements.md).
 - Leaked SQLite connections in tests.
 
+### Security
+- Fixes from a three-part security review (request boundary, data and storage, deployment); the
+  full list, and what is still open, is in docs/security.md section 6. Regression tests:
+  `tests/test_security_review.py`, `tests/test_infra.py`.
+- Card detection reads disguised numbers (other separators, invisible characters, look-alike
+  digits, one digit at a time) and runs in linear time.
+- The ticket desk and the control plane are tenant-scoped, with one operator tenant
+  (`FINBOT_PLATFORM_TENANT`) allowed to act across tenants.
+- AWS stack: endpoint policies, CloudTrail, alarms, an audit delivery path that pods cannot write
+  to, narrower pod permissions. Release pipeline: actions pinned to commits, tags must be on
+  `main`, signature verified before production.
+
 ### Upgrade notes
+- Set `FINBOT_PLATFORM_TENANT` and `FINBOT_ENCRYPTION_REQUIRED=1`; with `FINBOT_REQUIRE_KMS_KEYS=1`
+  the service does not start without them.
+- **Deploy the API before the workers.** Workers now refuse a queue message without the caller's
+  access, which only the new API sends.
+- Ticket ids are 16 hex digits. Approval tickets opened before the upgrade are asked for again.
+- The stack takes two new parameters, `NodeSecurityGroupId` and `AlarmEmail`. Send the finbot
+  namespace's logs to the `/finbot/audit` log group; pods no longer write to the audit bucket.
+- The model chain in `deploy/k8s/config.yaml` is one region. A second region needs its own
+  Bedrock endpoint and a data residency decision.
 - **Drain old workers before starting new ones**; do not run old and new store writers together.
 - Old DynamoDB sessions without a fixed expiry, and sessions with pre-tenant ids, need a new
   session. `fbenc1:` values still decrypt.

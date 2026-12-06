@@ -360,12 +360,33 @@ class DemoApp:
         finally:
             self.slots.release()
 
+    @staticmethod
+    def _local(environ) -> bool:
+        """The connection itself comes from this machine and no proxy passed it on."""
+        return (environ.get("REMOTE_ADDR", "127.0.0.1") in ("127.0.0.1", "::1")
+                and "HTTP_X_FORWARDED_FOR" not in environ)
+
+    def _client(self, environ) -> str:
+        """Whose request this is, for the per-caller cap.
+
+        Behind the public host's front end, that is the last address in X-Forwarded-For: the
+        front end appends it, and earlier entries come from the caller. With no front end the
+        whole header comes from the caller, who could change it on every request to dodge the
+        cap, so only the connection's own address counts."""
+        if self.public:
+            forwarded = environ.get("HTTP_X_FORWARDED_FOR", "").split(",")[-1].strip()
+            if forwarded:
+                return forwarded
+        return environ.get("REMOTE_ADDR", "")
+
     def _handle(self, environ, start_response):
         status, mime, body = "200 OK", "application/json; charset=utf-8", b""
         payload: dict | None
         try:
             host = environ.get("HTTP_HOST", "")
             scheme = self.origins.get(host)
+            if scheme == "http" and not self._local(environ):
+                scheme = None       # a remote caller that names itself "localhost" in the Host header
             if scheme is None or environ.get("HTTP_ORIGIN", f"{scheme}://{host}") != f"{scheme}://{host}":
                 status, payload = "403 Forbidden", {"error": "Use the demo's own origin."}
             elif environ["REQUEST_METHOD"] == "GET" and environ["PATH_INFO"] in {
@@ -419,10 +440,7 @@ class DemoApp:
                         request = json.loads(environ["wsgi.input"].read(size))
                         if environ["PATH_INFO"] == "/api/conversation":
                             from .clarification_conversation import run_conversation
-                            # The host's front end appends the caller's address last; earlier
-                            # entries come from the caller and could be forged to dodge the cap.
-                            forwarded = environ.get("HTTP_X_FORWARDED_FOR", "").split(",")[-1].strip()
-                            payload = run_conversation(request, client=forwarded or environ.get("REMOTE_ADDR", ""))
+                            payload = run_conversation(request, client=self._client(environ))
                         elif environ["PATH_INFO"] == "/api/study":
                             from .clarification_study import run_study
                             payload = run_study(request, self.study_model)
@@ -435,9 +453,8 @@ class DemoApp:
                             live = request.get("live", False)
                             if type(live) is not bool:
                                 raise ValueError("live must be true or false.")
-                            forwarded = environ.get("HTTP_X_FORWARDED_FOR", "").split(",")[-1].strip()
                             payload = run_demo(request.get("question", ""), request.get("fault", "none"), live=live,
-                                               client=forwarded or environ.get("REMOTE_ADDR", ""))
+                                               client=self._client(environ))
             else:
                 status, payload = "404 Not Found", {"error": "Route not found."}
         except (ValueError, TypeError, UnicodeError):

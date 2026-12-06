@@ -135,7 +135,7 @@ class ToolBox:
                                 "transaction failed after get_transaction."),
                 "input_schema": {"type": "object", "additionalProperties": False,
                                  "properties": {"txn_id": {"type": "string", "pattern": "^txn_[A-Za-z0-9]{6,}$"},
-                                                "limit": {"type": "integer"}},
+                                                "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
                                  "required": ["txn_id", "limit"]},
                 "strict": True,
             },

@@ -251,6 +251,16 @@ class SessionStore:
         r = self.db.execute("SELECT value FROM control WHERE key=?", (key,)).fetchone()
         return json.loads(r[0]) if r else None
 
+    def update_control(self, key: str, change) -> dict:
+        """Read, change and write one control value as a single step: `change(current or None)`
+        returns the new value. Two writers cannot overwrite each other (the revocation list)."""
+        with self._tx() as db:
+            r = db.execute("SELECT value FROM control WHERE key=?", (key,)).fetchone()
+            value = change(json.loads(r[0]) if r else None)
+            db.execute("INSERT INTO control VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                       "value=excluded.value, updated=excluded.updated", (key, json.dumps(value), self.clock()))
+            return value
+
     # ---------------------------------------------------------------- shared counters (rate limits)
 
     def incr_counter(self, key: str, ttl_s: float) -> int:

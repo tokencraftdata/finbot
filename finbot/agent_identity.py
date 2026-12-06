@@ -71,7 +71,9 @@ def scope_for_tool(tool: str) -> str | None:
 def allows(scopes: Iterable[str], needed: str) -> bool:
     """`needed` is "<resource>:<action>"; "read:*" grants every read."""
     have = set(scopes)
-    _, action = needed.split(":", 1)
+    _, sep, action = needed.partition(":")
+    if not sep:                      # not "<resource>:<action>": it names nothing we grant
+        return False
     return needed in have or f"{action}:*" in have
 
 

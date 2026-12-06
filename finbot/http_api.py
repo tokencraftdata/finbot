@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import uuid
 from collections.abc import Callable, Iterable
@@ -36,6 +37,7 @@ from .ratelimit import RateLimited
 from .security import AuthError, Forbidden
 from .service import BadRequest, ChatService
 from .store import LeaseHeld, StaleWrite
+from .tenancy import TenantViolation
 
 log = logging.getLogger("finbot.http")
 
@@ -115,7 +117,7 @@ class App:
         except AuthError as e:
             log.info("auth failed rid=%s: %s", rid, e)
             code, payload, extra = 401, {"error": "unauthorized"}, [("WWW-Authenticate", 'Bearer realm="finbot"')]
-        except Forbidden:
+        except (Forbidden, TenantViolation):     # a tenant check that failed is a refusal, not a crash
             code, payload, extra = 403, {"error": "forbidden"}, []
         except BadRequest as e:
             code, payload, extra = 400, {"error": str(e)}, []
@@ -166,10 +168,11 @@ class App:
         if path == "/v1/admin/revocations":
             token, body = _token(environ), _body(environ)
             exp = body.get("expires_at", 0)
-            if not isinstance(exp, (int, float)):
-                raise HttpError(400, "expires_at must be a number")
+            if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not math.isfinite(exp) or exp < 0:
+                raise HttpError(400, "expires_at must be a finite, non-negative number")
             return 200, self.service.revoke(token, jti=_str(body, "jti"), expires_at=float(exp),
-                                            subject=_str(body, "subject")), []
+                                            subject=_str(body, "subject"),
+                                            tenant_id=_str(body, "tenant_id")), []
         raise HttpError(404, "not found")
 
 

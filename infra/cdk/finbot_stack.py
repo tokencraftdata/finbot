@@ -32,19 +32,24 @@ roles are passed in by ARN.
 
 from __future__ import annotations
 
-from aws_cdk import CfnOutput, CfnParameter, Duration, RemovalPolicy, Stack
+from aws_cdk import CfnOutput, CfnParameter, Duration, RemovalPolicy, Stack, Tags
 from aws_cdk import aws_certificatemanager as acm
+from aws_cdk import aws_cloudtrail as cloudtrail
+from aws_cdk import aws_cloudwatch as cw
+from aws_cdk import aws_cloudwatch_actions as cw_actions
 from aws_cdk import aws_dynamodb as ddb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_elasticloadbalancingv2 as elbv2
 from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets_
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_kinesisfirehose as firehose
 from aws_cdk import aws_kms as kms
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_opensearchserverless as aoss
 from aws_cdk import aws_s3 as s3
+from aws_cdk import aws_sns as sns
 from aws_cdk import aws_sqs as sqs
 from aws_cdk import aws_wafv2 as waf
 from constructs import Construct
@@ -65,7 +70,10 @@ def handler(event, context):
     url = os.environ["JWKS_SOURCE_URL"]
     if not url.startswith("https://"):
         raise ValueError("JWKS source must be https")
-    with urllib.request.urlopen(url, timeout=10) as r:
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            raise ValueError("JWKS source redirected")   # a redirect could leave https or the provider
+    with urllib.request.build_opener(NoRedirect).open(url, timeout=10) as r:
         doc = json.loads(r.read(65536))
     keys = doc.get("keys") if isinstance(doc, dict) else None
     if not keys or any("d" in k or "k" in k for k in keys):
@@ -137,6 +145,11 @@ class FinbotStack(Stack):
         # AWS-managed prefix lists of the gateway endpoints (com.amazonaws.<region>.s3 / .dynamodb)
         s3_prefix_list = CfnParameter(self, "S3PrefixListId", description="Managed prefix list id for S3")
         ddb_prefix_list = CfnParameter(self, "DynamoDbPrefixListId", description="Managed prefix list id for DynamoDB")
+        node_sg_id = CfnParameter(self, "NodeSecurityGroupId", type="AWS::EC2::SecurityGroup::Id",
+                                  description="Security group of the EKS nodes (DNS, health probes, image pulls)")
+        alarm_email = CfnParameter(self, "AlarmEmail", description="Where security and availability alarms are sent")
+        Tags.of(self).add("app", "finbot")
+        Tags.of(self).add("data-classification", "cardholder-adjacent")   # marks the scope for PCI DSS reviews
 
         # ------------------------------------------------------------ keys
         data_key = kms.Key(
@@ -177,9 +190,18 @@ class FinbotStack(Stack):
         grant_key.add_to_resource_policy(
             iam.PolicyStatement(
                 principals=[iam.ArnPrincipal(worker_role.role_arn)],
-                actions=["kms:Sign", "kms:GetPublicKey"],
+                actions=["kms:Sign"],
                 resources=["*"],
                 conditions={"StringEquals": {"kms:SigningAlgorithm": "ECDSA_SHA_256"}},
+            )
+        )
+        # The public half is not secret. It needs its own statement: a GetPublicKey request carries
+        # no signing algorithm, so the condition above would deny it and no worker could start.
+        grant_key.add_to_resource_policy(
+            iam.PolicyStatement(
+                principals=[iam.ArnPrincipal(r.role_arn) for r in (api_role, worker_role)],
+                actions=["kms:GetPublicKey"],
+                resources=["*"],
             )
         )
         audit_mac_key = kms.Key(
@@ -223,7 +245,7 @@ class FinbotStack(Stack):
             encryption=sqs.QueueEncryption.KMS,
             encryption_master_key=data_key,
             enforce_ssl=True,
-            retention_period=Duration.days(14),
+            retention_period=Duration.days(1),   # a failed turn's text is kept no longer than a session lives
         )
         queue = sqs.Queue(
             self,
@@ -295,9 +317,19 @@ class FinbotStack(Stack):
                 resources=[table.table_arn],
                 conditions={"ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["TICKETS"]}},
             ))
-        queue.grant_send_messages(api_role)
-        queue.grant_consume_messages(worker_role)
-        dlq.grant_send_messages(worker_role)
+        # Queue access, spelled out. The CDK grant helpers would also give each role plain
+        # kms:Decrypt / GenerateDataKey on the data key, which lets a pod use the key outside SQS and
+        # without a finbot `purpose` context, undoing the key policy above.
+        via_sqs = {"StringEquals": {"kms:ViaService": f"sqs.{self.region}.amazonaws.com"}}
+        send = ["sqs:SendMessage", "sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
+        consume = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility",
+                   "sqs:GetQueueAttributes", "sqs:GetQueueUrl"]
+        api_role.add_to_principal_policy(iam.PolicyStatement(actions=send, resources=[queue.queue_arn]))
+        worker_role.add_to_principal_policy(iam.PolicyStatement(actions=consume, resources=[queue.queue_arn]))
+        worker_role.add_to_principal_policy(iam.PolicyStatement(actions=send, resources=[dlq.queue_arn]))
+        for role in (api_role, worker_role):
+            role.add_to_principal_policy(iam.PolicyStatement(
+                actions=["kms:Decrypt", "kms:GenerateDataKey"], resources=[data_key.key_arn], conditions=via_sqs))
 
         audit = s3.Bucket(
             self,
@@ -312,8 +344,104 @@ class FinbotStack(Stack):
             object_lock_default_retention=s3.ObjectLockRetention.compliance(Duration.days(365)),
             removal_policy=RemovalPolicy.RETAIN,
         )
-        audit.grant_put(worker_role)
-        audit.grant_put(api_role)
+        # Audit records leave a pod on stdout only (FINBOT_AUDIT="-"). The cluster's log collector
+        # sends the finbot namespace to this log group, and the delivery stream copies every record
+        # into the write-once bucket. No pod role can write, overwrite, read or lock an audit object.
+        audit_log = logs.LogGroup(
+            self,
+            "AuditLog",
+            log_group_name="/finbot/audit",
+            retention=logs.RetentionDays.THIRTEEN_MONTHS,   # PCI DSS 10.5.1: 12 months, 3 at hand
+            encryption_key=audit_key,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+        delivery_role = iam.Role(self, "AuditDeliveryRole",
+                                 assumed_by=iam.ServicePrincipal("firehose.amazonaws.com"))
+        delivery_role.add_to_policy(iam.PolicyStatement(
+            actions=["s3:PutObject", "s3:AbortMultipartUpload", "s3:GetBucketLocation", "s3:ListBucket",
+                     "s3:ListBucketMultipartUploads"],
+            resources=[audit.bucket_arn, audit.arn_for_objects("audit/*")]))
+        delivery_role.add_to_policy(iam.PolicyStatement(
+            actions=["kms:GenerateDataKey"], resources=[audit_key.key_arn],
+            conditions={"StringEquals": {"kms:ViaService": f"s3.{self.region}.amazonaws.com"}}))
+        delivery = firehose.CfnDeliveryStream(
+            self,
+            "AuditDelivery",
+            delivery_stream_type="DirectPut",
+            delivery_stream_encryption_configuration_input=(
+                firehose.CfnDeliveryStream.DeliveryStreamEncryptionConfigurationInputProperty(
+                    key_type="CUSTOMER_MANAGED_CMK", key_arn=audit_key.key_arn)),
+            extended_s3_destination_configuration=firehose.CfnDeliveryStream.ExtendedS3DestinationConfigurationProperty(
+                bucket_arn=audit.bucket_arn,
+                role_arn=delivery_role.role_arn,
+                prefix="audit/!{timestamp:yyyy/MM/dd}/",
+                error_output_prefix="audit-errors/!{firehose:error-output-type}/",
+                buffering_hints=firehose.CfnDeliveryStream.BufferingHintsProperty(interval_in_seconds=60,
+                                                                                size_in_m_bs=5),
+                compression_format="UNCOMPRESSED",   # CloudWatch Logs already gzips what it sends
+            ),
+        )
+        delivery.node.add_dependency(delivery_role)
+        audit_key.grant(delivery_role, "kms:GenerateDataKey", "kms:Decrypt")   # the stream's own encryption
+        logs_to_delivery = iam.Role(self, "AuditSubscriptionRole",
+                                    assumed_by=iam.ServicePrincipal(f"logs.{self.region}.amazonaws.com"))
+        logs_to_delivery.add_to_policy(iam.PolicyStatement(
+            actions=["firehose:PutRecord", "firehose:PutRecordBatch"], resources=[delivery.attr_arn]))
+        subscription = logs.CfnSubscriptionFilter(
+            self,
+            "AuditToBucket",
+            log_group_name=audit_log.log_group_name,
+            filter_pattern="",                       # every record
+            destination_arn=delivery.attr_arn,
+            role_arn=logs_to_delivery.role_arn,
+        )
+        subscription.node.add_dependency(logs_to_delivery)
+        # The people who check the audit trail are not the pods that write it: this role can read
+        # the bucket and verify record MACs, and nothing else. It needs MFA to assume.
+        auditor = iam.Role(
+            self,
+            "AuditorRole",
+            role_name="finbot-auditor",
+            assumed_by=iam.AccountRootPrincipal().with_conditions({"Bool": {"aws:MultiFactorAuthPresent": "true"}}),
+            max_session_duration=Duration.hours(1),
+            description="Reads the finbot audit trail and verifies its hash chain; cannot write or delete",
+        )
+        audit.grant_read(auditor)
+        audit_log.grant_read(auditor)
+        audit_mac_key.add_to_resource_policy(
+            iam.PolicyStatement(
+                principals=[iam.ArnPrincipal(auditor.role_arn)],
+                actions=["kms:VerifyMac"],
+                resources=["*"],
+                conditions={"StringEquals": {"kms:MacAlgorithm": "HMAC_SHA_256"}},
+            )
+        )
+        # Who used which key and who read the audit bucket, kept for a year in a bucket of its own.
+        trail_bucket = s3.Bucket(
+            self,
+            "TrailLogs",
+            encryption=s3.BucketEncryption.KMS,
+            encryption_key=audit_key,
+            bucket_key_enabled=True,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            versioned=True,
+            object_lock_enabled=True,
+            object_lock_default_retention=s3.ObjectLockRetention.compliance(Duration.days(365)),
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+        trail = cloudtrail.Trail(
+            self,
+            "Trail",
+            bucket=trail_bucket,
+            encryption_key=audit_key,
+            enable_file_validation=True,
+            include_global_service_events=True,
+            is_multi_region_trail=True,
+            send_to_cloud_watch_logs=False,
+        )
+        trail.add_s3_event_selector([cloudtrail.S3EventSelector(bucket=audit)],
+                                    read_write_type=cloudtrail.ReadWriteType.ALL)
         alb_logs = s3.Bucket(
             self,
             "AlbLogs",
@@ -335,9 +463,27 @@ class FinbotStack(Stack):
                 ec2.SubnetConfiguration(name="app", subnet_type=ec2.SubnetType.PRIVATE_ISOLATED, cidr_mask=20),
             ],
         )
-        vpc.add_flow_log("FlowLogs")
-        vpc.add_gateway_endpoint("DynamoDb", service=ec2.GatewayVpcEndpointAwsService.DYNAMODB)
-        vpc.add_gateway_endpoint("S3", service=ec2.GatewayVpcEndpointAwsService.S3)
+        flow_log_group = logs.LogGroup(self, "FlowLogGroup", retention=logs.RetentionDays.THIRTEEN_MONTHS,
+                                       encryption_key=audit_key, removal_policy=RemovalPolicy.RETAIN)
+        vpc.add_flow_log("FlowLogs", destination=ec2.FlowLogDestination.to_cloud_watch_logs(flow_log_group))
+        # Endpoint policies. Without one, an endpoint carries any request: a breached pod could use
+        # an attacker's own credentials to copy data into the attacker's bucket, straight through
+        # the "no internet" network. Requests must come from this account's principals, and for S3
+        # and DynamoDB the target must be this account's too.
+        own_principals = {"StringEquals": {"aws:PrincipalAccount": self.account}}
+        own_resources = {"StringEquals": {"aws:PrincipalAccount": self.account, "aws:ResourceAccount": self.account}}
+
+        def only(conditions: dict) -> iam.PolicyStatement:
+            return iam.PolicyStatement(principals=[iam.AnyPrincipal()], actions=["*"], resources=["*"],
+                                       conditions=conditions)
+        ddb_endpoint = vpc.add_gateway_endpoint("DynamoDb", service=ec2.GatewayVpcEndpointAwsService.DYNAMODB)
+        ddb_endpoint.add_to_policy(only(own_resources))
+        s3_endpoint = vpc.add_gateway_endpoint("S3", service=ec2.GatewayVpcEndpointAwsService.S3)
+        s3_endpoint.add_to_policy(only(own_resources))
+        s3_endpoint.add_to_policy(iam.PolicyStatement(     # ECR keeps image layers in a bucket AWS owns
+            principals=[iam.AnyPrincipal()], actions=["s3:GetObject"],
+            resources=[f"arn:{self.partition}:s3:::prod-{self.region}-starport-layer-bucket/*"],
+            conditions=own_principals))
         # Pods: outbound HTTPS to the endpoints and gateway prefix lists only. The API pods also
         # take traffic from the ALB (below); worker pods take none.
         pod_sg = ec2.SecurityGroup(
@@ -363,8 +509,21 @@ class FinbotStack(Stack):
             ("EcrApi", ec2.InterfaceVpcEndpointAwsService.ECR),          # image pulls with no NAT
             ("EcrDocker", ec2.InterfaceVpcEndpointAwsService.ECR_DOCKER),
         ):
-            vpc.add_interface_endpoint(name, service=svc, private_dns_enabled=True,
-                                       security_groups=[endpoint_sg], open=False)
+            endpoint = vpc.add_interface_endpoint(name, service=svc, private_dns_enabled=True,
+                                                  security_groups=[endpoint_sg], open=False)
+            endpoint.add_to_policy(only(own_principals))
+
+        # The nodes the pods run on. Pods with their own security group still resolve names through
+        # the cluster DNS on the nodes and are probed by the kubelet from them, and the nodes pull
+        # images through the ECR endpoints. Without these rules the first deploy fails, and the
+        # likely "fix" under pressure is a wide-open rule.
+        node_sg = ec2.SecurityGroup.from_security_group_id(self, "NodeSg", node_sg_id.value_as_string, mutable=True)
+        endpoint_sg.add_ingress_rule(node_sg, ec2.Port.tcp(443), "nodes to AWS APIs (image pulls)")
+        for sg in (pod_sg, worker_sg):
+            for port, what in ((ec2.Port.udp(53), "cluster DNS"), (ec2.Port.tcp(53), "cluster DNS over TCP")):
+                sg.add_egress_rule(node_sg, port, what)
+                node_sg.add_ingress_rule(sg, port, what)
+        pod_sg.add_ingress_rule(node_sg, ec2.Port.tcp(8080), "kubelet health probes")
 
         # The help-page index (OpenSearch Serverless) has its own kind of endpoint.
         aoss.CfnVpcEndpoint(
@@ -384,6 +543,7 @@ class FinbotStack(Stack):
             encryption=s3.BucketEncryption.S3_MANAGED,
             enforce_ssl=True,
             versioned=True,
+            lifecycle_rules=[s3.LifecycleRule(noncurrent_version_expiration=Duration.days(30))],
             removal_policy=RemovalPolicy.RETAIN,
         )
         jwks_bucket.grant_read(api_role, JWKS_OBJECT)
@@ -394,6 +554,9 @@ class FinbotStack(Stack):
             handler="index.handler",
             code=lambda_.Code.from_inline(JWKS_MIRROR),
             timeout=Duration.seconds(30),
+            reserved_concurrent_executions=1,
+            log_group=logs.LogGroup(self, "JwksMirrorLog", retention=logs.RetentionDays.THIRTEEN_MONTHS,
+                                    encryption_key=audit_key, removal_policy=RemovalPolicy.RETAIN),
             environment={"JWKS_SOURCE_URL": jwks_source.value_as_string, "BUCKET": jwks_bucket.bucket_name,
                          "OBJECT": JWKS_OBJECT},
         )
@@ -523,8 +686,9 @@ class FinbotStack(Stack):
             self,
             "WafLogs",
             log_group_name="aws-waf-logs-finbot",
-            retention=logs.RetentionDays.ONE_YEAR,
+            retention=logs.RetentionDays.THIRTEEN_MONTHS,
             encryption_key=audit_key,
+            removal_policy=RemovalPolicy.RETAIN,
         )
         audit_key.grant_encrypt_decrypt(iam.ServicePrincipal(f"logs.{self.region}.amazonaws.com"))
         waf.CfnLoggingConfiguration(
@@ -534,6 +698,39 @@ class FinbotStack(Stack):
             log_destination_configs=[waf_logs.log_group_arn],
             redacted_fields=[waf.CfnLoggingConfiguration.FieldToMatchProperty(single_header={"Name": "authorization"})],
         )
+
+        # Alarms. A control nobody is told about is not monitoring (PCI DSS 10.4.1.1, 10.7.2).
+        alarm_topic = sns.Topic(self, "Alarms", master_key=audit_key, enforce_ssl=True)
+        sns.Subscription(self, "AlarmEmailSub", topic=alarm_topic, protocol=sns.SubscriptionProtocol.EMAIL,
+                         endpoint=alarm_email.value_as_string)
+        audit_key.grant(iam.ServicePrincipal("cloudwatch.amazonaws.com"), "kms:Decrypt", "kms:GenerateDataKey*")
+
+        def class_count(event_class: str) -> cw.Metric:
+            """How often one class of security event appears in the audit trail."""
+            name = "".join(part.title() for part in event_class.split("_"))
+            logs.MetricFilter(self, f"{name}Filter", log_group=audit_log, metric_namespace="Finbot/Security",
+                              metric_name=name, default_value=0,
+                              filter_pattern=logs.FilterPattern.string_value("$.class", "=", event_class))
+            return cw.Metric(namespace="Finbot/Security", metric_name=name, statistic="Sum",
+                             period=Duration.minutes(5))
+        alarms = {
+            "CardDataInAnswer": (class_count("egress_leak"), 1, cw.TreatMissingData.NOT_BREACHING),
+            "DeadLetters": (dlq.metric_approximate_number_of_messages_visible(period=Duration.minutes(5)), 1,
+                            cw.TreatMissingData.NOT_BREACHING),
+            "OldestTurnWaiting": (queue.metric_approximate_age_of_oldest_message(period=Duration.minutes(5)), 300,
+                                  cw.TreatMissingData.NOT_BREACHING),
+            "JwksMirrorFailing": (mirror.metric_errors(period=Duration.minutes(15)), 1,
+                                  cw.TreatMissingData.NOT_BREACHING),
+            # No copy at all for two runs is also a failure: pods would keep trusting stale keys.
+            "JwksMirrorSilent": (mirror.metric_invocations(period=Duration.minutes(30)), 1, None),
+        }
+        for name, (metric, threshold, missing) in alarms.items():
+            alarm = cw.Alarm(
+                self, name, metric=metric, threshold=threshold, evaluation_periods=1,
+                comparison_operator=(cw.ComparisonOperator.LESS_THAN_THRESHOLD if missing is None
+                                     else cw.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD),
+                treat_missing_data=missing or cw.TreatMissingData.BREACHING)
+            alarm.add_alarm_action(cw_actions.SnsAction(alarm_topic))
 
         for name, value in (
             ("AlbDns", alb.load_balancer_dns_name),
@@ -547,6 +744,8 @@ class FinbotStack(Stack):
             ("WebAclArn", acl.attr_arn),
             ("QueueUrl", queue.queue_url),
             ("AuditBucket", audit.bucket_name),
+            ("AuditLogGroup", audit_log.log_group_name),
+            ("AlarmTopicArn", alarm_topic.topic_arn),
             ("SessionsTable", table.table_name),
             ("TenantDataRoleArn", tenant_role.role_arn),
         ):

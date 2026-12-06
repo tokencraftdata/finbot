@@ -26,8 +26,10 @@ from dataclasses import asdict, dataclass, field
 from .pii import mask_pii
 
 TOKEN = re.compile(r"[a-z0-9_]+")
-HEADING = re.compile(r"<h([1-4])[^>]*>(.*?)</h\1>", re.I | re.S)
-TAG = re.compile(r"<[^>]+>")
+# Bounded on purpose. With open-ended parts, a page of unclosed "<h1>" tags made every tag scan
+# to the end of the page: seconds for 100 KB. A heading is at most 500 characters here.
+HEADING = re.compile(r"<h([1-4])[^<>]{0,200}>(.{0,500}?)</h\1>", re.I | re.S)
+TAG = re.compile(r"<[^<>]+>")
 
 
 STOP = frozenset("""

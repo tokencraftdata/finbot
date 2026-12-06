@@ -216,7 +216,7 @@ class Container:
     @cached_property
     def authorizer(self):
         from .security import Authorizer
-        return self._get("authorizer", Authorizer)
+        return self._get("authorizer", lambda: Authorizer(self.settings.platform_tenant))
 
     @cached_property
     def control(self):

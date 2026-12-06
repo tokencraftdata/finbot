@@ -201,7 +201,7 @@ class TokenLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(AuthError, "revoked"):
             pod_b.verify(t1)
         pod_b.verify(t2)
-        pod_a.revocations.revoke_subject("u2")
+        pod_a.revocations.revoke_subject("u2", "t")
         self.clock.t += 3
         with self.assertRaisesRegex(AuthError, "revoked"):
             pod_b.verify(t2)
@@ -209,13 +209,13 @@ class TokenLifecycle(unittest.TestCase):
         pod_b.verify(pod_a.issue({"sub": "u2", "tenant_id": "t", "role": "customer"}))   # new sign-in works
 
     def test_only_admin_revokes_through_the_service(self):
-        c = container(self.clock)
+        c = container(self.clock, platform_tenant="internal")
         self.addCleanup(c.close)
         user = c.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"})
         admin = c.verifier.issue({"sub": "ops", "tenant_id": "internal", "role": "admin"})
         with self.assertRaises(Forbidden):
-            c.service.revoke(user, subject="u1")
-        c.service.revoke(admin, subject="u1")
+            c.service.revoke(user, subject="u1", tenant_id="m_100")
+        c.service.revoke(admin, subject="u1", tenant_id="m_100")
         with self.assertRaisesRegex(AuthError, "revoked"):
             c.service.start(user)
 
@@ -489,7 +489,7 @@ class FetchAndSqlInjection(unittest.TestCase):
     def test_ingestion_fetches_https_only(self):
         import urllib.request
 
-        from finbot.ingestion.sources import _HttpsOnlyRedirects, _open, _require_https
+        from finbot.ingestion.sources import _open, _require_https, _SafeRedirects
         for bad in ("file:///etc/passwd", "http://169.254.169.254/latest/meta-data/", "ftp://x/y", "https:///nohost"):
             with self.assertRaises(ValueError):
                 _require_https(bad)
@@ -498,7 +498,7 @@ class FetchAndSqlInjection(unittest.TestCase):
         _require_https("https://docs.example.com/page")
         req = urllib.request.Request("https://docs.example.com/a")
         with self.assertRaises(ValueError):          # a redirect to plain http or file is refused
-            _HttpsOnlyRedirects().redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")
+            _SafeRedirects().redirect_request(req, None, 302, "Found", {}, "file:///etc/passwd")
 
     def test_vector_table_name_must_be_an_identifier(self):
         from finbot.ingestion.vectorstores import PgVectorStore

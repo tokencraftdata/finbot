@@ -32,7 +32,8 @@ class Clock:
 
 def settings(**kw):
     base = {"llm_provider": "fake", "guardrail_provider": "local", "kb_path": "/nonexistent", "data_dir": "",
-            "auth_mode": "hmac", "auth_secret": SECRET}
+            "auth_mode": "hmac", "auth_secret": SECRET,
+            "platform_tenant": "internal"}      # the operator's staff sign in under this tenant
     return Settings(**{**base, **kw})
 
 

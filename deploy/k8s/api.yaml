@@ -29,7 +29,10 @@ spec:
           image: REGISTRY/finbot:VERSION
           command: ["gunicorn", "finbot.http_api:app_from_env()", "--bind", "0.0.0.0:8080",
                     "--workers", "2", "--threads", "4", "--limit-request-line", "2048",
-                    "--limit-request-field_size", "8190", "--forwarded-allow-ips", "*"]
+                    "--limit-request-field_size", "8190", "--worker-tmp-dir", "/tmp",
+                    # The load balancer's addresses change, so they cannot be listed here. The pod's
+                    # security group is what limits port 8080 to the load balancer and the node.
+                    "--forwarded-allow-ips", "*"]
           ports: [{containerPort: 8080, name: http}]
           envFrom:
             - configMapRef: {name: finbot-config}
@@ -43,6 +46,11 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}      # gunicorn's heartbeat files; the root filesystem is read-only
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
 ---
 apiVersion: v1
 kind: Service

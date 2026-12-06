@@ -3,7 +3,8 @@
     inline   ChatService calls Worker.handle. One process does everything: dev, tests, a single box.
     queue    the API never runs a turn and never calls a model. It returns the committed answer if
              the message already has one; otherwise it enqueues {session_id, msg_id, tenant_id,
-             text} on the FIFO turn queue (group = session, dedup = msg_id) and polls the session
+             text, principal} on the FIFO turn queue (group = session, dedup = tenant, session
+             and msg_id together) and polls the session
              store for the commit, up to `wait_s`. If no commit arrives in time it returns
              "pending" (HTTP 202) and the client resends the same msg_id later, which is safe:
              the queue deduplicates by msg_id and the worker's journal returns a committed turn
@@ -25,7 +26,8 @@ class InlineDispatcher:
     def __init__(self, worker):
         self.worker = worker
 
-    def run(self, tenant_id: str, session_id: str, msg_id: str, text: str) -> dict:
+    def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
+            principal: dict | None = None) -> dict:
         return self.worker.handle(session_id, msg_id, text)
 
 
@@ -37,11 +39,15 @@ class QueueDispatcher:
         self.queue, self.store, self.wait_s, self.poll_s = queue, store, wait_s, poll_s
         self.sleep, self.clock = sleep, clock
 
-    def run(self, tenant_id: str, session_id: str, msg_id: str, text: str) -> dict:
+    def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
+            principal: dict | None = None) -> dict:
         done = self.store.reply(session_id, msg_id)
         if done is not None:                       # a resend of a committed turn: answer at once
             return {**done, "deduplicated": True}
-        self.queue.send({"session_id": session_id, "msg_id": msg_id, "tenant_id": tenant_id, "text": text})
+        body: dict = {"session_id": session_id, "msg_id": msg_id, "tenant_id": tenant_id, "text": text}
+        if principal is not None:      # the caller's verified access; the worker never takes more than this
+            body["principal"] = principal
+        self.queue.send(body)
         end = self.clock() + self.wait_s
         while self.clock() < end:
             self.sleep(self.poll_s)

@@ -58,7 +58,10 @@ tag vX.Y.Z ─► gate ─► image ──────────────�
 
 - **One image, promoted by digest.** Built once, scanned (HIGH/CRITICAL fail), signed keyless
   with cosign through GitHub's OIDC, with the SBOM attached as an attestation. Staging and
-  production verify the signature before deploying and deploy the digest, never a tag.
+  production each verify the signature before deploying (the certificate must name this
+  repository's `release.yml` at a `vX.Y.Z` tag) and deploy the digest, never a tag.
+- **Only reviewed code.** The tagged commit must be on `main`. Every action is pinned to a commit,
+  and repository variables reach a shell only through `env:`.
 - **Approvals.** The `production` environment has required reviewers; that review is the
   release approval. Nobody deploys to production from a laptop.
 - **Configuration is not code.** Guard rules go through the adaptive controller's own gate,

@@ -5,7 +5,11 @@
 #   image       build once; SBOM; Trivy (HIGH/CRITICAL fail); push by digest; cosign keyless signature
 #   release     GitHub release with the CHANGELOG section and the gate report attached
 #   staging     deploy the digest; smoke test; reconciliation; durability against staging   (environment)
-#   production  canary 10% -> 50% -> 100% with automatic rollback signals             (environment, approval)
+#   production  verify the signature; canary 10% -> 50% -> 100% with automatic rollback (environment, approval)
+#
+# Supply chain: every action is pinned to a commit (a tag can be moved to other code; the comment
+# says which tag the commit was). Repository variables reach a shell only through `env:`, never
+# pasted into the script text, so a variable's value cannot become shell commands.
 #
 # Not run against a real account yet: the registry, role ARNs and cluster names are repository
 # variables (vars.*) that must be set first. Jobs that need them are skipped while they are empty.
@@ -20,9 +24,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-        with: {persist-credentials: false}
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: the tagged commit is on main
+        run: |
+          # Anyone who can push a tag could otherwise release a commit that was never reviewed.
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || { echo "${GITHUB_REF_NAME} is not on main"; exit 1; }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -r requirements.txt ruff mypy -r infra/cdk/requirements.txt
       - name: tag matches the package version
@@ -31,7 +40,7 @@ jobs:
           test "v$v" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != package v$v"; exit 1; }
       - name: release gate (all gates, fixed thresholds)
         run: python scripts/release_check.py --report release-report.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         if: always()
         with: {name: release-report, path: release-report.md}
 
@@ -42,32 +51,35 @@ jobs:
     permissions: {contents: read, id-token: write}      # OIDC: AWS role and keyless signing
     outputs: {digest: "${{ steps.push.outputs.digest }}"}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with: {persist-credentials: false}
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a   # v4
         with: {role-to-assume: "${{ vars.RELEASE_ROLE_ARN }}", aws-region: "${{ vars.AWS_REGION }}"}
-      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783   # v2
       - name: build
+        env: {IMAGE: "${{ vars.ECR_REGISTRY }}/finbot:${{ github.ref_name }}"}
         run: |
           docker build --label org.opencontainers.image.version="${GITHUB_REF_NAME}" \
                        --label org.opencontainers.image.revision="${GITHUB_SHA}" \
-                       -t "${{ vars.ECR_REGISTRY }}/finbot:${GITHUB_REF_NAME}" .
-      - uses: anchore/sbom-action@v0
+                       -t "${IMAGE}" .
+      - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610   # v0
         with: {image: "${{ vars.ECR_REGISTRY }}/finbot:${{ github.ref_name }}", format: spdx-json,
                output-file: sbom.spdx.json}
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
         with: {image-ref: "${{ vars.ECR_REGISTRY }}/finbot:${{ github.ref_name }}", severity: "HIGH,CRITICAL",
                exit-code: "1", ignore-unfixed: true}
       - id: push
+        env: {IMAGE: "${{ vars.ECR_REGISTRY }}/finbot:${{ github.ref_name }}"}
         run: |
-          docker push "${{ vars.ECR_REGISTRY }}/finbot:${GITHUB_REF_NAME}"
-          echo "digest=$(docker inspect --format='{{index .RepoDigests 0}}' "${{ vars.ECR_REGISTRY }}/finbot:${GITHUB_REF_NAME}")" >> "$GITHUB_OUTPUT"
-      - uses: sigstore/cosign-installer@v3
+          docker push "${IMAGE}"
+          echo "digest=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}")" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac   # v3
       - name: sign the image and attach the SBOM (keyless, OIDC)
+        env: {DIGEST: "${{ steps.push.outputs.digest }}"}
         run: |
-          cosign sign --yes "${{ steps.push.outputs.digest }}"
-          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${{ steps.push.outputs.digest }}"
-      - uses: actions/upload-artifact@v4
+          cosign sign --yes "${DIGEST}"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${DIGEST}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with: {name: sbom, path: sbom.spdx.json}
 
   release:
@@ -75,16 +87,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with: {persist-credentials: false}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4
         with: {name: release-report}
       - name: release notes from CHANGELOG.md
         run: |
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "no CHANGELOG section for $v"; exit 1; }
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65   # v2
         with: {body_path: notes.md, files: release-report.md, draft: true}
 
   staging:
@@ -94,18 +106,21 @@ jobs:
     environment: staging
     permissions: {contents: read, id-token: write}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with: {persist-credentials: false}
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a   # v4
         with: {role-to-assume: "${{ vars.STAGING_DEPLOY_ROLE_ARN }}", aws-region: "${{ vars.AWS_REGION }}"}
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac   # v3
       - name: verify the signature, then deploy by digest
+        env: {DIGEST: "${{ needs.image.outputs.digest }}", CLUSTER: "${{ vars.STAGING_CLUSTER }}"}
         run: |
-          cosign verify "${{ needs.image.outputs.digest }}" \
-            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/" \
+          # Only an image this workflow signed, from a release tag of this repository.
+          cosign verify "${DIGEST}" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          aws eks update-kubeconfig --name "${{ vars.STAGING_CLUSTER }}"
-          kubectl -n finbot set image deployment/finbot-worker worker="${{ needs.image.outputs.digest }}"
-          kubectl -n finbot set image deployment/finbot-api api="${{ needs.image.outputs.digest }}"
+          aws eks update-kubeconfig --name "${CLUSTER}"
+          kubectl -n finbot set image deployment/finbot-worker worker="${DIGEST}"
+          kubectl -n finbot set image deployment/finbot-api api="${DIGEST}"
           kubectl -n finbot rollout status deployment/finbot-worker --timeout=10m
           kubectl -n finbot rollout status deployment/finbot-api --timeout=10m
       - name: post-deploy checks
@@ -120,12 +135,28 @@ jobs:
     environment: production          # required reviewers on this environment = the release approval
     permissions: {contents: read, id-token: write}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with: {persist-credentials: false}
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a   # v4
         with: {role-to-assume: "${{ vars.PROD_DEPLOY_ROLE_ARN }}", aws-region: "${{ vars.AWS_REGION }}"}
-      - name: canary rollout with automatic rollback (docs/release.md)
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac   # v3
+      - name: verify the signature again (staging ran in another job, hours or days ago)
+        env: {DIGEST: "${{ needs.image.outputs.digest }}"}
         run: |
-          aws eks update-kubeconfig --name "${{ vars.PROD_CLUSTER }}"
-          python scripts/rollout.py --image "${{ needs.image.outputs.digest }}" --steps 10,50,100 --bake-minutes 15 \
-            --metrics-cmd "${{ vars.CANARY_METRICS_CMD }}"
+          # Only an image this workflow signed, from a release tag of this repository.
+          cosign verify "${DIGEST}" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: canary rollout with automatic rollback (docs/release.md)
+        env:
+          DIGEST: "${{ needs.image.outputs.digest }}"
+          CLUSTER: "${{ vars.PROD_CLUSTER }}"
+          METRICS_CMD: "${{ vars.CANARY_METRICS_CMD }}"
+        run: |
+          test -n "${METRICS_CMD}" || { echo "set the CANARY_METRICS_CMD variable: no metrics, no rollout"; exit 1; }
+          aws eks update-kubeconfig --name "${CLUSTER}"
+          python scripts/rollout.py --image "${DIGEST}" --steps 10,50,100 --bake-minutes 15 \
+            --metrics-cmd "${METRICS_CMD}"
+          # The API pods take the new image once the workers are fully on it.
+          kubectl -n finbot set image deployment/finbot-api api="${DIGEST}"
+          kubectl -n finbot rollout status deployment/finbot-api --timeout=10m

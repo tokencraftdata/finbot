@@ -27,7 +27,7 @@ class Tickets(unittest.TestCase):
         self.c = container(Clock())
         self.addCleanup(self.c.close)
         self.bot = self.c.chatbot
-        self.desk = TicketDesk(self.c.tickets)
+        self.desk = self.c.ticket_desk
         self.txn = self.c.toolbox.txns.rows[DECLINED]
         self.saved = dict(self.txn)
         self.addCleanup(lambda: (self.txn.clear(), self.txn.update(self.saved)))

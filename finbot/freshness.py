@@ -19,7 +19,7 @@ from .policy import POLICY
 from .processors.codes import CANONICAL
 
 _URL = re.compile(r"https?://[^\s)\]>\"']+")
-_TAG = re.compile(r"<[^>]+>")
+_TAG = re.compile(r"<[^<>]+>")
 _SECTION = re.compile(r"<h[1-4][^>]*>(.*?)</h[1-4]>(.*?)(?=<h[1-4]|$)", re.I | re.S)
 _CODE_HEADING = re.compile(r"^\s*(?:code\s+)?([A-Z0-9_]{2,24})\b", re.I)
 _RETRYABLE = re.compile(r"retryable:\s*(yes|no)\b", re.I)

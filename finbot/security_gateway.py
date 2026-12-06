@@ -105,6 +105,9 @@ def _type_ok(kind: str | None, v: Any) -> bool:
     return True
 
 
+MAX_INT = 1_000_000          # no tool takes a larger integer; a schema may set tighter bounds
+
+
 def _check_args(schema: dict | None, args: dict) -> list[str]:
     """The arguments a model sent must fit the tool's JSON schema: known keys, required keys,
     string patterns, enums, integer types. Anything else is refused before the tool runs."""
@@ -120,6 +123,8 @@ def _check_args(schema: dict | None, args: dict) -> list[str]:
             reasons.append(f"bad_type:{k}")
         elif isinstance(v, str) and spec.get("pattern") and not re.fullmatch(spec["pattern"].strip("^$"), v):
             reasons.append(f"bad_pattern:{k}")
+        elif kind == "integer" and not spec.get("minimum", -MAX_INT) <= v <= spec.get("maximum", MAX_INT):
+            reasons.append(f"out_of_range:{k}")
         elif "enum" in spec and v not in spec["enum"]:
             reasons.append(f"bad_value:{k}")
         elif isinstance(v, str) and len(v) > 2000:
@@ -205,7 +210,10 @@ class SecurityGateway:
         t, _ = open_ticket(self.tickets, tenant_id=cs.session.tenant_id, session_id=cs.session.session_id,
                            role=cs.session.role, kind=f"approval:{tool}", txn_id=_h(args),
                            text=f"Approve {tool} for this session ({why})", facts={"tool": tool, "args": args},
-                           policy_note=why)
+                           policy_note=why, requested_by=cs.session.subject)
+        if (t.kind, t.tenant_id, t.session_id) != (f"approval:{tool}", cs.session.tenant_id, cs.session.session_id):
+            # Some other ticket answers to this id. Its outcome says nothing about this call.
+            return Decision("deny", ["approval_ticket_mismatch"], t.id)
         if t.status == DONE:
             return Decision("allow", [f"approved:{t.id}"], t.id)
         if t.status == REJECTED:              # a person said no: stop asking
