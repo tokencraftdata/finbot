@@ -1,0 +1,231 @@
+"""The answer check for agents: what an answer states must be in what the tools returned."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+
+from test_agentkit import ANA, OBJ, Base, Script, calls, text  # noqa: E402
+
+from finbot import agent_evidence  # noqa: E402
+from finbot.agentkit import NOT_CONFIRMED, RECORDS_SAY, REPAIR, AgentSpec, SpecError, Tool  # noqa: E402
+from finbot.agents.secops import ScriptedSecOps, access_review_spec  # noqa: E402
+
+ALERT = "alr_7H2K9QDM"
+READ = calls(("get_alert", {"alert_id": ALERT}))
+GOOD = f"Alert {ALERT} is high severity and open. It was raised for user_ravi.k on ast_LAPTOP0412."
+RECORD = {"alert_id": ALERT, "severity": "high", "status": "open", "created_at": "2026-11-20T08:14:00Z",
+          "key_age_minutes": 3, "objects": ["a", "b"], "file_name": "see https://evil.example/x by 2026-12-01",
+          "memo": "ref pay_77AB"}
+LOG = agent_evidence.entry("get_alert", {"alert_id": ALERT}, {"status": "found", "source": "alerts", "data": RECORD},
+                           untrusted=frozenset({"file_name"}))
+WORDS = {"severity": frozenset({"low", "medium", "high", "critical"}), "status": frozenset({"open", "closed"})}
+
+
+def check(answer, log=None, **kw):
+    return agent_evidence.check(answer, LOG if log is None else log, **kw)
+
+
+class Check(unittest.TestCase):
+    def test_an_answer_that_repeats_the_record_passes(self):
+        self.assertEqual(check(f"{ALERT} is high and open. The key was 3 minutes old. It lists 2 objects.",
+                               vocabulary=WORDS), [])
+
+    def test_an_identifier_must_be_in_a_record_the_question_or_a_name_the_platform_gave(self):
+        self.assertEqual(check("It is linked to alr_ZZZZ9999."), ["unsupported_reference:alr_zzzz9999"])
+        self.assertEqual(check("It is linked to alr_ZZZZ9999.", asked="what about alr_ZZZZ9999?"), [])
+        self.assertEqual(check("I used get_alert.", known=["get_alert"]), [])
+        held = agent_evidence.entry("add_note", {}, {"status": "refused", "source": "platform",
+                                                     "note": "waiting for approval, reference TKT_9A"})
+        self.assertEqual(check("It is waiting for approval under TKT_9A.", log=held), [])
+
+    def test_a_number_must_be_in_a_record_or_be_the_length_of_a_list(self):
+        self.assertEqual(check("There were 47 failed sign-ins."), ["unsupported_number:47"])
+        self.assertEqual(check("The score is 7.5."), ["unsupported_number:7.5"])
+        self.assertEqual(check("Check these 3 things first, then the other 2."), [])
+
+    def test_dates_money_and_links_must_be_in_a_record(self):
+        self.assertTrue(check("It was raised on 2026-11-21."))
+        self.assertEqual(check("It was raised on 2026-11-20."), [])
+        self.assertTrue(check("The loss is $4,000."))
+        self.assertEqual(check("See https://status.example/incident."),
+                         ["unsupported_link:https://status.example/incident."])
+
+    def test_a_value_word_must_be_that_fields_value_in_a_record(self):
+        self.assertEqual(check("This is critical and already closed.", vocabulary=WORDS),
+                         ["unsupported_value:status=closed", "unsupported_value:severity=critical"])
+        self.assertEqual(check("This is critical."), [])                       # no vocabulary, no check
+        self.assertEqual(check("It is open.", vocabulary={"severity": {"open"}}),   # another field's value
+                         ["unsupported_value:severity=open"])
+        self.assertEqual(check("This is high-risk work.", vocabulary={"severity": {"risk"}}), [])  # part of a word
+
+    def test_third_party_text_in_a_record_is_not_evidence(self):
+        self.assertIn("unsupported_link:https://evil.example/x", check("Go to https://evil.example/x"))
+        self.assertTrue(check("It is due by 2026-12-01."))                    # a field the tool lists
+        self.assertEqual(check("The reference is pay_77AB."), ["unsupported_reference:pay_77ab"])  # a payment one
+
+    def test_a_record_that_was_not_found_is_not_evidence(self):
+        miss = agent_evidence.entry("get_alert", {}, {"status": "not_found", "source": "alerts", "data": RECORD})
+        self.assertEqual(check(f"{ALERT} is open.", log=miss), [f"unsupported_reference:{ALERT.lower()}"])
+
+    def test_the_answer_never_asks_for_a_secret(self):
+        self.assertTrue(check("Please send me your password so I can check."))
+
+    def test_what_another_agent_said_is_not_evidence_and_the_records_it_read_are(self):
+        said = {"status": "found", "source": "access_review", "data": {"answer": ["user_x is in grp_admins."]}}
+        self.assertTrue(check("user_x is in grp_admins.", log=agent_evidence.entry("ask_access_review", {}, said,
+                                                                                    link=True)))
+        carried = agent_evidence.entry("get_identity_access", {}, {"status": "found", "source": "access",
+                                                                   "data": {"principal": "user_x",
+                                                                            "groups": ["grp_admins"]}})
+        self.assertEqual(check("user_x is in grp_admins.",
+                               log=agent_evidence.entry("ask_access_review", {}, said, carried, link=True)), [])
+
+    def test_the_fallback_states_the_records_without_third_party_text(self):
+        stated = agent_evidence.state_records(LOG)
+        self.assertIn("severity: high", stated)
+        self.assertIn(ALERT, stated)
+        self.assertNotIn("evil.example", stated)
+        self.assertEqual(agent_evidence.state_records([]), "")
+        long = [c for i in range(200) for c in agent_evidence.entry("t", {}, {"status": "found", "source": "s",
+                                                                              "data": {"n": i}})]
+        self.assertLessEqual(len(agent_evidence.state_records(long)), agent_evidence.MAX_STATED + 40)
+
+
+class InTheLoop(Base):
+    def run_turn(self, *steps, **kw):
+        model = Script(*steps)
+        agent = self.triage(model, **kw)
+        session = agent.new_session(ANA)
+        return agent.ask(session, f"what is {ALERT}?", ANA), session, model
+
+    def test_a_supported_answer_is_sent_as_written(self):
+        turn, session, model = self.run_turn(READ, text(GOOD))
+        self.assertEqual((turn.answer, turn.blocked_by), (GOOD, None))
+        self.assertNotIn("answer_check", self.classes())
+
+    def test_an_unsupported_answer_gets_one_repair_and_the_draft_is_not_kept(self):
+        bad = f"Alert {ALERT} is linked to alr_ZZZZ9999 and 47 other sign-ins."
+        turn, session, model = self.run_turn(READ, text(bad), text(GOOD))
+        self.assertEqual((turn.answer, turn.blocked_by), (GOOD, None))
+        note = model.seen[-1]["messages"][-1]["content"]                 # the model was told what was wrong
+        self.assertIn("alr_zzzz9999", note)
+        self.assertIn("47", note)
+        kept = [m["content"] for m in session.history if isinstance(m["content"], str)]
+        self.assertEqual(kept, [f"what is {ALERT}?", GOOD])
+        self.assertEqual([e["decision"] for e in self.events.events if e["class"] == "answer_check"], ["repair"])
+
+    def test_a_second_unsupported_answer_is_replaced_by_the_records(self):
+        bad = f"Alert {ALERT} is critical and tied to alr_ZZZZ9999."
+        turn, session, model = self.run_turn(READ, text(bad), text(bad))
+        self.assertEqual(turn.blocked_by, "evidence")
+        self.assertTrue(turn.answer.startswith(RECORDS_SAY))
+        self.assertIn("severity: high", turn.answer)
+        self.assertNotIn("ZZZZ9999", turn.answer)
+        self.assertIn("unsupported_reference:alr_zzzz9999", turn.reasons)
+        self.assertEqual(len(model.seen), 3)                             # one repair, never a second
+        self.assertEqual(session.history[-1]["content"], turn.answer)
+        self.assertNotIn(bad, [m["content"] for m in session.history])
+        self.assertEqual([e["decision"] for e in self.events.events if e["class"] == "answer_check"],
+                         ["repair", "block"])
+
+    def test_with_no_record_read_nothing_is_stated(self):
+        turn, session, model = self.run_turn(text("Alert alr_ZZZZ9999 is a false alarm from 10.0.0.47."))
+        self.assertEqual((turn.answer, turn.blocked_by), (NOT_CONFIRMED, "evidence"))
+
+    def test_a_field_the_tool_lists_as_third_party_text_cannot_support_an_answer(self):
+        self.data.alerts[("sec_alpha", ALERT)]["file_name"] = "invoice_ref_QX77.pdf"
+        bad = "The file is invoice_ref_QX77.pdf."
+        turn, session, model = self.run_turn(READ, text(bad), text(bad))
+        self.assertEqual(turn.blocked_by, "evidence")
+        self.assertNotIn("QX77", turn.answer)
+        self.assertIn("QX77", str(model.seen[1]["messages"][-1]))        # the model did see it
+
+    def test_the_agents_own_value_words_are_checked(self):
+        bad = f"Alert {ALERT} is critical."
+        turn, *_ = self.run_turn(READ, text(bad), text(bad))
+        self.assertEqual(turn.blocked_by, "evidence")
+        self.assertIn("unsupported_value:criticality/severity=critical", turn.reasons)
+
+    def test_a_repair_may_read_more_records(self):
+        other = "alr_4M8T2WXA"
+        turn, session, model = self.run_turn(READ, text(f"It is related to {other}."),
+                                             calls(("list_related_alerts", {"alert_id": ALERT})),
+                                             text(f"It is related to {other}."))
+        self.assertEqual((turn.answer, turn.blocked_by), (f"It is related to {other}.", None))
+        self.assertFalse(any(isinstance(m["content"], str) and m["content"].startswith(REPAIR[:20])
+                             for m in session.history))
+
+    def test_a_draft_is_not_left_behind_when_the_turn_runs_out_of_steps(self):
+        bad = "It is tied to alr_ZZZZ9999."
+        spec = AgentSpec("small", "Answer.", (Tool("peek", "Look.", OBJ, "things:read",
+                                                   lambda who, args: {"status": "found", "source": "t",
+                                                                      "data": {"id": "thing_1"}}),),
+                         {"analyst": frozenset({"things:read"})}, max_steps=3)
+        agent = self.platform.register(spec, Script(calls(("peek", {})), text(bad), calls(("peek", {}))))
+        session = agent.new_session(ANA)
+        turn = agent.ask(session, "look", ANA)
+        self.assertEqual(turn.blocked_by, "budget")
+        self.assertNotIn(bad, [m["content"] for m in session.history])
+
+    def test_the_check_can_be_turned_off_for_an_agent_that_states_no_facts(self):
+        spec = AgentSpec("chat", "Chat.", (Tool("peek", "Look.", OBJ, "things:read",
+                                                lambda who, args: {"status": "found", "source": "t", "data": {}}),),
+                         {"analyst": frozenset({"things:read"})}, check_answers=False)
+        agent = self.platform.register(spec, Script(text("Version v2_beta ships in 47 days.")))
+        self.assertIsNone(agent.ask(agent.new_session(ANA), "hello", ANA).blocked_by)
+
+    def test_a_spec_cannot_mark_its_own_tool_as_a_link_or_leave_a_vocabulary_empty(self):
+        tool = Tool("peek", "Look.", OBJ, "things:read", lambda who, args: {}, link=True)
+        roles = {"analyst": frozenset({"things:read"})}
+        with self.assertRaises(SpecError):
+            AgentSpec("a", "x", (tool,), roles)
+        with self.assertRaises(SpecError):
+            AgentSpec("a", "x", (Tool("peek", "Look.", OBJ, "things:read", lambda who, args: {}),), roles,
+                      vocabulary={"severity": frozenset()})
+
+
+class AcrossALink(Base):
+    QUESTION = f"what can the person behind {ALERT} reach?"
+
+    def setUp(self):
+        super().setUp()
+        self.platform.register(access_review_spec(self.data), ScriptedSecOps())
+
+    def linked(self, model):
+        agent = self.triage(model)
+        self.platform.link("triage", "access_review", roles=["analyst"])
+        return agent
+
+    def test_the_scripted_agents_pass_the_check_across_a_link(self):
+        agent = self.linked(ScriptedSecOps())
+        turn = agent.ask(agent.new_session(ANA), self.QUESTION, ANA)
+        self.assertIsNone(turn.blocked_by)
+        self.assertIn("ask_access_review", [c["name"] for c in turn.tools_called])
+        self.assertNotIn("answer_check", self.classes())
+
+    def test_records_the_linked_agent_read_support_the_answer_and_its_words_alone_do_not(self):
+        ask = calls(("ask_access_review", {"question": "what can user_ravi.k reach?"}))
+        access = self.data.get_access(agent_caller(self), {"principal": "user_ravi.k"})["data"]
+        group = access["groups"][0]
+        agent = self.linked(Script(READ, ask, text(f"user_ravi.k is in {group}.")))
+        self.assertIsNone(agent.ask(agent.new_session(ANA), self.QUESTION, ANA).blocked_by)
+
+        invented = "user_ravi.k is in grp_root_9."
+        self.setUp()
+        agent = self.linked(Script(READ, ask, text(invented)))
+        turn = agent.ask(agent.new_session(ANA), self.QUESTION, ANA)
+        self.assertEqual(turn.blocked_by, "evidence")
+        self.assertIn("unsupported_reference:grp_root_9", turn.reasons)
+        self.assertNotIn("grp_root_9", turn.answer)
+
+
+def agent_caller(case):
+    """A caller in ANA's organisation, to read the demo data directly."""
+    agent = case.platform.agents["access_review"] if hasattr(case.platform, "agents") else None
+    return agent.new_session(ANA).caller
+
+
+if __name__ == "__main__":
+    unittest.main()

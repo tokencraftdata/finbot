@@ -31,6 +31,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import uuid
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -75,6 +76,10 @@ class AgentService:
                  worker_id: str = "", lease_s: float = 60):
         self.platform, self.store, self.verifier, self.limiter = platform, store, verifier, limiter
         self.worker_id, self.lease_s = worker_id or f"a_{uuid.uuid4().hex[:8]}", lease_s
+        # The store's lease is per worker, and a worker may renew its own. Threads of one process
+        # share a worker id, so the lease alone would let two of them run one session together.
+        self._busy: set[str] = set()
+        self._busy_lock = threading.Lock()
 
     # ------------------------------------------------------------------ helpers
 
@@ -110,15 +115,32 @@ class AgentService:
         """Claim and load a session for this caller, or NotFound."""
         if self._owned(agent, session_id, who)[1] is None:     # before the lease: a stranger cannot hold it
             raise NotFound("session")
+        with self._busy_lock:
+            if session_id in self._busy:
+                raise LeaseHeld(f"{session_id} is running in this worker")  # -> 409, like another worker's lease
+            self._busy.add(session_id)
         try:
             self.store.claim(session_id, self.worker_id, self.lease_s)      # LeaseHeld -> 409
+            version, session = self._owned(agent, session_id, who)          # read again under the lease
         except (KeyError, SessionExpired):
+            self._busy.discard(session_id)
             raise NotFound("session") from None
-        version, session = self._owned(agent, session_id, who)              # read again under the lease
+        except BaseException:
+            self._busy.discard(session_id)
+            raise
         if session is None:
-            self.store.release(session_id, self.worker_id)
+            self._release(session_id)
             raise NotFound("session")
         return version, session
+
+    def _release(self, session_id: str) -> None:
+        """Give a session back: the store's lease first, then this process's own mark."""
+        try:
+            self.store.release(session_id, self.worker_id)
+        except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
+            log.warning("lease release failed: %s", type(e).__name__)
+        finally:
+            self._busy.discard(session_id)
 
     # ------------------------------------------------------------------ operations
 
@@ -232,10 +254,7 @@ class AgentService:
                                                  turn.answer, meta)       # StaleWrite -> 409
             return {"answer": turn.answer, **meta, "version": new_version, "deduplicated": False}
         finally:
-            try:
-                self.store.release(session_id, self.worker_id)
-            except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
-                log.warning("lease release failed: %s", type(e).__name__)
+            self._release(session_id)
 
     @_as_tenant
     def hand_off(self, who: Principal, agent_name: str, session_id: str, msg_id: str, to: str) -> dict:
@@ -271,7 +290,7 @@ class AgentService:
             new.caller = dataclasses.replace(new.caller, session_id=new_id)
             self._create(new)
         finally:
-            self.store.release(session_id, self.worker_id)
+            self._release(session_id)
         return made
 
 

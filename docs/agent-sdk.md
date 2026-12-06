@@ -54,6 +54,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Writes | A `:write` tool runs only when the approver returns `True`. No approver, any other answer, or an approver that fails all mean the change is not made. `finbot/approvals.py` is an approver that keeps approvals in the ticket store |
 | Arguments | Checked against the JSON schema before the handler runs |
 | Tool results | Cut to the tool's field list, screened for planted instructions, masked for card and personal data, size-capped, wrapped in a per-turn delimiter. A miss or refusal carries no payload. A handler that raises becomes "error" with no internals |
+| Answer check | What the answer states must be in what the tools returned this turn: identifiers, numbers, dates, money, links and the spec's value words. One guided rewrite; after that code states the records, or says it cannot answer (see "The answer check") |
 | Answer | Masked; withheld if it repeats the instructions |
 | Limits | Model calls and tool calls per turn, input size, history size, refused calls per session |
 | Audit | One `agent_turn` record per turn and one `security` event per refusal, in the same hash-chained log as the support bot. No question text, no data |
@@ -65,7 +66,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | A turn names a different person or tenant than the one that opened the session | Refused (`another_caller`) |
 | The same person arrives with a different role | Refused (`role_changed`): start a session under the new role |
 | The token now allows less than the session was opened with | Refused (`scopes_narrowed`) |
-| The token or the user was revoked | Refused at the start of the turn and again before each round of tool calls, so a revocation during a turn stops the next call |
+| The token or the user was revoked | Refused at the start of the turn, before every tool call (also between two calls the model asked for together) and before an answer built on records is returned. A turn stopped this way keeps nothing it read. A linked agent runs the same checks. What cannot be undone is a tool call already running when access ended |
 | The revocation store cannot be reached | Refused: an unanswered check is treated as revoked |
 | The session was idle for 30 minutes, or is 8 hours old | Refused (`session_expired`) |
 | No subject, or no tenant | No session is created |
@@ -132,6 +133,8 @@ Three things keep a change from being made twice:
 
 - The lease is renewed before each model call and again right before a write tool runs, so a
   long turn keeps its session, and a turn that has lost its lease stops with 409.
+- The lease is per worker, and the threads of one process are one worker. The service therefore
+  also lets only one request at a time run a session inside a process; a second gets the same 409.
 - Every write tool call is journaled before it runs, under its place in the message (the first
   write the model asked for, the second, and so on). If that message is run again, by this
   worker or another, each place answers from the journal and the tool is not called a second
@@ -233,10 +236,46 @@ repeats the change nor asks for the approval a second time. Not done: the agent 
 route for listing or resolving approvals; a person uses `TicketDesk`, as for the support bot's
 tickets. The reviewer sees the arguments with card and personal data masked.
 
+## The answer check
+
+The support bot's rule is that the model words an answer and code decides whether it may be sent:
+every fact in it must come from a record read this turn. The kit applies the same rule to every
+agent (`finbot/agent_evidence.py`). After the model writes its answer, and before anything is
+returned or stored, the kit compares it with the data the turn's tools returned as "found":
+
+| In the answer | Must be |
+|---|---|
+| An identifier (letters with digits or `_`: a record id, a key, a scope) | In a tool result, in the person's own message, or a name the platform gave (a ticket reference, a tool or agent name) |
+| A number above 12, or with a decimal point or thousands separator | A number in a tool result, or the length of a list in one |
+| Money, a currency, a percentage, a date, a time, a promised timeline | In a tool result; a date introduced as one kind of date must be that field (the support bot's own checks) |
+| A link | In a tool result |
+| A value word the spec lists (`vocabulary={"severity": {...}}`) | That field's value in some record read this turn |
+| A request for a password, code or card number | Never allowed |
+
+If the answer fails, the model gets one more try with a note naming what was unsupported. It may
+read more records in that try. If the second answer fails too, the model's words are dropped:
+the kit states the records the agent's own tools returned, field by field, or, when no record was
+read, says it cannot answer from the records. The turn then has `blocked_by="evidence"` and an
+`answer_check` event is raised. The refused draft and the note are never kept in the session.
+
+Two kinds of text are not evidence. A field a third party writes is listed on the tool
+(`Tool(..., untrusted=frozenset({"file_name"}))`): the model still sees it, screened, and may
+describe it, but no fact can rest on it. And what another agent said: when an agent asks a linked
+agent, the reply's words are left out and the records the linked agent read are carried over, so
+a sentence repeated from it is checked against records like any other.
+
+Limits, stated plainly. This is narrower than the support bot's check. Plain prose with none of
+the items above is not checked. The evidence is the whole turn, not one record, so a value from
+one record stated about another passes. Value words are matched as words, so "a high number of
+sign-ins" needs a record whose severity or criticality is high. Writing `check_answers=False` in a
+spec turns the check off; use it only for an agent whose answers state no facts.
+
 ## What the kit leaves out
 
-The support bot's turn pipeline (evidence checks, typed memory, tickets, crash recovery) is
-specific to answering customers about financial records and is not part of the kit. The agent
+The rest of the support bot's turn pipeline (record confirmation, per-record claim tracing, typed
+memory, tickets, crash recovery) is specific to answering customers about financial records and is
+not part of the kit. The agent
 service has no queue dispatch and no turn cancellation; the support bot's API has both. The
 agents have been run with a scripted stand-in model only, never a live one.
-Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`, `tests/test_tool_runner.py`.
+Tests: `tests/test_agentkit.py`, `tests/test_agent_evidence.py`, `tests/test_agent_service.py`,
+`tests/test_tool_runner.py`.

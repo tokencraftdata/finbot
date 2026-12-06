@@ -140,8 +140,9 @@ def architecture() -> Drawing:
              ("Approval", ("a ticket: exact change,", "another person, expires,", "one run"))]
     for i, (title, lines) in enumerate(cells):
         d.box(918 + (i % 3) * 240, 464 + (i // 3) * 122, 228, 112, "step", title, lines, 13)
-    d.box(918, 710, 708, 66, "gap", "Gap: the paper's check does not cover agents yet", (
-        "An agent's answer is screened and masked, but not traced claim by claim to its tool results.",), 13)
+    d.box(918, 710, 708, 78, "idea", "The paper's rule for agents: the answer check", (
+        "Ids, numbers, dates, money, links and value words must be in this turn's tool results. One rewrite,",
+        "then code states the records. Per turn, not yet per record as in the support bot.",), 13)
     d.arrow(1270, 358, 1270, 420)
     d.arrow(1480, 204, 1480, 262)
 
