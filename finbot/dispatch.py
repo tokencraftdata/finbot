@@ -23,15 +23,32 @@ from collections.abc import Callable
 class InlineDispatcher:
     mode = "inline"
 
-    def __init__(self, worker):
-        self.worker = worker
+    def __init__(self, worker, revocations=None):
+        self.worker, self.revocations = worker, revocations
 
     def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
             principal: dict | None = None) -> dict:
         # The token was verified, and checked against the revocation list, by the caller a
         # moment ago (service.py), so the access it names is current.
         access = None if principal is None else {k: principal.get(k) for k in ("role", "groups", "scopes")}
-        return self.worker.handle(session_id, msg_id, text, principal=access)
+        return self.worker.handle(session_id, msg_id, text, principal=access,
+                                  allowed=self._allowed(tenant_id, principal))
+
+    def _allowed(self, tenant_id: str, principal: dict | None) -> Callable[[], str] | None:
+        """As a queue worker does (queue.py): a token or user revoked while the turn runs stops it."""
+        if self.revocations is None or principal is None:
+            return None
+        claims = {"jti": principal.get("jti"), "sub": principal.get("subject"), "tenant_id": tenant_id,
+                  "iat": principal.get("iat")}
+
+        def allowed() -> str:
+            from .security import AuthError
+            try:
+                self.revocations.check(claims, fresh=True)
+            except AuthError:
+                return "revoked"
+            return ""
+        return allowed
 
 
 class QueueDispatcher:

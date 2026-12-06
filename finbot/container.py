@@ -280,7 +280,7 @@ class Container:
         def build():
             s = self.settings
             if s.dispatch == "inline":
-                return InlineDispatcher(self.worker)
+                return InlineDispatcher(self.worker, self.revocations)
             if s.dispatch != "queue":
                 raise ValueError(f"unknown FINBOT_DISPATCH {s.dispatch!r} (known: inline, queue)")
             if not s.queue_url:

@@ -32,7 +32,8 @@ intersection. A principal naming another user is dead-lettered. A body without o
 keeps the session's stored access, unless require_principal is set (the worker sets it).
 
 That access was true when the request was accepted. It is checked again when the request
-runs, on every delivery, because a queue can hold a message for minutes:
+runs, on every delivery, because a queue can hold a message for minutes, and again while
+it runs (before each model call, each tool call and the commit), because a turn can too:
 
     run_by passed                         the request waited too long, or the token expired
     token or user revoked                 the revocation list (security.Revocations)
@@ -203,6 +204,12 @@ class AccessUnknown(Exception):
     """Whether the caller may still run this request could not be established."""
 
 
+def _within(access: dict, now: dict, owner: str) -> dict:
+    """`access` ({"role", "groups", "scopes"}) cut down to what the user has `now`."""
+    return narrowed({"subject": owner, "role": access["role"], "user_groups": access["groups"],
+                     "scopes": access["scopes"]}, {**now, "subject": owner})
+
+
 class QueueConsumer:
     def __init__(self, source, worker: Worker, max_receives: int = 5,
                  on_result: Callable[[dict, dict], None] | None = None, require_principal: bool = False,
@@ -229,19 +236,21 @@ class QueueConsumer:
             self._process(m)
         return len(msgs)
 
-    def _ended(self, b: dict, given: dict, owner: str) -> tuple[str, dict | None]:
-        """Why this request may no longer run ("" if it may), and the user's access as it is
-        now where a directory is connected. Raises AccessUnknown if that cannot be established."""
+    def _waited_too_long(self, b: dict) -> bool:
         run_by = b.get("run_by")
         if isinstance(run_by, (int, float)) and not isinstance(run_by, bool):
-            if self.clock() > run_by:
-                return "authorization_expired", None
-        elif self.require_principal:
-            return "authorization_expired", None      # no stated limit: not ours to run
+            return self.clock() > run_by
+        return self.require_principal                 # no stated limit: not ours to run
+
+    def _ended(self, b: dict, given: dict, owner: str) -> tuple[str, dict | None]:
+        """Why the caller may no longer run this request ("" if they may), and their access as
+        it is now where a directory is connected. The revocation list is read from the store,
+        not from this process's copy: the answer is about now. Raises AccessUnknown if it
+        cannot be established."""
         try:
             if self.revocations is not None:
                 self.revocations.check({"jti": given.get("jti"), "sub": owner, "tenant_id": b["tenant_id"],
-                                        "iat": given.get("iat")})
+                                        "iat": given.get("iat")}, fresh=True)
             if self.current_access is None:
                 return "", None
             now = self.current_access(b["tenant_id"], owner)
@@ -250,6 +259,22 @@ class QueueConsumer:
         except Exception as e:  # noqa: BLE001 - any failure to check is "unknown", never "allowed"
             raise AccessUnknown(type(e).__name__) from e
         return ("", now) if now is not None else ("account_disabled", None)
+
+    def _still_allowed(self, b: dict, given: dict, owner: str, using: dict) -> Callable[[], str]:
+        """The check a running turn makes before each model call, tool call and its commit:
+        the same as before it started, plus that the access it runs with has not been cut."""
+        def allowed() -> str:
+            ended, now = self._ended(b, given, owner)
+            if ended or now is None:
+                return ended
+            return "" if _within(using, now, owner) == using else "access_reduced"
+        return allowed
+
+    def _give_back(self, b: dict) -> None:
+        try:
+            self.worker.store.release(b["session_id"], self.worker.id)
+        except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
+            log.warning("lease release after a failed turn did not work: %s", type(e).__name__)
 
     def _process(self, m: Message) -> None:
         b = m.body
@@ -269,26 +294,27 @@ class QueueConsumer:
                     stored = self.worker.store.load(b["session_id"])[1].get("session", {})
                     principal = narrowed(stored, b["principal"])
                     owner = stored.get("subject") or ""
-                    ended, now = self._ended(b, b["principal"], owner)
+                    ended, now = ("authorization_expired", None) if self._waited_too_long(b) else \
+                        self._ended(b, b["principal"], owner)
                     if now is not None:           # never more than the user has today either
-                        principal = narrowed({"subject": owner, "role": principal["role"],
-                                              "user_groups": principal["groups"], "scopes": principal["scopes"]},
-                                             {**now, "subject": owner})
+                        principal = _within(principal, now, owner)
+                    allowed = self._still_allowed(b, b["principal"], owner, principal)
                 elif self.require_principal:
                     self.source.dead_letter(m, "no principal")
                     self.stats.dead_lettered += 1
                     return
                 else:
-                    ended = ""
+                    ended, allowed = "", None
                 if ended:
                     log.warning("queued request not run for session %s: %s", b.get("session_id"), ended)
                     r = self.worker.refuse(b["session_id"], b["msg_id"], b["text"], ended)
                 else:
                     r = self.worker.handle(b["session_id"], b["msg_id"], b["text"],   # handle() masks card data
-                                           principal=principal)
+                                           principal=principal, allowed=allowed)
         except AccessUnknown as e:
             # Fail closed and keep the job: it runs once the check can be made again.
             log.warning("queued request held for session %s: access check failed (%s)", b.get("session_id"), e)
+            self._give_back(b)            # it may have stopped mid-turn: free the lease for the retry
             self.source.retry_later(m, self._jitter(min(300, 10 * 2 ** m.receive_count)))
             self.stats.retried += 1
             return
@@ -317,10 +343,7 @@ class QueueConsumer:
             log.exception("turn failed for session %s msg %s", b.get("session_id"), b.get("msg_id"))
             # This process is alive, so give the lease back: left held, every redelivery bounces
             # off it (LeaseHeld) until the message is dead-lettered without one real retry.
-            try:
-                self.worker.store.release(b["session_id"], self.worker.id)
-            except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
-                log.warning("lease release after a failed turn did not work: %s", type(e).__name__)
+            self._give_back(b)
             self.source.retry_later(m, self._jitter(min(300, 10 * 2 ** m.receive_count)))
             self.stats.retried += 1
             return
