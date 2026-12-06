@@ -43,7 +43,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import auditlog
+from . import agent_evidence, auditlog
 from .agent_identity import GrantDenied, GrantIssuer
 from .dlp import scan
 from .pii import mask_pii
@@ -65,6 +65,11 @@ LOCKED = "This session has been stopped after repeated refused requests. Please 
 OVER_BUDGET = "I could not finish this within the limits for one request. Please ask a narrower question."
 WITHHELD = "I can't share that."
 NO_ANSWER = "I could not produce an answer for that."
+NOT_CONFIRMED = "I can't answer that from the records I can read."
+RECORDS_SAY = "I could not confirm an answer in my own words, so here is what the records say:\n"
+REPAIR = ("Your draft was not sent. It states things that are not in this turn's tool results: {what}. Write "
+          "the answer again using only what the tools returned. If the tools did not return something, say you "
+          "do not have it.")
 PARTIAL = ("A change was made, but I could not finish my answer. Check the record before asking for the "
            "change again.")
 RULES = (
@@ -104,6 +109,10 @@ class Tool:
     scope: str                                   # "<resource>:read" or "<resource>:write"
     handler: Callable[[Caller, dict], dict]      # returns {"status": ..., "source": ..., "data": ...}
     fields: frozenset[str] | None = None         # allow-list for a dict result; None keeps every field
+    # Fields of the result that a third party writes (a file name, a free-text comment). The model
+    # still sees them, screened. They are not evidence: an answer cannot rest a fact on them.
+    untrusted: frozenset[str] = frozenset()
+    link: bool = False                           # asks another agent (set by Platform.link, not by a spec)
 
     @property
     def writes(self) -> bool:
@@ -127,6 +136,12 @@ class AgentSpec:
     max_denials: int = 5                         # refused tool calls before the session is stopped
     idle_s: float = 1800                         # a session unused this long is over
     lifetime_s: float = 8 * 3600                 # and it never outlives this, however busy
+    # Fields with a fixed set of values, e.g. {"severity": {"low", "high"}}. A value word in an
+    # answer must then be that field's value in a record read this turn (finbot/agent_evidence.py).
+    vocabulary: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    # Every answer is checked against the turn's tool results. Turn it off only for an agent whose
+    # answers state no facts (one that only chats, or only files requests).
+    check_answers: bool = True
 
     def __post_init__(self) -> None:
         problems: list[str] = []
@@ -157,6 +172,12 @@ class AgentSpec:
                 problems.append(f"role {role}: scopes {unknown} belong to no tool (wildcards are not accepted)")
         if not self.roles:
             problems.append("no role may use this agent")
+        if any(t.link for t in self.tools) and not all(t.name.startswith("ask_") and not t.writes
+                                                       for t in self.tools if t.link):
+            problems.append("only Platform.link may mark a tool as a link")
+        if any(not f or not vs or any(not isinstance(v, str) or not v.strip() for v in vs)
+               for f, vs in self.vocabulary.items()):
+            problems.append("vocabulary needs a field name and at least one non-empty word per field")
         if min(self.max_steps, self.max_calls, self.max_input_chars, self.max_denials, self.idle_s,
                self.lifetime_s) < 1:
             problems.append("limits must be at least 1")
@@ -219,6 +240,8 @@ class AgentTurn:
     tools_called: list[dict] = field(default_factory=list)   # {"name", "status"}; no arguments, no data
     steps: int = 0
     changed: bool = False              # a write tool ran this turn: the turn must not be run again
+    evidence: list[dict] = field(default_factory=list)       # this turn's tool calls, for the answer check
+    asked: str = ""                    # the person's message, masked: ids in it may be repeated
 
 
 def _block(b: Any, key: str, default: Any = None) -> Any:
@@ -344,7 +367,7 @@ class Agent:
         self._trim(session)
         before = len(session.history)                  # after trimming: this is where the turn starts
         session.history.append({"role": "user", "content": text})
-        turn = AgentTurn("")
+        turn = AgentTurn("", asked=text)
         try:
             return self._loop(session, turn, tools, nonce, who, before_step, once)
         except _Interrupted as stop:
@@ -365,6 +388,7 @@ class Agent:
               who: Principal, before_step: Callable[[], None] | None = None,
               once: Once | None = None) -> AgentTurn:
         caller, writes = session.caller, 0
+        draft_at: int | None = None                    # where a refused draft sits in the history
 
         def hold() -> None:
             if before_step is not None:
@@ -372,6 +396,10 @@ class Agent:
                     before_step()
                 except Exception as e:
                     raise _Interrupted from e
+
+        def drop_draft() -> None:
+            if draft_at is not None:
+                del session.history[draft_at:draft_at + 2]
 
         for _ in range(self.spec.max_steps):
             hold()
@@ -381,6 +409,19 @@ class Agent:
             calls = [b for b in blocks if _block(b, "type") == "tool_use"]
             if not calls:
                 answer = "".join(_block(b, "text", "") or "" for b in blocks if _block(b, "type") == "text").strip()
+                unsupported = self._unsupported(turn, answer)
+                if unsupported and draft_at is None and turn.steps < self.spec.max_steps:
+                    # One guided repair. The draft and this note are removed again below: neither
+                    # is part of the conversation that is kept.
+                    self._event(caller, "answer_check", "low", "repair", unsupported)
+                    draft_at = len(session.history)
+                    session.history += [{"role": "assistant", "content": scan(answer)[0]},
+                                        {"role": "user", "content": REPAIR.format(
+                                            what=", ".join(r.split(":", 1)[-1][:60] for r in unsupported[:8]))}]
+                    continue
+                drop_draft()
+                if unsupported:
+                    return self._fall_back(session, turn, unsupported)
                 return self._finish(session, turn, answer)
             session.history.append({"role": "assistant", "content": [self._plain(b) for b in blocks]})
             results = []
@@ -404,6 +445,11 @@ class Agent:
                         hold()                       # still ours, right before a change
                         writes += 1
                     env = self._call(session, grant, name, _block(c, "input", None), once, writes)
+                    tool = self.tools.get(name)
+                    carried: Any = env.pop("_evidence", None)
+                    turn.evidence += agent_evidence.entry(name, _block(c, "input", None), env, carried,
+                                                          bool(tool and tool.link),
+                                                          tool.untrusted if tool else frozenset())
                     # "refused" is the only status that says the handler changed nothing
                     turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
                     turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
@@ -412,11 +458,30 @@ class Agent:
             session.history.append({"role": "user", "content": results})
             if session.denials >= self.spec.max_denials:
                 self._event(caller, "session_locked", "high", "block", ["denials"])
+                drop_draft()
                 turn.answer, turn.blocked_by, turn.reasons = LOCKED, "locked", ["denials"]
                 session.history.append({"role": "assistant", "content": LOCKED})
                 return turn
+        drop_draft()
         turn.answer, turn.blocked_by, turn.reasons = OVER_BUDGET, "budget", ["max_steps"]
         session.history.append({"role": "assistant", "content": OVER_BUDGET})
+        return turn
+
+    def _unsupported(self, turn: AgentTurn, answer: str) -> list[str]:
+        """What the answer states that this turn's tool results do not support, or []."""
+        if not self.spec.check_answers or not answer:
+            return []
+        known = {self.spec.name, *self.tools, *(t.name[4:] for t in self.tools.values() if t.link)}
+        return agent_evidence.check(scan(answer)[0], turn.evidence, turn.asked, known, self.spec.vocabulary)
+
+    def _fall_back(self, session: AgentSession, turn: AgentTurn, unsupported: list[str]) -> AgentTurn:
+        """The answer failed the check twice. Code states the records; with none, it says so."""
+        self._event(session.caller, "answer_check", "medium", "block", unsupported)
+        stated = agent_evidence.state_records(
+            [c for c in turn.evidence if c["name"] in self.tools and not self.tools[c["name"]].link])
+        turn.answer = scan(RECORDS_SAY + stated)[0] if stated else NOT_CONFIRMED
+        turn.blocked_by, turn.reasons = "evidence", unsupported[:12]
+        session.history.append({"role": "assistant", "content": turn.answer})
         return turn
 
     def _finish(self, session: AgentSession, turn: AgentTurn, answer: str) -> AgentTurn:
@@ -496,7 +561,10 @@ class Agent:
             return {"status": "error", "source": name, "data": None, "note": "the tool failed; nothing is known"}
         if held and env is held[0]:
             return env                                 # the platform's own refusal, note and all
-        return self._clean_result(caller, tool, env)
+        out = self._clean_result(caller, tool, env)
+        if tool.link and out["status"] == "found" and isinstance(env, dict) and isinstance(env.get("evidence"), list):
+            out["_evidence"] = env["evidence"]         # for the answer check only; removed before the model sees it
+        return out
 
     def _clean_result(self, caller: Caller, tool: Tool, env: Any) -> dict:
         if not isinstance(env, dict) or env.get("status") not in ENVELOPE:
@@ -607,12 +675,15 @@ class Platform:
             if turn.blocked_by:
                 return {"status": "error", "source": target}
             sentences = [p.strip() for p in re.split(r"(?<=[.!?])\s+", turn.answer) if p.strip()]
-            return {"status": "found", "source": target, "data": {"agent": target, "answer": sentences}}
+            # The answer goes to the asking model as data. The records behind it go to the asking
+            # agent's answer check, so what is repeated from this answer is checked against records.
+            return {"status": "found", "source": target, "data": {"agent": target, "answer": sentences},
+                    "evidence": [c for c in turn.evidence if c["result"].get("status") == "found"]}
 
         tool = Tool(name, f"Ask the {target} agent a question. {dst.spec.instructions.split('.')[0]}.",
                     {"type": "object", "additionalProperties": False, "required": ["question"],
                      "properties": {"question": {"type": "string", "maxLength": max_question_chars}}},
-                    scope, ask)
+                    scope, ask, link=True)
         unknown = sorted(set(roles) - set(src.spec.roles))
         if unknown:
             raise SpecError(f"role(s) {unknown} do not exist on agent {source}")

@@ -84,6 +84,9 @@ def _obj(props: dict) -> dict:
     return {"type": "object", "additionalProperties": False, "properties": props, "required": list(props)}
 
 
+LEVELS = frozenset({"low", "medium", "high", "critical"})
+
+
 def triage_spec(data: SecurityData) -> AgentSpec:
     alert = {"alert_id": {"type": "string", "pattern": ALERT_ID}}
     return AgentSpec(
@@ -96,7 +99,8 @@ def triage_spec(data: SecurityData) -> AgentSpec:
                  data.get_alert, fields=frozenset({"alert_id", "rule", "severity", "status", "principal", "asset_id",
                                                    "source_network", "detail", "created_at", "mfa", "device_known",
                                                    "key_age_minutes", "objects", "verdict", "file_name",
-                                                   "change_ticket"})),
+                                                   "change_ticket"}),
+                 untrusted=frozenset({"file_name"})),
             Tool("list_related_alerts", "Other alerts for the same identity as this alert.", _obj(alert),
                  "alerts:read", data.related_alerts),
             Tool("get_asset", "Fetch one asset: kind, criticality, owner team, internet exposure.",
@@ -106,7 +110,9 @@ def triage_spec(data: SecurityData) -> AgentSpec:
         ),
         roles={"analyst": frozenset({"alerts:read", "assets:read", "alerts:write"}),
                "on_call": frozenset({"alerts:read", "assets:read"}),        # may look, may not file a verdict
-               "auditor": frozenset({"alerts:read"})})
+               "auditor": frozenset({"alerts:read"})},
+        # "high" or "critical" in an answer must be the severity or criticality of a record read this turn
+        vocabulary={"severity": LEVELS, "criticality": LEVELS})
 
 
 def access_review_spec(data: SecurityData) -> AgentSpec:

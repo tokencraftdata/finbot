@@ -54,6 +54,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Writes | A `:write` tool runs only when the approver returns `True`. No approver, any other answer, or an approver that fails all mean the change is not made. `finbot/approvals.py` is an approver that keeps approvals in the ticket store |
 | Arguments | Checked against the JSON schema before the handler runs |
 | Tool results | Cut to the tool's field list, screened for planted instructions, masked for card and personal data, size-capped, wrapped in a per-turn delimiter. A miss or refusal carries no payload. A handler that raises becomes "error" with no internals |
+| Answer check | What the answer states must be in what the tools returned this turn: identifiers, numbers, dates, money, links and the spec's value words. One guided rewrite; after that code states the records, or says it cannot answer (see "The answer check") |
 | Answer | Masked; withheld if it repeats the instructions |
 | Limits | Model calls and tool calls per turn, input size, history size, refused calls per session |
 | Audit | One `agent_turn` record per turn and one `security` event per refusal, in the same hash-chained log as the support bot. No question text, no data |
@@ -233,10 +234,46 @@ repeats the change nor asks for the approval a second time. Not done: the agent 
 route for listing or resolving approvals; a person uses `TicketDesk`, as for the support bot's
 tickets. The reviewer sees the arguments with card and personal data masked.
 
+## The answer check
+
+The support bot's rule is that the model words an answer and code decides whether it may be sent:
+every fact in it must come from a record read this turn. The kit applies the same rule to every
+agent (`finbot/agent_evidence.py`). After the model writes its answer, and before anything is
+returned or stored, the kit compares it with the data the turn's tools returned as "found":
+
+| In the answer | Must be |
+|---|---|
+| An identifier (letters with digits or `_`: a record id, a key, a scope) | In a tool result, in the person's own message, or a name the platform gave (a ticket reference, a tool or agent name) |
+| A number above 12, or with a decimal point or thousands separator | A number in a tool result, or the length of a list in one |
+| Money, a currency, a percentage, a date, a time, a promised timeline | In a tool result; a date introduced as one kind of date must be that field (the support bot's own checks) |
+| A link | In a tool result |
+| A value word the spec lists (`vocabulary={"severity": {...}}`) | That field's value in some record read this turn |
+| A request for a password, code or card number | Never allowed |
+
+If the answer fails, the model gets one more try with a note naming what was unsupported. It may
+read more records in that try. If the second answer fails too, the model's words are dropped:
+the kit states the records the agent's own tools returned, field by field, or, when no record was
+read, says it cannot answer from the records. The turn then has `blocked_by="evidence"` and an
+`answer_check` event is raised. The refused draft and the note are never kept in the session.
+
+Two kinds of text are not evidence. A field a third party writes is listed on the tool
+(`Tool(..., untrusted=frozenset({"file_name"}))`): the model still sees it, screened, and may
+describe it, but no fact can rest on it. And what another agent said: when an agent asks a linked
+agent, the reply's words are left out and the records the linked agent read are carried over, so
+a sentence repeated from it is checked against records like any other.
+
+Limits, stated plainly. This is narrower than the support bot's check. Plain prose with none of
+the items above is not checked. The evidence is the whole turn, not one record, so a value from
+one record stated about another passes. Value words are matched as words, so "a high number of
+sign-ins" needs a record whose severity or criticality is high. Writing `check_answers=False` in a
+spec turns the check off; use it only for an agent whose answers state no facts.
+
 ## What the kit leaves out
 
-The support bot's turn pipeline (evidence checks, typed memory, tickets, crash recovery) is
-specific to answering customers about financial records and is not part of the kit. The agent
+The rest of the support bot's turn pipeline (record confirmation, per-record claim tracing, typed
+memory, tickets, crash recovery) is specific to answering customers about financial records and is
+not part of the kit. The agent
 service has no queue dispatch and no turn cancellation; the support bot's API has both. The
 agents have been run with a scripted stand-in model only, never a live one.
-Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`, `tests/test_tool_runner.py`.
+Tests: `tests/test_agentkit.py`, `tests/test_agent_evidence.py`, `tests/test_agent_service.py`,
+`tests/test_tool_runner.py`.

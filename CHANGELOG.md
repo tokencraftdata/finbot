@@ -93,7 +93,13 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - The whole architecture as an editable Excalidraw file (`docs/diagrams/finbot-service.excalidraw`,
   drawn by `docs/diagrams/make_excalidraw.py`; `finbot-service.png` is a plain rendering of it).
-  It marks what is built but not deployed, and that the paper's answer check does not cover agents yet.
+  It marks what is built but not deployed.
+- The answer check for agents (`finbot/agent_evidence.py`): every answer from a kit agent is
+  compared with the data its tools returned this turn. An identifier, number, date, amount, link
+  or listed value word that no record holds gets one guided rewrite; after that code states the
+  records, or says it cannot answer. A tool lists the fields a third party writes
+  (`Tool(untrusted=...)`) and a spec lists value words (`AgentSpec(vocabulary=...)`). What a
+  linked agent said is not evidence; the records it read are.
 - Threat model (`docs/threat-model.md`).
 
 ### Changed
@@ -139,6 +145,9 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   the service does not start without them.
 - **Deploy the API before the workers.** Workers now refuse a queue message without the caller's
   access, which only the new API sends.
+- A kit agent's answer is now checked against its tool results. An answer that states something
+  no record holds is rewritten once or replaced, with `blocked_by="evidence"`. An agent whose
+  tools return third-party text should list those fields as `untrusted`.
 - Ticket ids are 16 hex digits. Approval tickets opened before the upgrade are asked for again.
 - The stack takes two new parameters, `NodeSecurityGroupId` and `AlarmEmail`. Send the finbot
   namespace's logs to the `/finbot/audit` log group; pods no longer write to the audit bucket.
