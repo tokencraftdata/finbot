@@ -11,13 +11,15 @@ import unittest
 sys.path.insert(0, os.path.dirname(__file__))
 from test_layers import DECLINED, Clock, container  # noqa: E402
 
+from finbot import replies  # noqa: E402
 from finbot.config import Settings  # noqa: E402
 from finbot.container import Container  # noqa: E402
 from finbot.dispatch import QueueDispatcher  # noqa: E402
 from finbot.http_api import App  # noqa: E402
 from finbot.queue import InMemoryQueue, QueueConsumer  # noqa: E402
 from finbot.runtime import Worker  # noqa: E402
-from finbot.store import SessionStore  # noqa: E402
+from finbot.security import Forbidden  # noqa: E402
+from finbot.store import LeaseHeld, SessionStore  # noqa: E402
 
 
 class Counter:
@@ -30,7 +32,7 @@ class Counter:
         return self.create(*a, **k)
 
 
-class QueueMode(unittest.TestCase):
+class Queued(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
         self.store = SessionStore(clock=self.clock)
@@ -41,7 +43,8 @@ class QueueMode(unittest.TestCase):
         self.sent = []
         send = self.queue.send
         self.queue.send = lambda body: (self.sent.append(body["msg_id"]), send(body))[1]
-        self.consumer = QueueConsumer(self.queue, Worker(self.workers.chatbot, self.store, "w1"))
+        self.consumer = QueueConsumer(self.queue, Worker(self.workers.chatbot, self.store, "w1"),
+                                      revocations=self.workers.revocations, clock=self.clock)
         self.api_calls = Counter(self.api.chatbot.engine())
         self.waits = 0
 
@@ -51,7 +54,7 @@ class QueueMode(unittest.TestCase):
                 self.consumer.poll_once()
         self.run_workers = True
         self.dispatch = QueueDispatcher(self.queue, self.store, wait_s=5, poll_s=0.5, sleep=sleep,
-                                        clock=self._mono)
+                                        clock=self._mono, wall=self.clock)
         self.api.chatbot  # noqa: B018
         self.api.service.dispatch = self.dispatch
         v = self.api.verifier
@@ -63,6 +66,8 @@ class QueueMode(unittest.TestCase):
         self.t += 0.5
         return self.t
 
+
+class QueueMode(Queued):
     def test_the_api_never_runs_the_turn(self):
         r = self.api.service.send(self.token, self.sid, "msg-0001", f"why did {DECLINED} fail?")
         self.assertIn("declined", r["answer"])
@@ -100,6 +105,144 @@ class QueueMode(unittest.TestCase):
         self.assertTrue(seen[0][0].startswith("202"))
         self.assertEqual(seen[0][1].get("Retry-After"), "2")
         self.assertTrue(out["pending"])
+
+
+class AccessWhenItRuns(Queued):
+    """A queued request runs with the access its caller has when it runs, not when it was sent."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_workers = False
+        self.worker_calls = Counter(self.workers.chatbot.engine())
+        self.principal = self.api.verifier.verify(self.token)
+
+    def queue_one(self, msg_id="msg-0001"):
+        r = self.api.service.send(self.token, self.sid, msg_id, f"why did {DECLINED} fail?")
+        self.assertTrue(r["pending"])
+
+    def refused(self, reason, msg_id="msg-0001"):
+        """The request was answered by code: no model call, a stored reply, nothing left queued."""
+        self.assertEqual(self.worker_calls.calls, 0)
+        r = self.store.reply(self.sid, msg_id)
+        self.assertEqual((r["answer"], r["blocked_by"], r["reasons"]), (replies.SIGN_IN_AGAIN, "identity", [reason]))
+        self.assertEqual((self.queue.items, self.queue.dlq), ([], []))
+        return r
+
+    def test_a_token_revoked_while_queued_runs_nothing(self):
+        self.queue_one()
+        self.workers.revocations.revoke_token(self.principal.token_id, tenant_id="m_100")
+        self.consumer.poll_once()
+        self.refused("revoked")
+        self.assertEqual(self.store.load(self.sid)[1]["history"], [])       # the session is as it was
+
+    def test_a_user_disabled_while_queued_runs_nothing(self):
+        self.queue_one()
+        self.workers.revocations.revoke_subject("u1", "m_100")
+        self.consumer.poll_once()
+        self.refused("revoked")
+
+    def test_a_request_that_waited_too_long_runs_nothing(self):
+        self.queue_one()
+        self.clock.t += 901                                          # token lifetime in these tests
+        self.consumer.poll_once()
+        self.refused("authorization_expired")
+
+    def test_a_revocation_between_two_attempts_stops_the_second(self):
+        self.queue_one()
+        handle = self.consumer.worker.handle
+        self.consumer.worker.handle = lambda *a, **k: (_ for _ in ()).throw(LeaseHeld("busy"))
+        self.consumer.poll_once()                                    # first attempt: retried later
+        self.assertEqual(self.consumer.stats.retried, 1)
+        self.consumer.worker.handle = handle
+        self.workers.revocations.revoke_token(self.principal.token_id, tenant_id="m_100")
+        self.clock.t += 10
+        self.consumer.poll_once()
+        self.refused("revoked")
+
+    def test_the_refusal_is_the_answer_to_a_resend(self):
+        self.queue_one()
+        self.workers.revocations.revoke_subject("u1", "m_100")
+        self.consumer.poll_once()
+        self.clock.t += 31                                           # a new sign-in, after the revocation
+        token = self.api.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"})
+        again = self.api.service.send(token, self.sid, "msg-0001", f"why did {DECLINED} fail?")
+        self.assertEqual((again["answer"], again["deduplicated"]), (replies.SIGN_IN_AGAIN, True))
+        self.assertEqual(self.sent, ["msg-0001"])                    # not queued a second time
+
+    def test_another_tenant_cannot_read_the_refusal(self):
+        self.queue_one()
+        self.workers.revocations.revoke_subject("u1", "m_100")
+        self.consumer.poll_once()
+        other = self.api.verifier.issue({"sub": "u1", "tenant_id": "m_200", "role": "customer"})
+        with self.assertRaises(Forbidden):
+            self.api.service.send(other, self.sid, "msg-0001", "anything")
+
+    def test_when_the_revocation_list_cannot_be_read_the_request_waits(self):
+        self.queue_one()
+        check = self.workers.revocations.check
+        self.workers.revocations.check = lambda claims: (_ for _ in ()).throw(TimeoutError("store down"))
+        self.consumer.poll_once()
+        self.assertEqual((self.worker_calls.calls, self.consumer.stats.retried, self.queue.dlq), (0, 1, []))
+        self.assertIsNone(self.store.reply(self.sid, "msg-0001"))    # not answered, and not lost
+        self.workers.revocations.check = check
+        self.clock.t += 60
+        self.consumer.poll_once()
+        self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
+
+    def test_one_tenant_cannot_revoke_another_tenants_token_id(self):
+        self.queue_one()
+        self.workers.revocations.revoke_token(self.principal.token_id, tenant_id="m_200")
+        self.consumer.poll_once()
+        self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
+
+
+class Directory(Queued):
+    """Where a directory is connected, a group or scope taken away since the request was sent
+    is not used, and a disabled account runs nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_workers = False
+        self.now = {"role": "support", "groups": ["risk", "tier2"], "scopes": None}
+        self.consumer.current_access = lambda tenant, subject: self.now
+        self.token = self.api.verifier.issue({"sub": "a1", "tenant_id": "m_100", "role": "support",
+                                              "groups": ["risk", "tier2"]})
+        self.sid = self.api.service.start(self.token)
+        self.ran = []
+        self.consumer.worker.handle = lambda sid, msg, text, principal=None: (
+            self.ran.append(principal), {"answer": "ok", "blocked_by": None})[1]
+
+    def test_a_removed_group_and_a_narrowed_scope_are_not_used(self):
+        self.api.service.send(self.token, self.sid, "msg-0001", "what is the risk threshold?")
+        self.now = {"role": "customer", "groups": ["tier2"], "scopes": ["kb:read"]}
+        self.consumer.poll_once()
+        self.assertEqual(self.ran, [{"role": "customer", "groups": ["tier2"], "scopes": ["kb:read"]}])
+
+    def test_a_directory_cannot_add_access(self):
+        self.api.service.send(self.token, self.sid, "msg-0001", "what is the risk threshold?")
+        self.now = {"role": "support", "groups": ["risk", "tier2", "admins"], "scopes": None}
+        self.consumer.poll_once()
+        self.assertEqual(self.ran, [{"role": "support", "groups": ["risk", "tier2"], "scopes": None}])
+
+    def test_a_disabled_account_runs_nothing(self):
+        self.api.service.send(self.token, self.sid, "msg-0001", "what is the risk threshold?")
+        self.now = None
+        self.consumer.poll_once()
+        self.assertEqual(self.ran, [])
+        self.assertEqual(self.store.reply(self.sid, "msg-0001")["reasons"], ["account_disabled"])
+
+
+class InlineMode(unittest.TestCase):
+    def test_the_turn_runs_with_the_access_in_the_token(self):
+        c = container(Clock())
+        self.addCleanup(c.close)
+        seen = []
+        handle = c.worker.handle
+        c.worker.handle = lambda sid, msg, text, principal=None: (seen.append(principal), handle(sid, msg, text,
+                                                                                                principal))[1]
+        token = c.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"})
+        c.service.send(token, c.service.start(token), "msg-0001", f"why did {DECLINED} fail?")
+        self.assertEqual(seen, [{"role": "customer", "groups": [], "scopes": None}])
 
 
 class Wiring(unittest.TestCase):

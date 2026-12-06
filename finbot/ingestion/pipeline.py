@@ -1,13 +1,23 @@
 """Ingestion pipeline (template method): source -> screen -> chunk -> embed -> vector DB.
 
+    A run ingests for ONE owner (`tenant_id`: a tenant, or "*" for pages shared with every
+    tenant). It lists, replaces and deletes that owner's documents only.
+
     for each document from the source:
-      1. skip if its version is already indexed            (incremental, idempotent)
+      0. refuse it if it names another owner, or says nobody may read it (no access list)
+      1. skip if its version AND its access list are already indexed   (incremental, idempotent)
       2. screen: prompt-injection text -> QUARANTINE        (never indexed; human review)
                  card numbers / secrets  -> masked before embedding
       3. chunk (strategy; optionally Claude-contextualised)
       4. embed in batches (Bedrock; retries + breaker)
       5. upsert new chunk ids, THEN delete the doc's old ids (no window with zero chunks)
+         If who may read it changed, the old chunks are deleted FIRST: a failure half way
+         then leaves the page missing, never readable by a group that lost access.
     full_sync=True: docs that vanished from the source are deleted from the index.
+
+Access is not part of a document's version: a source can change who may read a page
+without touching its text. So the access list is compared on every run (records carry
+`acl`, a hash of owner and groups), and a change re-indexes the page.
 
 A failure on one document is recorded and the run continues; the report lists
 indexed / skipped / quarantined / failed / deleted so an operator can act.
@@ -20,9 +30,8 @@ import time
 from dataclasses import dataclass, field
 
 from ..guardrails import INJECTION
-from ..knowledge import Chunk
+from ..knowledge import Chunk, acl_of
 from ..pii import mask_pii
-from .vectorstores import PUBLIC
 
 
 @dataclass
@@ -34,13 +43,16 @@ class IngestReport:
     failed: list = field(default_factory=list)        # (doc_id, error)
     deleted_docs: int = 0
     masked_pii: int = 0
+    access_changed: int = 0                           # re-indexed because who may read it changed
     seconds: float = 0.0
 
 
 class IngestionPipeline:
-    def __init__(self, source, chunker, embedder, store, batch_size: int = 32):
+    def __init__(self, source, chunker, embedder, store, batch_size: int = 32, *, tenant_id: str):
+        if not tenant_id:
+            raise ValueError('an ingestion run needs an owner: a tenant id, or "*" for shared pages')
         self.source, self.chunker, self.embedder, self.store = source, chunker, embedder, store
-        self.batch_size = batch_size
+        self.batch_size, self.tenant_id = batch_size, tenant_id
 
     def screen(self, doc: dict) -> str | None:
         """Reason to quarantine, or None. Retrieved text is untrusted input to the model."""
@@ -50,20 +62,32 @@ class IngestionPipeline:
         return None
 
     def to_record(self, doc: dict, c: Chunk, vector: list[float]) -> dict:
-        return {"id": c.id, "doc_id": doc["page_id"], "version": str(doc["version"]), "text": c.text,
+        return {"id": c.id, "doc_id": doc["page_id"], "tenant_id": self.tenant_id,
+                "version": str(doc["version"]), "acl": acl_of(self.tenant_id, doc["access"]), "text": c.text,
                 "context": c.context, "title": c.title, "section": c.section, "source_url": c.source_url,
-                "updated": c.updated, "source": doc.get("source", ""), "access": c.access or [PUBLIC],
+                "updated": c.updated, "source": doc.get("source", ""), "access": list(doc["access"]),
                 "embed_model": self.embedder.name, "vector": vector}
 
     def run(self, full_sync: bool = False) -> IngestReport:
         t0, rep = time.time(), IngestReport()
-        existing = self.store.doc_index()
+        existing = self.store.doc_index(self.tenant_id)
         seen: set[str] = set()
         for doc in self.source.documents():
             doc_id = doc["page_id"]
             seen.add(doc_id)
             try:
-                if existing.get(doc_id, {}).get("version") == str(doc["version"]):
+                have = existing.get(doc_id, {})
+                owner, access = doc.get("tenant_id") or self.tenant_id, list(doc.get("access") or [])
+                if owner != self.tenant_id:
+                    raise ValueError(f"belongs to {owner!r}, this run ingests for {self.tenant_id!r}")
+                if not access:
+                    # Nobody is named, and nobody is not everybody. Pull what was indexed too:
+                    # the page may have been readable until now.
+                    if have:
+                        self.store.delete_ids(have["ids"])
+                    raise ValueError('no access list: name the groups that may read it, or "*"')
+                acl = acl_of(owner, access)
+                if have.get("version") == str(doc["version"]) and have.get("acl") == acl:
                     rep.skipped_unchanged += 1
                     continue
                 reason = self.screen(doc)
@@ -74,7 +98,7 @@ class IngestionPipeline:
                     continue
                 # Mask the whole document BEFORE chunking: a card number split across a chunk
                 # boundary or an overlap would otherwise survive in both halves.
-                doc = dict(doc)
+                doc = {**doc, "tenant_id": owner, "access": access}
                 for key in ("html", "title"):
                     doc[key], found = mask_pii(str(doc.get(key, "")))
                     rep.masked_pii += len(found)
@@ -88,8 +112,12 @@ class IngestionPipeline:
                     vecs = self.embedder.embed_documents(
                         [f"{c.title} > {c.section}\n{c.context}\n{c.text}".strip() for c in batch])
                     records += [self.to_record(doc, c, v) for c, v in zip(batch, vecs, strict=True)]
+                if have and have.get("acl") != acl:
+                    self.store.delete_ids(have["ids"])       # access changed: old chunks go first
+                    rep.access_changed += 1
+                    have = {}
                 self.store.upsert(records)
-                stale = set(existing.get(doc_id, {}).get("ids", [])) - {r["id"] for r in records}
+                stale = set(have.get("ids", [])) - {r["id"] for r in records}
                 if stale:
                     self.store.delete_ids(sorted(stale))
                 rep.indexed_docs += 1

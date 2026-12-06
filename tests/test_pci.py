@@ -184,7 +184,7 @@ class Storage(unittest.TestCase):
 
 class Ingestion(unittest.TestCase):
     PAGE = {"page_id": "p1", "title": "Test cards", "url": "https://wiki/p1", "version": 1,
-            "updated": "2026-10-01", "space": "PAY", "access": [], "source": "test",
+            "updated": "2026-10-01", "space": "PAY", "access": ["*"], "source": "test",
             "html": "<h2>Testing</h2><p>" + "filler words here " * 60 + f"use {PAN} for tests</p>"}
 
     def test_pipeline_masks_before_chunking(self):
@@ -194,7 +194,8 @@ class Ingestion(unittest.TestCase):
             def documents(self):
                 return [Ingestion.PAGE]
         store = LocalVectorStore()
-        IngestionPipeline(One(), HeadingChunker(max_words=40, overlap=10), HashingEmbedder(), store).run()
+        IngestionPipeline(One(), HeadingChunker(max_words=40, overlap=10), HashingEmbedder(), store,
+                          tenant_id="*").run()
         self.assertTrue(store.records)
         self.assertFalse(any(leaked(r["text"]) for r in store.records.values()))
 

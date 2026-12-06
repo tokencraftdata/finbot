@@ -315,7 +315,8 @@ def make_kb():
     def page(pid, title, html, updated, access=None, version=1):
         return {"page_id": pid, "title": title, "version": version, "updated": updated,
                 "url": f"https://wiki.example.com/pages/{pid}", "space": "PAY", "html": html,
-                "access": access or []}
+                # stated, not implied: shared with every tenant, and readable by every group unless named
+                "tenant_id": "*", "access": access or ["*"]}
 
     soft = "Retry at most once after 1 hour; never more than 4 times in 16 days."
     hard = "Do not retry with the same card details."
@@ -862,7 +863,8 @@ def make_domain_kb():
     """Help pages for the domain plug-ins, consistent with their policy tables."""
     def page(pid, title, html, updated, version=1):
         return {"page_id": pid, "title": title, "version": version, "updated": updated,
-                "url": f"https://wiki.example.com/pages/{pid}", "space": "FIN", "html": html, "access": []}
+                "url": f"https://wiki.example.com/pages/{pid}", "space": "FIN", "html": html,
+                "tenant_id": "*", "access": ["*"]}
     return [
         page("301", "Account holds and restrictions",
              "<h2>Holds</h2><p>A hold reserves part of the balance until its release date: a deposited check "
@@ -1081,7 +1083,8 @@ def make_more_records(rng: random.Random, merchants: list[dict], start: datetime
 def make_more_kb():
     def page(pid, title, html, updated, version=1):
         return {"page_id": pid, "title": title, "version": version, "updated": updated,
-                "url": f"https://wiki.example.com/pages/{pid}", "space": "FIN", "html": html, "access": []}
+                "url": f"https://wiki.example.com/pages/{pid}", "space": "FIN", "html": html,
+                "tenant_id": "*", "access": ["*"]}
     return [
         page("308", "Disputes and evidence",
              "<h2>Evidence by reason</h2><p>FRAUD_CARD_ABSENT: card authentication result, address check, device data, "

@@ -106,6 +106,19 @@ class Revocation(unittest.TestCase):
         self.clock.t += 3                                  # past the revocation cache
         self.assertEqual(call(self.app, "POST", "/v1/sessions", {}, stolen)["status"], 401)
 
+    def test_a_tenant_admin_revokes_a_token_id_in_their_own_tenant_only(self):
+        # Token ids were one list for all tenants: an admin of one could cancel another's token.
+        victim = self.c.verifier.issue({**CLAIMS, "tenant_id": "m_100"})
+        other_admin = self.c.verifier.issue({"sub": "boss", "tenant_id": "m_200", "role": "admin"})
+        r = call(self.app, "POST", "/v1/admin/revocations", {"jti": self._jti(victim)}, other_admin)
+        self.assertEqual((r["status"], r["body"]["revoked"]["tenant_id"]), (200, "m_200"))
+        self.clock.t += 3
+        self.assertEqual(call(self.app, "POST", "/v1/sessions", {}, victim)["status"], 201)
+        own_admin = self.c.verifier.issue({"sub": "boss", "tenant_id": "m_100", "role": "admin"})
+        call(self.app, "POST", "/v1/admin/revocations", {"jti": self._jti(victim)}, own_admin)
+        self.clock.t += 3
+        self.assertEqual(call(self.app, "POST", "/v1/sessions", {}, victim)["status"], 401)
+
     def test_a_past_or_absurd_expiry_does_not_drop_the_revocation(self):
         r = Revocations(SessionStore(clock=self.clock), self.clock)
         self.addCleanup(r.store.close)

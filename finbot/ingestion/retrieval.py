@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 
-from ..knowledge import content_terms
+from ..knowledge import PUBLIC, SHARED, content_terms
 
 
 class VectorKnowledge:
@@ -32,10 +32,16 @@ class VectorKnowledge:
         self.min_score, self.min_coverage = min_score, min_coverage
         self.lexical_weight, self.candidates = lexical_weight, candidates
 
-    def search(self, query: str, k: int = 4, groups: list[str] | None = None, **_) -> list[dict]:
+    @property
+    def generation(self):
+        """The store's, where it has one. None means "do not cache searches" (cache.py)."""
+        return getattr(self.store, "generation", None)
+
+    def search(self, query: str, k: int = 4, groups: list[str] | None = None, tenant: str = "") -> list[dict]:
         q_terms = content_terms(query)
         ranked = []
-        for score, r in self.store.query(self.embedder.embed_query(query), max(k, self.candidates), groups or []):
+        for score, r in self.store.query(self.embedder.embed_query(query), max(k, self.candidates), groups or [],
+                                         tenant):
             if r.get("embed_model") and r["embed_model"] != self.embedder.name:
                 raise RuntimeError(f"index built with {r['embed_model']}, querying with {self.embedder.name}")
             words = content_terms(f"{r['section']} {r['text']}")
@@ -53,8 +59,9 @@ class VectorKnowledge:
 
 
 class BedrockKnowledgeBase:
-    """Managed path. Put `access` (list of groups, "*" for public) in each source
-    object's .metadata.json sidecar so Retrieve can filter on it."""
+    """Managed path. Put `tenant_id` (the owner, or "*" for pages shared with every tenant)
+    and `access` (list of groups, "*" for every group) in each source object's
+    .metadata.json sidecar. Retrieve filters on both; an object without them matches nothing."""
 
     def __init__(self, kb_id: str, region: str, min_score: float = 0.4):
         import boto3  # lazy
@@ -62,9 +69,17 @@ class BedrockKnowledgeBase:
         self.agent = boto3.client("bedrock-agent", region_name=region)
         self.kb_id, self.min_score = kb_id, min_score
 
-    def search(self, query: str, k: int = 4, groups: list[str] | None = None, **_) -> list[dict]:
-        flt = {"orAll": [{"listContains": {"key": "access", "value": g}} for g in ["*", *(groups or [])]]} \
-            if groups else {"listContains": {"key": "access", "value": "*"}}
+    @staticmethod
+    def filter(groups: list[str] | None, tenant: str) -> dict:
+        def any_of(clauses: list[dict]) -> dict:      # Bedrock refuses an orAll of one
+            return clauses[0] if len(clauses) == 1 else {"orAll": clauses}
+        owners = [SHARED, tenant] if tenant and tenant != SHARED else [SHARED]
+        return {"andAll": [any_of([{"equals": {"key": "tenant_id", "value": o}} for o in owners]),
+                           any_of([{"listContains": {"key": "access", "value": g}}
+                                   for g in [PUBLIC, *(groups or [])]])]}
+
+    def search(self, query: str, k: int = 4, groups: list[str] | None = None, tenant: str = "") -> list[dict]:
+        flt = self.filter(groups, tenant)
         r = self.rt.retrieve(knowledgeBaseId=self.kb_id, retrievalQuery={"text": query},
                              retrievalConfiguration={"vectorSearchConfiguration": {
                                  "numberOfResults": k, "overrideSearchType": "HYBRID", "filter": flt}})

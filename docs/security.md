@@ -321,6 +321,10 @@ The attacks are kept as tests in `tests/test_security_review.py` and `tests/test
 | One tenant sending guessable message ids made another tenant's messages vanish for five minutes | The queue's deduplication id covers tenant, session and message |
 | The worker took access from the stored session only; the API never sent the caller's | The API sends the verified caller's access; the worker requires it and never takes more than the session had |
 | An id that looked like a card number was rewritten on the queue, so the caller waited forever | Only the text is masked |
+| A queued request ran with the access its caller had when it was sent, after that access was revoked | The worker checks the revocation list and a time limit on every delivery; a refused request gets a stored reply |
+| Help pages had no owner, and a page with no access list was public | A page names its owner and readers; both are filtered in every backend's query; neither is assumed |
+| Access taken away from a page with unchanged text was skipped by the sync and served from the cache | Access is compared on every sync; the cache is keyed by tenant and an index fingerprint |
+| One tenant's admin could revoke another tenant's token by its id | A token id is revoked within one tenant |
 | A page on an allowed site redirected ingestion to an internal host, or stalled it for hours with unclosed tags, or returned an unbounded body | Redirects stay on allowed hosts; parsing is linear; responses over 5 MiB are refused; `robots.txt` has a time limit |
 | Cancelling a turn left no audit record | It does |
 | A VPC endpoint carried any credentials to any account's buckets | Endpoint policies: this account's principals, and for S3 and DynamoDB this account's resources (plus the registry's layer bucket, read-only) |

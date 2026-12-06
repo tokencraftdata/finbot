@@ -21,6 +21,7 @@ import copy
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict
 
 from . import replies
@@ -79,6 +80,12 @@ def cancel_key(session_id: str, msg_id: str) -> str:
     return f"cancel:{session_id}:{msg_id}"
 
 
+def _fixed_meta(blocked_by: str, reason: str) -> dict:
+    """What is stored with a reply that code wrote and no turn produced."""
+    return {"blocked_by": blocked_by, "reasons": [reason], "focus": None, "repaired": False,
+            "escalated": False, "tier": None, "models": [], "tools": []}
+
+
 # ---------------------------------------------------------------- worker
 
 class Worker:
@@ -107,12 +114,32 @@ class Worker:
         return cs.session.session_id
 
     def handle(self, session_id: str, msg_id: str, text: str, principal: dict | None = None) -> dict:
+        return self._alone(session_id, lambda: self._handle(session_id, msg_id, text, principal))
+
+    def refuse(self, session_id: str, msg_id: str, text: str, reason: str,
+               answer: str = replies.SIGN_IN_AGAIN) -> dict:
+        """Answer a message that must not run (its caller's access ended while it was queued)
+        with a fixed reply, and commit that. Nothing is read, no model is called and the
+        session is left as it was; a resend of the same msg_id gets the same reply, so the
+        client is not left waiting for a turn that will never run."""
+        def fixed() -> dict:
+            self.store.claim(session_id, self.id, self.lease_s)
+            version, state = self.store.load(session_id)
+            prior = self.store.begin_turn(session_id, msg_id, self.id, text)
+            if prior:
+                return prior
+            meta = _fixed_meta("identity", reason)
+            new_version = self.store.commit_turn(session_id, msg_id, self.id, version, state, answer, meta)
+            return {"answer": answer, **meta, "version": new_version, "deduplicated": False}
+        return self._alone(session_id, fixed)
+
+    def _alone(self, session_id: str, run: Callable[[], dict]) -> dict:
         with self._in_flight_lock:
             if session_id in self._in_flight:
                 raise LeaseHeld(f"{session_id} is already running a turn in this process")
             self._in_flight.add(session_id)
         try:
-            result = self._handle(session_id, msg_id, text, principal)
+            result = run()
             # Keep local exclusion through release: another thread has the same worker id.
             # On a failed turn leave the lease to expire, as after a real crash.
             try:
@@ -168,8 +195,7 @@ class Worker:
             # the same msg_id returns "cancelled" instead of running the turn again.
             # Risk raised during the cancelled turn is kept: cancelling must not wash it out.
             before["memory"]["risk"] = max(before["memory"].get("risk", 0.0), cs.memory.risk)
-            meta = {"blocked_by": "cancelled", "reasons": ["cancelled"], "focus": None, "repaired": False,
-                    "escalated": False, "tier": None, "models": [], "tools": []}
+            meta = _fixed_meta("cancelled", "cancelled")
             self.store.claim(session_id, self.id, self.lease_s)
             new_version = self.store.commit_turn(session_id, msg_id, self.id, version, before,
                                                  replies.CANCELLED, meta)

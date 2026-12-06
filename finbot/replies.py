@@ -10,6 +10,8 @@ from __future__ import annotations
 NOT_ALLOWED = ("I can't look that up for you, so I haven't opened a request. A support specialist can help "
                "if you need this.")
 
+SIGN_IN_AGAIN = ("I didn't run that request, because your sign-in is no longer valid for it. "
+                 "Please sign in again and send it as a new message.")
 CANCELLED = "Stopped. I didn't finish that request, and nothing was changed."
 CONTEXT_LIMIT = ("There is too much information to check in one reply. "
                  "Please narrow the question to one payment or one policy at a time.")

@@ -351,7 +351,7 @@ finbot caches only what may be a little stale and holds no customer record:
 
 | Cached | Key | TTL | Invalidation |
 |---|---|---|---|
-| Help-page search results | hash of normalised query, k, caller's groups, index generation | 300 s (`FINBOT_KB_CACHE_TTL_S`) | any re-ingest bumps the generation |
+| Help-page search results | hash of normalised query, k, caller's tenant and groups, index fingerprint | 300 s (`FINBOT_KB_CACHE_TTL_S`) | any change to a chunk, its owner or its readers changes the fingerprint; a backend with no fingerprint is not cached |
 | Model breaker health | model name | 1 s, per worker | a worker's own publish replaces its copy |
 
 Never cached: record tools, model answers, session state, tickets, grants, tokens. A record
@@ -538,7 +538,7 @@ starting point.
 
 | Suite | What it covers | Result (offline) |
 |---|---|---|
-| Unit and integration tests | 1147 tests; includes the review regressions below | all pass where the production packages are installed |
+| Unit and integration tests | 1183 tests; includes the review regressions below | all pass where the production packages are installed |
 | Release gate | `scripts/release_check.py`: every gate with fixed thresholds | see [release.md](release.md) |
 | Permission changes | same-subject reduced scopes, role/group changes, old-reply replay, equivalent token renewal and fresh-session access | `test_layers.SessionPermissions` |
 | Release and retention | overlapping release/commit and renewal, local thread exclusion, real adapter update shape, TTL deletion simulation, fixed session horizon and legacy migration | `test_store_contract`, `test_deployment.ReleaseExclusion` |

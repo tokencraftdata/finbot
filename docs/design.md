@@ -220,8 +220,15 @@ Retrieval re-ranks vector candidates by exact query-word coverage, because
 embeddings blur codes like "51" and "N7". Weak or partial matches return
 `not_found`, so the bot says it has no documentation instead of guessing.
 
+One vector store holds every tenant's pages. Each page names its owner (`tenant_id`, or `"*"`
+for pages shared with every tenant) and its readers (`access`: groups, or `"*"`). A page with
+no owner or no access list is read by nobody. Owner and access are filtered inside the query
+of every backend, and a run of `scripts/ingest.py` lists, replaces and deletes one owner's
+pages only. Who may read a page is compared on every run, apart from its version, so access
+taken away at the source takes effect at the next sync even when the text did not change.
+
 ```bash
-python scripts/ingest.py --source local:data/kb_pages.json --store local:kb_vectors.json --embed hashing
+python scripts/ingest.py --tenant '*' --source local:data/kb_pages.json --store local:kb_vectors.json --embed hashing
 ```
 
 ## 8. Where Claude is used, and where it is not
@@ -413,7 +420,9 @@ the request body. `Authorizer` is deny-by-default:
 | `admin` | model control plane (drain, restore, routing); guard controller (cycle, approve, promote, rollback) |
 
 An unknown session and someone else's session both return 403, so session ids cannot be probed.
-Queue consumers check the tenant again, so a forged queue message cannot cross tenants.
+Queue consumers check the tenant again, so a forged queue message cannot cross tenants. They
+also check the caller's access again: a request whose token or user was revoked while it
+waited, or that waited past its `run_by` limit, is answered with a fixed reply and not run.
 
 **Workloads.** No static AWS keys anywhere: each Kubernetes service account maps to its own
 IAM role (IRSA or EKS Pod Identity), and the cluster holds no secrets (tokens are checked with

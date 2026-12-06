@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, field
 
 from . import auditlog
 from .crypto import session_tenant
+from .knowledge import SHARED, acl_of
 from .tenancy import TenantViolation, current_tenant, tenant_scope
 
 # What the record must show once a person has done what the ticket asked. A kind not listed
@@ -192,12 +193,16 @@ def reconcile_audit(audit_lines: Iterable[str], store, sessions: Iterable[str] |
 
 # ------------------------------------------------------------------ 3. help-page index vs source
 
-def reconcile_index(source, store, screen: Callable[[dict], str | None] | None = None) -> Report:
-    """missing: a clean source page is not indexed · stale: indexed at another version ·
+def reconcile_index(source, store, screen: Callable[[dict], str | None] | None = None,
+                    tenant_id: str = SHARED) -> Report:
+    """One owner's pages (`tenant_id`; the shared ones by default) against their source.
+
+    missing: a clean source page is not indexed · stale: indexed at another version ·
+    access_differs: indexed for other readers than the source now names ·
     orphaned: indexed, but gone from the source (an incremental sync never deletes) ·
     quarantined_but_indexed: the source page now fails screening yet is still searchable."""
     rep = Report("index")
-    index = store.doc_index()
+    index = store.doc_index(tenant_id)
     src = {str(d["page_id"]): d for d in source.documents()}
     for pid, doc in sorted(src.items()):
         rep.checked += 1
@@ -209,6 +214,8 @@ def reconcile_index(source, store, screen: Callable[[dict], str | None] | None =
             rep.add(Finding(pid, "page", "missing"))
         elif str(have.get("version")) != str(doc["version"]):
             rep.add(Finding(pid, "page", "stale", f"index v{have.get('version')}, source v{doc['version']}"))
+        elif have.get("acl") != acl_of(tenant_id, doc.get("access")):
+            rep.add(Finding(pid, "page", "access_differs", "the source names other readers; run a sync"))
         else:
             rep.add(Finding(pid, "page", "confirmed"))
     for pid in sorted(set(index) - set(src)):

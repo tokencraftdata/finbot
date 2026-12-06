@@ -70,9 +70,9 @@ class CountingIndex:
     def generation(self):
         return self.kb.generation
 
-    def search(self, *a, **k):
+    def search(self, query, k=4, groups=None, tenant=""):
         self.calls += 1
-        return self.kb.search(*a, **k)
+        return self.kb.search(query, k=k, groups=groups, tenant=tenant)
 
 
 class CachedKnowledgeTests(unittest.TestCase):
@@ -94,9 +94,38 @@ class CachedKnowledgeTests(unittest.TestCase):
         self.kb.search("risk rules", groups=["risk"])
         self.assertEqual(self.idx.calls, 2)    # restricted pages differ by group
 
+    def test_the_tenant_is_part_of_the_key(self):
+        private = {**DEMO_DOCS[1], "page_id": "900", "tenant_id": "m_100",
+                   "html": "<h2>Fees</h2><p>Chargeback fee is 15 dollars.</p>"}
+        self.idx.kb.upsert_page(private)
+        self.assertTrue(self.kb.search("chargeback fee", tenant="m_100"))
+        self.assertEqual(self.kb.search("chargeback fee", tenant="m_200"), [])     # not m_100's cached result
+        self.assertEqual(self.kb.search("chargeback fee"), [])
+
+    def test_a_change_of_access_alone_invalidates(self):
+        self.assertTrue(self.kb.search("code 51"))
+        self.idx.kb.upsert_page({**DEMO_DOCS[0], "access": ["risk"]})            # same text, same version
+        self.assertEqual(self.kb.search("code 51"), [])
+
+    def test_a_backend_with_no_generation_is_not_cached(self):
+        class Remote:
+            calls = 0
+
+            def search(self, query, k=4, groups=None, tenant=""):
+                self.calls += 1
+                return []
+        remote = Remote()
+        kb = CachedKnowledge(remote, MemoryCache(), ttl_s=60)
+        kb.search("code 51")
+        kb.search("code 51")
+        self.assertEqual(remote.calls, 2)
+
     def test_reingest_invalidates(self):
         self.kb.search("code 51")
-        self.idx.kb.upsert_page(DEMO_DOCS[0])
+        self.idx.kb.upsert_page(DEMO_DOCS[0])                    # the same page again: nothing changed
+        self.kb.search("code 51")
+        self.assertEqual(self.idx.calls, 1)
+        self.idx.kb.upsert_page({**DEMO_DOCS[0], "version": 4, "html": "<h2>Code 51</h2><p>New text.</p>"})
         self.kb.search("code 51")
         self.assertEqual(self.idx.calls, 2)
 

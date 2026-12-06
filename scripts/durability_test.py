@@ -181,7 +181,7 @@ def run_child(role: str, args: list[str]) -> None:
             def embed_documents(self, texts):
                 time.sleep(float(delay))
                 return super().embed_documents(texts)
-        rep = IngestionPipeline(LocalSource(src), HeadingChunker(), Slow(), LocalVectorStore(dst)).run()
+        rep = IngestionPipeline(LocalSource(src), HeadingChunker(), Slow(), LocalVectorStore(dst), tenant_id="*").run()
         out = {"indexed": rep.indexed_docs, "skipped": rep.skipped_unchanged,
                "quarantined": [q[0] for q in rep.quarantined], "failed": rep.failed}
     print(json.dumps(out, default=str), flush=True)

@@ -6,23 +6,29 @@
     pgvector    Postgres / Aurora with the pgvector extension (HNSW index).
     chroma      ChromaDB, a common self-hosted option.
 
-Record = one chunk: id, doc_id, version, text, context, title, section, source_url,
-updated, source, access, embed_model, vector.
+Record = one chunk: id, doc_id, tenant_id, version, acl, text, context, title, section,
+source_url, updated, source, access, embed_model, vector.
 
-Access control is stored WITH the vector and filtered INSIDE the query (local,
-OpenSearch, pgvector), so a restricted chunk never reaches the model. Chroma
-metadata cannot hold lists, so that adapter over-fetches and filters in code
-before returning. Public chunks carry access ["*"].
+One store holds every tenant's chunks. Each record names its owner (`tenant_id`, or "*"
+for pages shared with every tenant) and its access list ("*" for every group), and both
+are filtered INSIDE the query, so another tenant's chunk, or a restricted one, never
+reaches the model. Chroma metadata cannot hold lists, so that adapter filters the owner
+in the query, over-fetches, and filters access in code before returning.
+
+doc_index(tenant) lists one owner's documents only: a sync or a deletion for one tenant
+cannot see, and so cannot touch, another's. A record written before owners existed has
+no `tenant_id`; it is listed and returned for nobody.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import re
 from typing import Protocol
 
-PUBLIC = "*"
+from ..knowledge import PUBLIC, SHARED, acl_of, visible
 
 
 class VectorStore(Protocol):
@@ -30,13 +36,23 @@ class VectorStore(Protocol):
 
     def delete_ids(self, ids: list[str]) -> None: ...
 
-    def doc_index(self) -> dict[str, dict]: ...   # doc_id -> {"version": v, "ids": [...]}
+    # doc_id -> {"version": v, "acl": a, "ids": [...]}, for the documents `tenant` owns
+    def doc_index(self, tenant: str) -> dict[str, dict]: ...
 
-    def query(self, vector: list[float], k: int, groups: list[str]) -> list[tuple[float, dict]]: ...
+    def query(self, vector: list[float], k: int, groups: list[str], tenant: str) -> list[tuple[float, dict]]: ...
 
 
-def _allowed(rec_access: list[str], groups: list[str]) -> bool:
-    return PUBLIC in rec_access or bool(set(rec_access) & set(groups or []))
+def _owners(tenant: str) -> list[str]:
+    """Whose pages a caller of `tenant` may be shown: its own and the shared ones."""
+    return [SHARED, tenant] if tenant and tenant != SHARED else [SHARED]
+
+
+def _index(rows) -> dict[str, dict]:
+    """rows: (chunk id, doc_id, version, acl) of one owner's chunks."""
+    out: dict[str, dict] = {}
+    for i, doc, version, acl in rows:
+        out.setdefault(doc, {"version": version, "acl": acl, "ids": []})["ids"].append(i)
+    return out
 
 
 def _cos(a, b):
@@ -62,20 +78,28 @@ class LocalVectorStore:
             self.records.pop(i, None)
         self._save()
 
-    def doc_index(self):
-        out: dict[str, dict] = {}
-        for r in self.records.values():
-            d = out.setdefault(r["doc_id"], {"version": r["version"], "ids": []})
-            d["ids"].append(r["id"])
-        return out
+    @property
+    def generation(self) -> str:
+        """Changes with any chunk, owner or access list, and is the same after a restart only
+        if the store is: what a search cache may key on (cache.CachedKnowledge)."""
+        h = hashlib.sha256()
+        for i in sorted(self.records):
+            r = self.records[i]
+            h.update(f"{i}|{r.get('version')}|{acl_of(r.get('tenant_id', ''), r.get('access'))}\n".encode())
+        return h.hexdigest()[:16]
 
-    def query(self, vector, k, groups):
+    def doc_index(self, tenant):
+        return _index((r["id"], r["doc_id"], r["version"], r.get("acl")) for r in self.records.values()
+                      if tenant and r.get("tenant_id") == tenant)
+
+    def query(self, vector, k, groups, tenant):
         for r in self.records.values():   # one check, before scoring: mismatched sizes give meaningless scores
             if len(r["vector"]) != len(vector):
                 raise RuntimeError(f"index built with {len(r['vector'])}-dim vectors ({r.get('embed_model')}), "
                                    f"query vector has {len(vector)}")
             break
-        scored = [(_cos(vector, r["vector"]), r) for r in self.records.values() if _allowed(r["access"], groups)]
+        scored = [(_cos(vector, r["vector"]), r) for r in self.records.values()
+                  if visible(r.get("tenant_id", ""), r.get("access"), tenant, groups)]
         return sorted(scored, key=lambda x: x[0], reverse=True)[:k]
 
     def _save(self):
@@ -103,7 +127,14 @@ class OpenSearchVectorStore:
                     "vector": {"type": "knn_vector", "dimension": self.dims,
                                "method": {"name": "hnsw", "engine": "faiss", "space_type": "innerproduct"}},
                     "doc_id": {"type": "keyword"}, "version": {"type": "keyword"}, "access": {"type": "keyword"},
+                    "tenant_id": {"type": "keyword"}, "acl": {"type": "keyword"},
                     "text": {"type": "text"}, "context": {"type": "text"}, "source": {"type": "keyword"}}}}
+
+    @staticmethod
+    def filter(groups, tenant) -> dict:
+        """Owner and access, both inside the k-NN query. A record with no `tenant_id` matches neither."""
+        return {"bool": {"filter": [{"terms": {"tenant_id": _owners(tenant)}},
+                                    {"terms": {"access": [PUBLIC, *(groups or [])]}}]}}
 
     def upsert(self, records):
         from opensearchpy import helpers
@@ -114,20 +145,19 @@ class OpenSearchVectorStore:
         helpers.bulk(self.os, ({"_op_type": "delete", "_index": self.index, "_id": i} for i in ids),
                      raise_on_error=False)
 
-    def doc_index(self):
-        out: dict[str, dict] = {}
-        body = {"_source": ["doc_id", "version"], "query": {"match_all": {}}, "size": 1000}
+    def doc_index(self, tenant):
+        rows = []
+        body = {"_source": ["doc_id", "version", "acl"], "query": {"term": {"tenant_id": tenant}}, "size": 1000}
         r = self.os.search(index=self.index, body=body, scroll="2m")
         while r["hits"]["hits"]:
-            for h in r["hits"]["hits"]:
-                d = out.setdefault(h["_source"]["doc_id"], {"version": h["_source"]["version"], "ids": []})
-                d["ids"].append(h["_id"])
+            rows += [(h["_id"], h["_source"]["doc_id"], h["_source"]["version"], h["_source"].get("acl"))
+                     for h in r["hits"]["hits"]]
             r = self.os.scroll(scroll_id=r["_scroll_id"], scroll="2m")
-        return out
+        return _index(rows)
 
-    def query(self, vector, k, groups):
+    def query(self, vector, k, groups, tenant):
         body = {"size": k, "_source": {"excludes": ["vector"]}, "query": {"knn": {"vector": {
-            "vector": vector, "k": k, "filter": {"terms": {"access": [PUBLIC, *(groups or [])]}}}}}}
+            "vector": vector, "k": k, "filter": self.filter(groups, tenant)}}}}
         r = self.os.search(index=self.index, body=body)
         return [(h["_score"], h["_source"]) for h in r["hits"]["hits"]]
 
@@ -147,35 +177,37 @@ class PgVectorStore:
     def ddl(self) -> str:
         return (f"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE IF NOT EXISTS {self.table} ("
                 f"id text PRIMARY KEY, doc_id text NOT NULL, version text NOT NULL, access text[] NOT NULL, "
+                f"tenant_id text NOT NULL, acl text NOT NULL, "
                 f"record jsonb NOT NULL, vector vector({self.dims}) NOT NULL); "
                 f"CREATE INDEX IF NOT EXISTS {self.table}_hnsw ON {self.table} USING hnsw (vector vector_ip_ops); "
-                f"CREATE INDEX IF NOT EXISTS {self.table}_doc ON {self.table} (doc_id);")
+                f"CREATE INDEX IF NOT EXISTS {self.table}_doc ON {self.table} (tenant_id, doc_id);")
 
     def upsert(self, records):
         with self.conn.cursor() as cur:
             for r in records:
                 rec = {k: v for k, v in r.items() if k != "vector"}
-                cur.execute(f"INSERT INTO {self.table} VALUES (%s,%s,%s,%s,%s,%s::vector) ON CONFLICT (id) DO UPDATE "  # noqa: S608 - table name validated in __init__ # nosec B608
+                cur.execute(f"INSERT INTO {self.table} (id, doc_id, version, access, tenant_id, acl, record, vector) "  # noqa: S608 - table name validated in __init__ # nosec B608
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s::vector) ON CONFLICT (id) DO UPDATE "
                             "SET doc_id=EXCLUDED.doc_id, version=EXCLUDED.version, access=EXCLUDED.access, "
+                            "tenant_id=EXCLUDED.tenant_id, acl=EXCLUDED.acl, "
                             "record=EXCLUDED.record, vector=EXCLUDED.vector",
-                            (r["id"], r["doc_id"], str(r["version"]), r["access"], json.dumps(rec), str(r["vector"])))
+                            (r["id"], r["doc_id"], str(r["version"]), r["access"], r["tenant_id"], r["acl"],
+                             json.dumps(rec), str(r["vector"])))
 
     def delete_ids(self, ids):
         with self.conn.cursor() as cur:
             cur.execute(f"DELETE FROM {self.table} WHERE id = ANY(%s)", (ids,))  # noqa: S608 - table name validated in __init__ # nosec B608
 
-    def doc_index(self):
-        out: dict[str, dict] = {}
+    def doc_index(self, tenant):
         with self.conn.cursor() as cur:
-            for i, doc, ver in cur.execute(f"SELECT id, doc_id, version FROM {self.table}"):  # noqa: S608 - table name validated in __init__ # nosec B608
-                out.setdefault(doc, {"version": ver, "ids": []})["ids"].append(i)
-        return out
+            return _index(cur.execute(f"SELECT id, doc_id, version, acl FROM {self.table} WHERE tenant_id = %s",  # noqa: S608 - table name validated in __init__ # nosec B608
+                                      (tenant,)).fetchall())
 
-    def query(self, vector, k, groups):
+    def query(self, vector, k, groups, tenant):
         with self.conn.cursor() as cur:
             rows = cur.execute(f"SELECT record, -(vector <#> %s::vector) AS score FROM {self.table} "  # noqa: S608 - table name validated in __init__ # nosec B608
-                               "WHERE access && %s ORDER BY vector <#> %s::vector LIMIT %s",
-                               (str(vector), [PUBLIC, *(groups or [])], str(vector), k)).fetchall()
+                               "WHERE tenant_id = ANY(%s) AND access && %s ORDER BY vector <#> %s::vector LIMIT %s",
+                               (str(vector), _owners(tenant), [PUBLIC, *(groups or [])], str(vector), k)).fetchall()
         return [(float(s), rec) for rec, s in rows]
 
 
@@ -196,19 +228,18 @@ class ChromaVectorStore:
     def delete_ids(self, ids):
         self.col.delete(ids=ids)
 
-    def doc_index(self):
-        out: dict[str, dict] = {}
-        got = self.col.get(include=["metadatas"])
-        for i, m in zip(got["ids"], got["metadatas"], strict=True):
-            out.setdefault(m["doc_id"], {"version": m["version"], "ids": []})["ids"].append(i)
-        return out
+    def doc_index(self, tenant):
+        got = self.col.get(where={"tenant_id": tenant}, include=["metadatas"])
+        return _index((i, m["doc_id"], m["version"], m.get("acl"))
+                      for i, m in zip(got["ids"], got["metadatas"], strict=True))
 
-    def query(self, vector, k, groups):
-        r = self.col.query(query_embeddings=[vector], n_results=max(k * 4, 20), include=["metadatas", "documents",
-                                                                                         "distances"])
+    def query(self, vector, k, groups, tenant):
+        r = self.col.query(query_embeddings=[vector], n_results=max(k * 4, 20),
+                           where={"tenant_id": {"$in": _owners(tenant)}},      # the owner, inside the query
+                           include=["metadatas", "documents", "distances"])
         out = []
         for m, doc, dist in zip(r["metadatas"][0], r["documents"][0], r["distances"][0], strict=True):
             access = [a for a in m["access"].split(",") if a]
-            if _allowed(access, groups):   # post-filter: over-fetch above, then trim
+            if visible(m.get("tenant_id", ""), access, tenant, groups):   # access: over-fetch above, then trim
                 out.append((1 - dist, {**m, "text": doc, "access": access}))
         return out[:k]

@@ -2,8 +2,9 @@
 
 Two paths, same read interface for the chatbot (KnowledgeSearch):
 
-  self-managed   IngestionPipeline(source, chunker, embedder, vector store)
-                 you control chunking, screening, PII masking, Claude context
+  self-managed   IngestionPipeline(source, chunker, embedder, vector store, tenant_id=owner)
+                 you control chunking, screening, PII masking, Claude context;
+                 one run ingests for one owner (a tenant, or "*" for shared pages)
   managed        BedrockKnowledgeBase.sync(): Bedrock chunks, embeds and writes
                  vectors from its native connectors; you control less, run less
 

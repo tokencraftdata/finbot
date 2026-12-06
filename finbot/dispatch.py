@@ -28,16 +28,23 @@ class InlineDispatcher:
 
     def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
             principal: dict | None = None) -> dict:
-        return self.worker.handle(session_id, msg_id, text)
+        # The token was verified, and checked against the revocation list, by the caller a
+        # moment ago (service.py), so the access it names is current.
+        access = None if principal is None else {k: principal.get(k) for k in ("role", "groups", "scopes")}
+        return self.worker.handle(session_id, msg_id, text, principal=access)
 
 
 class QueueDispatcher:
     mode = "queue"
 
     def __init__(self, queue, store, wait_s: float = 25.0, poll_s: float = 0.2,
-                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                 run_within_s: float = 900.0, wall: Callable[[], float] = time.time):
         self.queue, self.store, self.wait_s, self.poll_s = queue, store, wait_s, poll_s
         self.sleep, self.clock = sleep, clock
+        # A queued request may run for this long after it was accepted, and never past the
+        # caller's token. Later than that the worker answers "sign in again" (queue.py).
+        self.run_within_s, self.wall = run_within_s, wall
 
     def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
             principal: dict | None = None) -> dict:
@@ -47,6 +54,9 @@ class QueueDispatcher:
         body: dict = {"session_id": session_id, "msg_id": msg_id, "tenant_id": tenant_id, "text": text}
         if principal is not None:      # the caller's verified access; the worker never takes more than this
             body["principal"] = principal
+            run_by = self.wall() + self.run_within_s
+            exp = principal.get("exp") or 0
+            body["run_by"] = min(run_by, exp) if exp else run_by
         self.queue.send(body)
         end = self.clock() + self.wait_s
         while self.clock() < end:
