@@ -56,6 +56,11 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   refused on every later turn; it now rolls to a fresh thread and continues.
 - `ruff`, `mypy` and Bandit are clean again (study scripts are held to a narrower rule set).
 - An OpenAI-compatible endpoint must be https unless it is on localhost.
+- Review of context, session, memory and recovery (`docs/reliability.md` section 8): a follow-up
+  question keeps the record in focus; the recap and remembered record fields can no longer read
+  as instructions in the state message; fact history is bounded; the focus notice is stored with
+  the session; a rejected trial call no longer leaves a circuit shut; a throttled DynamoDB
+  commit is retried, not dropped; a failed turn gives its lease back so the redelivery runs.
 
 ### Security
 - Fixes from a three-part security review (request boundary, data and storage, deployment); the

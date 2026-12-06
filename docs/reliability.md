@@ -244,7 +244,43 @@ Worker (runtime.py) ── claim lease ── load committed state ── journa
 | Lease heartbeat before each model call | Same, plus a timer-based heartbeat for single calls that can exceed the lease (long streaming outputs) |
 | `turn_deadline_s = 90` | Tune it below the client or API-gateway timeout so the user gets "try again", not a gateway 504 |
 
-## 8. Research link (MemoryKeeper)
+## 8. Review of context, session, memory and recovery
+
+A read-through with probes, after the security reviews. Regression tests are in
+`tests/test_context_recovery.py`.
+
+### Fixed
+
+| Area | Defect | Fix |
+|---|---|---|
+| Memory | "What is the decline code?" after a question about a transaction was treated as a general question: the focus was dropped and the answer came from a help page | A question that points back at the record ("the decline code", "that", "it") keeps the focus (`BACK_REFERENCE` in `finbot/memory.py`) |
+| Context | The recap of earlier requests copied the user's text into the system-role state message as typed, so a user could close the state block and add lines of their own | The recap is flattened to one line with markup characters replaced, and labelled as the user's words |
+| Context | Remembered record fields (a merchant name, a memo) were shown in the system message outside the tool-data delimiter | They are wrapped in the turn's `<tool_data nonce>` block, so the rule for third-party text applies |
+| Memory | A log search that found lines brought a record marked "not found" back as verified | Only the record lookup itself clears "not found" |
+| Memory | Every changed value of a fact was kept for the life of the session | Eight versions per fact are kept; the audit log holds the trail |
+| Session | The focus-change notice was not stored, so it was lost between a write request and the next turn when turns run through the worker | It is stored with the session |
+| Session | A turn that outgrew the window and ran again counted its risk signals twice | The rerun starts from the score the turn began with |
+| Recovery | A half-open circuit whose trial call was rejected (not a timeout) never let another call through | The trial slot is given back (`CircuitBreaker.release`) |
+| Recovery | Any cancelled DynamoDB transaction was read as "another worker won"; the queue message was then deleted and the turn never ran | Only a failed condition means that. Throttling and conflicts are raised as they are and the message is retried |
+| Recovery | A turn that failed with an unexpected error kept its lease, so each redelivery bounced off it and the message was dead-lettered without one real retry | The queue consumer gives the lease back after a failed turn |
+| Recovery | The DynamoDB store recursed without end when a lease ended at the exact time of the claim | The lease is held through that instant, and the re-read is bounded |
+
+### Still open
+
+| Gap | Why it is open |
+|---|---|
+| One request that always times out opens the circuit for every request, on every pod | Each attempt counts as a failure so a real outage is noticed within one turn. Counting per request would isolate a bad request and notice an outage later. A decision, not a bug fix |
+| In queue mode a message that is dead-lettered after a long outage leaves its turn "pending" | Needs a "failed" turn status in both stores and in the API reply |
+| A cancelled turn can leave the ticket it opened at the desk | The ticket is real work for a person; closing it on cancel needs a desk operation that does not exist yet |
+| The rollout gates do not see security events, and a failing metrics command leaves the canary in place | Security events carry no release version yet |
+| A model call can run longer than the turn deadline and the lease | The client timeout is not derived from the deadline |
+| Risk raised during a dependency outage is not stored | An outage turn is left uncommitted so it can be resent; storing the score needs a write that does not commit the turn |
+| A turn that crosses the session's idle limit loses its answer | Expiry is checked at commit |
+| The sqlite store accepts a commit for a turn that was never begun; the DynamoDB store refuses it | The DynamoDB behaviour is the intended one |
+| Two operators changing model routing at the same moment: one change can be lost | `finbot/control.py` reads then writes |
+| The context budget counts bytes against a token limit | Deliberately conservative: threads roll over early, never late |
+
+## 9. Research link (MemoryKeeper)
 
 Restarting an agent is established engineering. What the paper can contribute is whether **correction and authorization state** survive the restart. The same harness supports that experiment: give every memory baseline identical store, lease and journal infrastructure, then inject crashes:
 

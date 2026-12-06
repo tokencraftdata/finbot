@@ -106,6 +106,11 @@ class CircuitBreaker:
             return True
         return False
 
+    def release(self) -> None:
+        """The admitted call ended without telling us anything about the dependency's health (it
+        rejected this one request). Give the probe slot back so the next call can try."""
+        self.probe_in_flight = False
+
     def success(self) -> None:
         was_open = self.opened_at is not None
         self.failures, self.opened_at, self.probe_in_flight = 0, None, False
@@ -152,6 +157,8 @@ def retry_call(fn: Callable[[], T], *, attempts: int = 3, base_s: float = 0.5, m
             return out
         except Exception as e:  # noqa: BLE001 - classified below
             if not is_transient(e):
+                if breaker:
+                    breaker.release()
                 raise
             last = e
             if breaker:

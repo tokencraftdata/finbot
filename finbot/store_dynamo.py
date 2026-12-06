@@ -176,6 +176,12 @@ class Boto3Dynamo:
         try:
             self.client.transact_write_items(TransactItems=items)
         except self._exc.TransactionCanceledException as e:
+            # Only a failed condition means "someone else got there first". Throttling or a
+            # conflict with another transaction is transient: raise it as it is so the caller
+            # retries, instead of reporting a write that was superseded when it was not.
+            codes = {r.get("Code") for r in e.response.get("CancellationReasons", [])}
+            if "ConditionalCheckFailed" not in codes:
+                raise
             raise ConditionFailed(str(e)) from None
 
 
@@ -343,7 +349,7 @@ class DynamoSessionStore:
     def tenant_of(self, session_id):
         return self._meta(session_id)["tenant_id"]
 
-    def claim(self, session_id, worker, lease_s=30):
+    def claim(self, session_id, worker, lease_s=30, _tries=3):
         now = self.clock()
         m = self._meta(session_id)
         prev = m.get("owner")
@@ -354,9 +360,11 @@ class DynamoSessionStore:
                         {":v": m["version"], ":me": worker, ":now": now}))
         except ConditionFailed:
             cur = self.t.get(f"S#{session_id}", "META") or {}
-            if cur.get("owner") not in (None, worker) and (cur.get("lease_until") or 0) > now:
-                raise LeaseHeld(f"{session_id} held by {cur['owner']} until {cur['lease_until']:.0f}") from None
-            return self.claim(session_id, worker, lease_s)  # version moved under us: re-read once more
+            # ">=": the write's condition takes over only a lease that is strictly past, so a lease
+            # ending exactly now is still held (it used to recurse here without end).
+            if (cur.get("owner") not in (None, worker) and (cur.get("lease_until") or 0) >= now) or _tries <= 1:
+                raise LeaseHeld(f"{session_id} held by {cur.get('owner')}") from None
+            return self.claim(session_id, worker, lease_s, _tries - 1)  # version moved under us: read again
         if prev not in (None, worker):
             # Takeover: actions the previous owner started are now of unknown outcome.
             for a in self.t.query(f"S#{session_id}", "A#"):

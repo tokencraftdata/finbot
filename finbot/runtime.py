@@ -50,7 +50,8 @@ def _jsonable(x):
 
 def dump_session(cs: ChatSession) -> dict:
     return {"session": asdict(cs.session), "memory": asdict(cs.memory),
-            "history": _jsonable(cs.history), "pending_notice": cs.pending_notice}
+            "history": _jsonable(cs.history), "pending_notice": cs.pending_notice,
+            "pending_focus_notice": cs.pending_focus_notice}
 
 
 def load_session(d: dict) -> ChatSession:
@@ -64,7 +65,8 @@ def load_session(d: dict) -> ChatSession:
                         consecutive_fallbacks=m.get("consecutive_fallbacks", 0), risk=m.get("risk", 0.0),
                         tickets=m.get("tickets", []), user_ids=m.get("user_ids", []),
                         recap=m.get("recap", []))
-    return ChatSession(Session(**d["session"]), mem, d["history"], d["pending_notice"])
+    return ChatSession(Session(**d["session"]), mem, d["history"], d["pending_notice"],
+                       d.get("pending_focus_notice"))
 
 
 # ---------------------------------------------------------------- cancellation
