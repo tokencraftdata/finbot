@@ -63,6 +63,17 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   holds on Linux only.
 - Fixed in the agent kit: a failed turn was not undone when old turns had been dropped to make
   room in the same request.
+- A write tool call in the agent service runs once per message: it is journaled before it runs,
+  under its place in the message, so a message that is run again never calls the tool a second
+  time, and a rerun that asks for a different change is refused. A lost lease stops the turn
+  before a write, not after. A hand-off takes a `msg_id`; sending it again returns the same
+  session, or 404 once that session has expired.
+- Tool pod (`finbot/tool_runner.py`, `deploy/k8s/tool-runner.yaml`): a tool can run in a pod with
+  no cloud role, no token and no egress. The runner checks the caller's grant with the public
+  half of the grant key and cannot make one. The shared egress policy now leaves tool pods out.
+  Every call and every refused grant is logged, without arguments. Calls in one pod share its
+  `/tmp`, so tenants that must not share a hostile tool need a Deployment each.
+- `docs/agent-platform-security.md`: the security of the agent platform in one document.
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - Threat model (`docs/threat-model.md`).
 

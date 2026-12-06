@@ -19,6 +19,7 @@ Start with the one-page diagram, then read in the order that fits your question.
 | Crash recovery, the session store, hallucination control | [reliability.md](reliability.md) |
 | Adding a product area, and where the design does not fit | [domains.md](domains.md) |
 | Scaling to many agents and many tenants | [platform-design.md](platform-design.md) |
+| The whole security picture for several agents: identity, access, agent-to-agent, gaps | [agent-platform-security.md](agent-platform-security.md) |
 | Building another agent on the same controls; agents as a service, agents asking each other, the tool sandbox | [agent-sdk.md](agent-sdk.md) |
 | Assets, attackers, trust boundaries and the control for each threat | [threat-model.md](threat-model.md) |
 | The two papers and what each one claims | [papers/README.md](papers/README.md) |

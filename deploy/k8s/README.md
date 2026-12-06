@@ -14,7 +14,8 @@ files have not been applied to a live cluster; replace every `ACCOUNT_ID`,
 | `api.yaml` | the trust boundary: `finbot/http_api.py` under gunicorn |
 | `targetgroupbinding.yaml` | registers API pods with the ALB target group from `infra/cdk` (WAF and TLS are there) |
 | `ingest-cronjob.yaml` | nightly incremental ingestion into the vector index |
-| `networkpolicy.yaml` | default deny; workers take no inbound traffic; egress only to DNS and AWS endpoints |
+| `networkpolicy.yaml` | default deny; workers take no inbound traffic; egress only to DNS and AWS endpoints (tool pods get none) |
+| `tool-runner.yaml` | a pod for tools the agents should not trust (`finbot/tool_runner.py`): no IAM role, no token, no egress; reachable only from workers and the API |
 | `securitygrouppolicy.yaml` | each pod gets its infra/cdk security group: outbound HTTPS to VPC endpoints only (the subnets have no internet route) |
 
 Prerequisites outside the cluster: the AWS stack in `infra/cdk` (ALB, WAF, KMS

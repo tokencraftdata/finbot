@@ -3,7 +3,7 @@
     GET  /v1/agents                                   the agents the caller's role may use
     POST /v1/agents/<agent>/sessions                  start a session         -> {"session_id"}
     POST /v1/agents/<agent>/sessions/<id>/messages    {"msg_id", "text"}      -> the turn's result
-    POST /v1/agents/<agent>/sessions/<id>/handoff     {"to": "<agent>"}       -> {"session_id", "agent"}
+    POST /v1/agents/<agent>/sessions/<id>/handoff     {"msg_id", "to"}        -> {"session_id", "agent"}
 
 A turn is durable the same way the support bot's is, because it uses the same session store
 (finbot/store.py locally, finbot/store_dynamo.py in production):
@@ -16,12 +16,17 @@ A turn is durable the same way the support bot's is, because it uses the same se
     resend    the same msg_id returns the stored answer and runs nothing
     outage    a turn that could not reach the model is not committed, so a resend runs it; unless
               a write tool had already run, when it is committed with a fixed answer instead
+    once      a write tool call is journaled before it runs, under its place in the message. If
+              the message is run again (a lost lease, a lost commit), that place answers from the
+              journal and the tool is not called a second time, whatever its first outcome
 
 Stored state is sealed per tenant and session by the store. A session id names its tenant; a
 caller from another tenant, or the right tenant but another person, is told it does not exist.
 """
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import logging
 import re
@@ -110,6 +115,52 @@ class AgentService:
         who = self._who(token)
         return self._create(self._agent(agent_name, who).new_session(who))
 
+    def _once(self, session_id: str, msg_id: str) -> Callable[[str, int, dict, Callable[[], Any]], Any]:
+        """Each write tool call of one message runs at most once, across workers and reruns.
+
+        A call is journaled before it runs, under its place in the message (the n-th write the
+        model asked for). When the message is run again, that place answers from the journal:
+        done, not done, or unknown. The handler is not called a second time. If the model asks
+        for something else at that place than it did before, the call is refused: a rerun may
+        repeat what the first run did, never add to it."""
+        def op(*parts: Any) -> str:
+            return hashlib.sha256(json.dumps([session_id, msg_id, *parts], sort_keys=True).encode()).hexdigest()[:48]
+
+        def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
+            place, exact = op(tool, n), op(tool, n, args)        # no arguments are stored, only their hash
+            mark = self.store.begin_action(exact, session_id, msg_id, tool, {})      # these arguments, first
+            seen = self.store.begin_action(place, session_id, msg_id, tool, {})
+            if seen == "new":
+                try:
+                    env = run()
+                except Exception:
+                    self.store.finish_action(place, "unknown", {})
+                    raise
+                status = env.get("status") if isinstance(env, dict) else None
+                # "refused" is the only status that says the handler changed nothing
+                outcome = {"found": "succeeded", "refused": "failed"}.get(str(status), "unknown")
+                self.store.finish_action(place, outcome, {})
+                return env
+            if mark != "pending":                      # not the call the first run made at this place
+                self.store.finish_action(exact, "failed", {})
+                return {"status": "refused", "source": "platform", "data": None}
+            if seen == "failed":                       # the first run's call changed nothing; nor does this
+                return {"status": "refused", "source": "platform", "data": None}
+            if seen == "succeeded":
+                return {"status": "found", "source": tool, "data": {"already_done": True}}
+            return {"status": "error", "source": tool, "data": None}     # started, never finished: nobody knows
+        return once
+
+    def _exists(self, session_id: str) -> bool:
+        """Whether the store has this session, live or expired."""
+        try:
+            self.store.tenant_of(session_id)
+        except KeyError:
+            return False
+        except SessionExpired:
+            pass
+        return True
+
     def _create(self, session: AgentSession) -> str:
         self.store.create(session.caller.session_id, session.caller.tenant_id, session.dump())
         return session.caller.session_id
@@ -131,7 +182,8 @@ class AgentService:
             if done is not None:
                 return done
             turn = agent.ask(session, text, who,
-                             before_step=lambda: self.store.claim(session_id, self.worker_id, self.lease_s))
+                             before_step=lambda: self.store.claim(session_id, self.worker_id, self.lease_s),
+                             once=self._once(session_id, msg_id))
             meta = {"blocked_by": turn.blocked_by, "reasons": turn.reasons, "agent": agent.spec.name,
                     "tools": turn.tools_called, "steps": turn.steps}
             if turn.blocked_by == "unavailable":       # not committed: the same msg_id can be sent again
@@ -145,18 +197,29 @@ class AgentService:
             except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
                 log.warning("lease release failed: %s", type(e).__name__)
 
-    def hand_off(self, token: str, agent_name: str, session_id: str, to: str) -> dict:
+    def hand_off(self, token: str, agent_name: str, session_id: str, msg_id: str, to: str) -> dict:
+        """A session on agent `to`. Sending the same msg_id again returns the same session."""
         who = self._who(token)
+        if not MSG_ID.match(msg_id or ""):
+            raise BadRequest("msg_id must be 8-64 characters of A-Z a-z 0-9 _ -")
         agent = self._agent(agent_name, who)
         target = self._agent(to, who)                  # NotFound if this caller may not use the target
         _, source = self._open(agent, session_id, who)
         try:
-            new = self.platform.hand_off(source, target.spec.name, who)     # PermissionError -> 403
-        except SpecError:
-            raise BadRequest("a request cannot be handed to an agent it has already passed through") from None
+            try:
+                new = self.platform.hand_off(source, target.spec.name, who)     # PermissionError -> 403
+            except SpecError:
+                raise BadRequest("a request cannot be handed to an agent it has already passed through") from None
+            # The new session's id follows from the request, so a resend finds the one already made.
+            new_id = f"{who.tenant_id}.{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}/{msg_id}/{target.spec.name}')}"
+            new.caller = dataclasses.replace(new.caller, session_id=new_id)
+            if not self._exists(new_id):               # one at a time: we hold the source session's lease
+                self._create(new)
+            self._open(target, new_id, who)            # NotFound if it has since expired
+            self.store.release(new_id, self.worker_id)
         finally:
             self.store.release(session_id, self.worker_id)
-        return {"session_id": self._create(new), "agent": target.spec.name}
+        return {"session_id": new_id, "agent": target.spec.name}
 
 
 class AgentApp:
@@ -214,5 +277,5 @@ class AgentApp:
             return 200, self.service.send(token, m.group(1), m.group(2), _str(body, "msg_id"), _str(body, "text"))
         if m := ROUTES["handoff"].match(path):
             token, body = _token(environ), _body(environ)
-            return 201, self.service.hand_off(token, m.group(1), m.group(2), _str(body, "to"))
+            return 201, self.service.hand_off(token, m.group(1), m.group(2), _str(body, "msg_id"), _str(body, "to"))
         raise HttpError(404, "not found")
