@@ -2,7 +2,9 @@
 import base64
 import io
 import json
+import logging
 import os
+import re
 import sys
 import threading
 import unittest
@@ -23,6 +25,7 @@ from finbot.agentkit import AgentSpec, Platform, Tool  # noqa: E402
 from finbot.security import Principal  # noqa: E402
 from finbot.tool_runner import ToolRunner, from_env, remote  # noqa: E402
 
+logging.getLogger("finbot.tools").addHandler(logging.NullHandler())     # refusals are logged; keep the run quiet
 ANA = Principal("ana", "sec_alpha", "analyst")
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["indicator"],
           "properties": {"indicator": {"type": "string", "maxLength": 80}}}
@@ -73,6 +76,17 @@ class ToolPod(unittest.TestCase):
                                                      base.pop("session_id"), base.pop("scopes"), **base)
 
     WHO = {"tenant_id": "sec_alpha", "subject": "ana", "session_id": "sec_alpha.s-1"}
+
+    def test_every_call_and_every_refusal_leaves_a_line_without_the_arguments(self):
+        who = self.WHO
+        with self.assertLogs("finbot.tools", "INFO") as seen:
+            self.post(who, self.grant(), args={"indicator": "203.0.113.9"})
+            self.post({**who, "tenant_id": "sec_beta"}, self.grant())
+            self.post(who, None)
+        lines = "\n".join(seen.output)
+        for part in ("tool call tool=lookup tenant=sec_alpha", "grant refused", "another tenant", "no grant"):
+            self.assertIn(part, lines)
+        self.assertNotIn("203.0.113.9", lines)
 
     def test_an_agent_calls_a_tool_in_another_pod_and_gets_its_answer(self):
         model = Script(calls(("lookup", {"indicator": "198.51.100.7"})), text("Seen before."))
@@ -199,6 +213,12 @@ class Manifest(unittest.TestCase):
             self.assertIn(line, pod)
         self.assertIn("matchExpressions: [{key: app, operator: NotIn, values: [finbot-tool]}]", net)
         self.assertIn("name: default-deny", net)
+        self.assertIn("kind: PodDisruptionBudget", pod)
+        self.assertIn("livenessProbe:", pod)
+        # room for every tool process the pod can run at once: workers x threads x the runner's default
+        workers, threads = (int(re.search(rf'"--{k}", "(\d+)"', pod).group(1)) for k in ("workers", "threads"))
+        limit_mb = int(re.search(r"limits: \{cpu: \"\d+\", memory: (\d+)Mi\}", pod).group(1))
+        self.assertGreater(limit_mb, workers * threads * 512)
         egress = [doc for doc in pod.split("---") if "policyTypes: [Egress]" in doc]
         self.assertEqual(len(egress), 1)
         self.assertNotIn("matchLabels: {app: finbot-tool}\n  policyTypes", egress[0])   # it is the agents' egress

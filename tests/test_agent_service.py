@@ -250,6 +250,78 @@ class StoredSessions(ServiceCase):
         again = service().send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
         self.assertEqual((self.data.notes, again["tools"]), ([], [{"name": "add_triage_note", "status": "error"}]))
 
+    def rerun(self, first_call, second_call, handler=None):
+        """One message run twice: the first run makes its call and loses the commit; a second
+        worker runs the message again. Returns the second run's result."""
+        def service(worker, call):
+            p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+            agent = p.register(triage_spec(self.data), Script(call, text("ok")), approver=lambda *a: True)
+            if handler:
+                agent.tools["add_triage_note"] = dataclasses.replace(agent.tools["add_triage_note"], handler=handler)
+            return AgentService(p, self.store, self.verifier, worker_id=worker)
+        t = self.token()
+        first = service("w1", first_call)
+        sid = first.start(t, "triage")
+        real_commit = self.store.commit_turn
+        self.store.commit_turn = lambda *a, **k: (_ for _ in ()).throw(StaleWrite("lost"))
+        with self.assertRaises(StaleWrite):
+            first.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
+        self.store.commit_turn = real_commit
+        return service("w2", second_call).send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
+
+    def test_a_change_that_reported_an_error_is_not_made_again(self):
+        made = []
+
+        def half(caller, args):                    # it changed the record, then could not confirm it
+            made.append(args)
+            return {"status": "error", "source": "alert_queue", "data": None}
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+        again = self.rerun(note, note, handler=half)
+        self.assertEqual((len(made), again["tools"]), (1, [{"name": "add_triage_note", "status": "error"}]))
+
+    def test_a_rerun_that_asks_for_a_different_change_is_refused(self):
+        first = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "true_positive"}))
+        other = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+        again = self.rerun(first, other)
+        self.assertEqual([n["verdict"] for n in self.data.notes], ["true_positive"])
+        self.assertEqual(again["tools"], [{"name": "add_triage_note", "status": "refused"}])
+
+    def test_a_call_the_tool_refused_is_not_tried_again_by_a_rerun(self):
+        asked = []
+
+        def no(caller, args):
+            asked.append(args)
+            return {"status": "refused", "source": "alert_queue", "data": None}
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+        again = self.rerun(note, note, handler=no)
+        self.assertEqual((len(asked), again["tools"]), (1, [{"name": "add_triage_note", "status": "refused"}]))
+
+    def test_a_lost_lease_stops_the_turn_before_the_change_not_after(self):
+        p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+        agent = p.register(triage_spec(self.data), Script(note, text("ok")), approver=lambda *a: True)
+        session, checks = agent.new_session(ANA), []
+
+        def lease():
+            checks.append(1)
+            if len(checks) == 2:                   # held for the model call, lost before the write
+                raise LeaseHeld("taken")
+        with self.assertRaises(LeaseHeld):
+            agent.ask(session, "mark alr_7H2K9QDM benign", ANA, before_step=lease)
+        self.assertEqual((self.data.notes, session.history), ([], []))
+
+    def test_a_hand_off_sent_again_after_its_session_expired_is_not_found(self):
+        t = self.token()
+        sid = self.service.start(t, "triage")
+        first = self.service.hand_off(t, "triage", sid, "hand-0001", "access_review")
+        for i in range(4):                         # the source stays in use; the new session does not
+            self.clock.t += self.store.idle_ttl * 0.4
+            t = self.token()
+            self.service.send(t, "triage", sid, f"msg-000{i}", "what is alr_7H2K9QDM about?")
+        with self.assertRaises(NotFound):
+            self.service.hand_off(t, "triage", sid, "hand-0001", "access_review")
+        self.assertNotEqual(self.service.hand_off(t, "triage", sid, "hand-0002", "access_review"), first)
+
 
 class StoredSessionsOnDynamo(StoredSessions):
     store_kind = "dynamo"

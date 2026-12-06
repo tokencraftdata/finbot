@@ -203,7 +203,8 @@ class AgentSession:
         return AgentSession(caller, d["history"], d["denials"], d["turns"], d["created"], d["last_used"])
 
 
-Once = Callable[[str, dict, Callable[[], Any]], Any]     # (tool, args, run) -> the tool's result
+# (tool, n, args, run) -> the tool's result; n counts the write calls the model has asked for this turn
+Once = Callable[[str, int, dict, Callable[[], Any]], Any]
 
 
 class _Interrupted(Exception):
@@ -294,8 +295,10 @@ class Agent:
         """One turn. `who` is the caller verified for THIS request, not remembered from the first.
         `before_step` runs before each model call; whatever it raises ends the turn and is raised
         here with the turn undone. A service uses it to keep its hold on a stored session.
-        `once(tool, args, run)` wraps every write tool call: it calls `run()` or returns the
-        result of an earlier attempt, so a request that is run again cannot repeat a change."""
+        It also runs right before a write tool call.
+        `once(tool, n, args, run)` wraps every write tool call, the n-th the model asked for in
+        this turn: it calls `run()` or answers from an earlier run of the same request, so a
+        request that is run again cannot repeat a change."""
         t0, caller = self.clock(), session.caller
         problem = self.identity_problem(session, who)
         if problem:
@@ -355,13 +358,17 @@ class Agent:
     def _loop(self, session: AgentSession, turn: AgentTurn, tools: list[dict], nonce: str,
               who: Principal, before_step: Callable[[], None] | None = None,
               once: Once | None = None) -> AgentTurn:
-        caller = session.caller
-        for _ in range(self.spec.max_steps):
+        caller, writes = session.caller, 0
+
+        def hold() -> None:
             if before_step is not None:
                 try:
                     before_step()
                 except Exception as e:
                     raise _Interrupted from e
+
+        for _ in range(self.spec.max_steps):
+            hold()
             turn.steps += 1
             resp = self.llm.create(self.system, session.history, tools)
             blocks = list(_block(resp, "content", []) or [])
@@ -387,7 +394,10 @@ class Agent:
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
                 else:
                     name = str(_block(c, "name", ""))
-                    env = self._call(session, grant, name, _block(c, "input", None), once)
+                    if name in self.tools and self.tools[name].writes:
+                        hold()                       # still ours, right before a change
+                        writes += 1
+                    env = self._call(session, grant, name, _block(c, "input", None), once, writes)
                     # "refused" is the only status that says the handler changed nothing
                     turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
                     turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
@@ -420,7 +430,8 @@ class Agent:
 
     # ------------------------------------------------------------------ one tool call
 
-    def _call(self, session: AgentSession, grant: str, name: str, args: Any, once: Once | None = None) -> dict:
+    def _call(self, session: AgentSession, grant: str, name: str, args: Any, once: Once | None = None,
+              n: int = 0) -> dict:
         """Run one tool call for this session, or refuse it. Never raises; never returns content
         the screens have not seen."""
         caller, tool = session.caller, self.tools.get(name)
@@ -460,7 +471,7 @@ class Agent:
             return tool.handler(caller, dict(args))
 
         try:
-            env = once(name, dict(args), run) if once is not None and tool.writes else run()
+            env = once(name, n, dict(args), run) if once is not None and tool.writes else run()
         except Exception as e:  # noqa: BLE001 - a tool's failure is a result, not a crash; no internals leak
             self._event(caller, "tool_error", "low", "error", [type(e).__name__], resource=name)
             return {"status": "error", "source": name, "data": None, "note": "the tool failed; nothing is known"}

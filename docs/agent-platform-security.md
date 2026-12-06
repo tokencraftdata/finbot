@@ -144,9 +144,11 @@ Limits: the call is plain HTTP inside the cluster, a grant can be reused until i
 
 - **A turn runs once.** The session is leased; the lease is renewed before each model call; the
   commit is compare-and-swap. A resend with the same `msg_id` returns the stored answer.
-- **A write runs once.** Each write tool call is journaled before it runs, under its
-  message. If the message is run again, a call that succeeded is not repeated, and a call whose
-  outcome is unknown is never retried automatically.
+- **A write runs once.** Each write tool call is journaled before it runs, under its place in
+  the message. If the message is run again, the tool is not called a second time, whatever its
+  first outcome, and a rerun that asks for a different change at that place is refused. This
+  covers reruns of one message. It does not make the tool itself idempotent: a new message that
+  asks for the same change makes it again.
 - **Fail closed.** If revocation cannot be checked, the caller is treated as revoked. An approver
   that errors has not approved.
 - **Same error for "not yours" and "does not exist".** Another tenant's session returns 404, so
@@ -163,6 +165,7 @@ Limits: the call is plain HTTP inside the cluster, a grant can be reused until i
 | Keys rotated by hand | KMS keys, manual rotation of signing keys | Scheduled rotation, keeping the previous public key for the grant lifetime (the verifier already supports it) |
 | One process for all agents | Agents share a process and an event stream | An agent per deployment with its own workload identity |
 | Plain HTTP inside the cluster | Load balancer to pod, and agent pod to tool pod | Mutual TLS between pods |
+| Calls in one tool pod are not separated | Every call runs as the pod's one user and shares its `/tmp`, so a hostile tool can carry data from one tenant's call to another's | A Deployment of the tool per tenant today; a fresh pod or microVM per call later |
 
 ## 7. Questions and short answers
 
@@ -185,4 +188,5 @@ tenant, session and purpose. Pods hold no static secrets and have no internet ro
 
 **What does a tool that turns hostile get?**
 In a tool pod: its own code, the arguments of the call, and what the grant proves about the
-caller. No cloud role, no token, no route out, no signing key.
+caller. No cloud role, no token, no route out, no signing key. It can also leave a file for its
+own next call, so it can mix what it was given across calls unless each tenant has its own pod.

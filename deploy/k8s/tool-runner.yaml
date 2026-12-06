@@ -7,6 +7,11 @@
 # Each call must carry a grant signed by the agent platform's KMS key; the runner checks it with
 # the public key and can never make one. Build the image FROM the finbot image with the tool
 # modules added under /tools. Use one Deployment per set of tools that may share a pod.
+#
+# What this pod does NOT separate: one call from the next. Every call runs as the pod's one user
+# and /tmp lasts as long as the pod, so a hostile tool can leave a file in one call and read it in
+# another, for another tenant. If tenants must not share a hostile tool, give each tenant (or each
+# group that may mix) its own Deployment of it.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -50,18 +55,34 @@ spec:
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
+          livenessProbe:                          # a tool that hangs every worker gets the pod restarted
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
           resources:
-            requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 1Gi}
+            requests: {cpu: 100m, memory: 512Mi}
+            # 2 workers x 2 threads = 4 tool processes at once, each allowed 512 MB (ToolRunner
+            # memory_mb), plus the runner itself. Change these three numbers together.
+            limits: {cpu: "1", memory: 2560Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           volumeMounts:
-            - {name: tmp, mountPath: /tmp}        # each call's empty working folder
+            - {name: tmp, mountPath: /tmp}        # working folders; shared by every call, see the top
       volumes:
         - name: tmp
           emptyDir: {medium: Memory, sizeLimit: 64Mi}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: finbot-tool
+  namespace: finbot
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: finbot-tool}
 ---
 apiVersion: v1
 kind: Service

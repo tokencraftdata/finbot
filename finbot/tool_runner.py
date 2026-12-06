@@ -18,8 +18,14 @@ expired, and carries the scope this tool needs. So a pod that can reach the runn
 call a tool, and an agent cannot use a grant for one tenant to read another's data. The tool is
 given only what the grant proves: tenant, subject, session, agent and scopes.
 
+Every call and every refused grant is logged with the tool, tenant, session, agent and grant
+id; arguments and results are not.
+
 Not covered: the call travels as plain HTTP inside the cluster, and a grant can be used again
 until it expires (five minutes), by whoever holds it. Both ends are the platform's own pods.
+The pod does not separate one call from the next: every call runs as the pod's one user and
+shares its /tmp, so a hostile tool can carry data from one call to another. Tenants that must
+not share such a tool each need their own Deployment of it.
 """
 from __future__ import annotations
 
@@ -74,8 +80,10 @@ class ToolRunner:
         except HttpError as e:
             code, payload, extra = e.code, {"error": e.message}, e.headers
         except AuthError:
+            log.warning("no grant rid=%s path=%s", rid, str(environ.get("PATH_INFO", ""))[:80])
             code, payload = 401, {"error": "unauthorized"}
-        except GrantDenied:                        # the reason stays in the log, not in the reply
+        except GrantDenied as e:                   # the reason goes to the log, not into the reply
+            log.warning("grant refused rid=%s path=%s reason=%s", rid, str(environ.get("PATH_INFO", ""))[:80], e)
             code, payload = 403, {"error": "forbidden"}
         except Exception:  # noqa: BLE001 - never leak internals to the caller
             log.exception("unhandled rid=%s", rid)
@@ -107,10 +115,13 @@ class ToolRunner:
             raise GrantDenied("grant is for another person")
         proven = {"tenant_id": g.tenant_id, "subject": g.subject, "session_id": g.session_id,
                   "agent": g.actor, "scopes": sorted(g.scopes)}
+        # One line per call: who, for whom, under which grant. Never the arguments or the result.
+        log.info("tool call tool=%s tenant=%s session=%s agent=%s grant=%s", name, g.tenant_id, g.session_id,
+                 g.actor, g.grant_id)
         try:
             return 200, handler(proven, args)
         except SandboxError as e:
-            log.warning("tool %s: %s", name, e)
+            log.warning("tool failed tool=%s grant=%s: %s", name, g.grant_id, e)
             return 200, {"status": "error", "source": name, "data": None}
 
 

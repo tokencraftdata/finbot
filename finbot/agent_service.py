@@ -16,9 +16,9 @@ A turn is durable the same way the support bot's is, because it uses the same se
     resend    the same msg_id returns the stored answer and runs nothing
     outage    a turn that could not reach the model is not committed, so a resend runs it; unless
               a write tool had already run, when it is committed with a fixed answer instead
-    once      a write tool call is journaled before it runs, under the message it belongs to. If
-              the message is run again (a lost lease, a lost commit), the same call is not made
-              twice; a call whose outcome is unknown is never repeated
+    once      a write tool call is journaled before it runs, under its place in the message. If
+              the message is run again (a lost lease, a lost commit), that place answers from the
+              journal and the tool is not called a second time, whatever its first outcome
 
 Stored state is sealed per tenant and session by the store. A session id names its tenant; a
 caller from another tenant, or the right tenant but another person, is told it does not exist.
@@ -115,25 +115,51 @@ class AgentService:
         who = self._who(token)
         return self._create(self._agent(agent_name, who).new_session(who))
 
-    def _once(self, session_id: str, msg_id: str) -> Callable[[str, dict, Callable[[], Any]], Any]:
-        """At most one run of each write tool call within one message, across workers and reruns."""
-        def once(tool: str, args: dict, run: Callable[[], Any]) -> Any:
-            self.store.claim(session_id, self.worker_id, self.lease_s)      # still ours, right before the change
-            op = hashlib.sha256(json.dumps([session_id, msg_id, tool, args], sort_keys=True).encode()).hexdigest()[:48]
-            seen = self.store.begin_action(op, session_id, msg_id, tool, {})     # no arguments are stored
+    def _once(self, session_id: str, msg_id: str) -> Callable[[str, int, dict, Callable[[], Any]], Any]:
+        """Each write tool call of one message runs at most once, across workers and reruns.
+
+        A call is journaled before it runs, under its place in the message (the n-th write the
+        model asked for). When the message is run again, that place answers from the journal:
+        done, not done, or unknown. The handler is not called a second time. If the model asks
+        for something else at that place than it did before, the call is refused: a rerun may
+        repeat what the first run did, never add to it."""
+        def op(*parts: Any) -> str:
+            return hashlib.sha256(json.dumps([session_id, msg_id, *parts], sort_keys=True).encode()).hexdigest()[:48]
+
+        def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
+            place, exact = op(tool, n), op(tool, n, args)        # no arguments are stored, only their hash
+            mark = self.store.begin_action(exact, session_id, msg_id, tool, {})      # these arguments, first
+            seen = self.store.begin_action(place, session_id, msg_id, tool, {})
+            if seen == "new":
+                try:
+                    env = run()
+                except Exception:
+                    self.store.finish_action(place, "unknown", {})
+                    raise
+                status = env.get("status") if isinstance(env, dict) else None
+                # "refused" is the only status that says the handler changed nothing
+                outcome = {"found": "succeeded", "refused": "failed"}.get(str(status), "unknown")
+                self.store.finish_action(place, outcome, {})
+                return env
+            if mark != "pending":                      # not the call the first run made at this place
+                self.store.finish_action(exact, "failed", {})
+                return {"status": "refused", "source": "platform", "data": None}
+            if seen == "failed":                       # the first run's call changed nothing; nor does this
+                return {"status": "refused", "source": "platform", "data": None}
             if seen == "succeeded":
                 return {"status": "found", "source": tool, "data": {"already_done": True}}
-            if seen not in ("new", "failed"):          # started and never finished: nobody knows
-                return {"status": "error", "source": tool, "data": None}
-            try:
-                env = run()
-            except Exception:
-                self.store.finish_action(op, "unknown", {})
-                raise
-            done = isinstance(env, dict) and env.get("status") == "found"
-            self.store.finish_action(op, "succeeded" if done else "failed", {})
-            return env
+            return {"status": "error", "source": tool, "data": None}     # started, never finished: nobody knows
         return once
+
+    def _exists(self, session_id: str) -> bool:
+        """Whether the store has this session, live or expired."""
+        try:
+            self.store.tenant_of(session_id)
+        except KeyError:
+            return False
+        except SessionExpired:
+            pass
+        return True
 
     def _create(self, session: AgentSession) -> str:
         self.store.create(session.caller.session_id, session.caller.tenant_id, session.dump())
@@ -187,11 +213,10 @@ class AgentService:
             # The new session's id follows from the request, so a resend finds the one already made.
             new_id = f"{who.tenant_id}.{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}/{msg_id}/{target.spec.name}')}"
             new.caller = dataclasses.replace(new.caller, session_id=new_id)
-            try:
-                self._open(target, new_id, who)
-                self.store.release(new_id, self.worker_id)
-            except NotFound:
+            if not self._exists(new_id):               # one at a time: we hold the source session's lease
                 self._create(new)
+            self._open(target, new_id, who)            # NotFound if it has since expired
+            self.store.release(new_id, self.worker_id)
         finally:
             self.store.release(session_id, self.worker_id)
         return {"session_id": new_id, "agent": target.spec.name}

@@ -130,10 +130,13 @@ Three things keep a change from being made twice:
 
 - The lease is renewed before each model call and again right before a write tool runs, so a
   long turn keeps its session, and a turn that has lost its lease stops with 409.
-- Every write tool call is journaled before it runs, under the message it belongs to. If that
-  message is run again, by this worker or another, a call that already succeeded is not made
-  again: the model is told it was already done. A call that started and never reported back is
-  not repeated either; it comes back as an error, because nobody knows whether it happened.
+- Every write tool call is journaled before it runs, under its place in the message (the first
+  write the model asked for, the second, and so on). If that message is run again, by this
+  worker or another, each place answers from the journal and the tool is not called a second
+  time: a call that succeeded comes back as already done, a call the tool refused comes back
+  refused, and a call that failed or never reported back comes back as an error, because nobody
+  knows whether it happened. If the model asks for a different change at that place than it
+  did the first time, the call is refused: a rerun may repeat the first run, never add to it.
 - If the model fails after a write tool has run, the turn is committed with a fixed answer
   (`blocked_by: "partial"`) and a resend returns that answer.
 
@@ -185,8 +188,10 @@ like any other. The tool is given only what the grant proves.
 | its own OS user | the session store, the model, the agents' settings |
 
 `deploy/k8s/tool-runner.yaml` is the pod, its service and its network policies. It has not been
-applied to a cluster. Two things it does not do: the call is plain HTTP inside the cluster, and
-a grant can be used again until it expires (five minutes) by whoever holds it.
+applied to a cluster. Three things it does not do: the call is plain HTTP inside the cluster; a
+grant can be used again until it expires (five minutes) by whoever holds it; and calls in one
+pod share its `/tmp`, so tenants that must not share a hostile tool need a Deployment each.
+Every call and every refused grant is logged, without arguments.
 
 ## What the kit leaves out
 
