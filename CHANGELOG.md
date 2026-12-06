@@ -83,6 +83,12 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   given by someone other than the requester, expires, and lets one run through. The kit asks for
   approval only when a call is about to be made, and gives the model the ticket id. A call
   waiting on a ticket no longer counts toward the session's refusal limit.
+- Fixed in the agent kit and service, from an outside review: a question passed to a linked
+  agent now carries the scopes of the token presented with this request, so a token narrowed
+  after the session opened is narrow on the other agent too; a rerun that asks for a different
+  write tool at the same place is refused like one with different arguments; a hand-off chain is
+  limited to four agents, as a chain of questions is; and the agent service runs every store
+  operation inside the caller's tenant scope, so it works with tenant-scoped credentials.
 - `docs/agent-platform-security.md`: the security of the agent platform in one document.
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - The whole architecture as an editable Excalidraw file (`docs/diagrams/finbot-service.excalidraw`,

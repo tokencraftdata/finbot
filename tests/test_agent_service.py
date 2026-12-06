@@ -20,6 +20,7 @@ from finbot.security import Forbidden, HmacJwtVerifier, Principal  # noqa: E402
 from finbot.security_gateway import SecurityEvents  # noqa: E402
 from finbot.store import LeaseHeld, SessionStore, StaleWrite  # noqa: E402
 from finbot.store_dynamo import DynamoSessionStore, InMemoryDynamo  # noqa: E402
+from finbot.tenancy import TenantScopedTable, TenantViolation  # noqa: E402
 
 SIGNING = os.urandom(24).hex()             # made up for each run; nothing real is signed with it
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,8 +32,11 @@ class ServiceCase(unittest.TestCase):
 
     def setUp(self):
         self.clock, self.data = Clock(), SecurityData()
-        self.store = (SessionStore(clock=self.clock) if self.store_kind == "sqlite"
-                      else DynamoSessionStore(InMemoryDynamo(), clock=self.clock))
+        base, self.used = InMemoryDynamo(), set()
+        self.store = {"sqlite": lambda: SessionStore(clock=self.clock),
+                      "dynamo": lambda: DynamoSessionStore(base, clock=self.clock),
+                      "scoped": lambda: DynamoSessionStore(TenantScopedTable(
+                          base, lambda tenant: self.used.add(tenant) or base), clock=self.clock)}[self.store_kind]()
         if hasattr(self.store, "close"):
             self.addCleanup(self.store.close)
         self.verifier = HmacJwtVerifier(SIGNING, clock=self.clock)
@@ -328,6 +332,35 @@ class StoredSessions(ServiceCase):
         self.assertEqual(again["tools"], [{"name": "add_triage_note", "status": "refused"}])
         self.assertEqual(self.journal_events(), [("write_not_repeated", "medium", ["different_call"])])
 
+    def test_a_rerun_that_asks_for_a_different_tool_changes_nothing(self):
+        closed = []
+
+        def close(who, args):
+            closed.append(args)
+            return {"status": "found", "source": "alert_queue", "data": {"closed": True}}
+
+        def service(worker, call):
+            spec = triage_spec(self.data)
+            extra = Tool("close_alert", "Close an alert. Changes the alert queue.", spec.tools[0].input_schema,
+                         "alerts:write", close)
+            p = self.replayed = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+            p.register(dataclasses.replace(spec, tools=(*spec.tools, extra)), Script(call, text("ok")),
+                       approver=lambda *a: True)
+            return AgentService(p, self.store, self.verifier, worker_id=worker)
+        t = self.token()
+        first = service("w1", calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"})))
+        sid = first.start(t, "triage")
+        real_commit = self.store.commit_turn
+        self.store.commit_turn = lambda *a, **k: (_ for _ in ()).throw(StaleWrite("lost"))
+        with self.assertRaises(StaleWrite):
+            first.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
+        self.store.commit_turn = real_commit
+        again = service("w2", calls(("close_alert", {"alert_id": "alr_7H2K9QDM"}))).send(
+            t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
+        self.assertEqual((len(self.data.notes), closed), (1, []))
+        self.assertEqual(again["tools"], [{"name": "close_alert", "status": "refused"}])
+        self.assertEqual(self.journal_events(), [("write_not_repeated", "medium", ["different_call"])])
+
     def test_a_call_the_tool_refused_is_not_tried_again_by_a_rerun(self):
         asked = []
 
@@ -381,6 +414,27 @@ class StoredSessionsOnDynamo(StoredSessions):
     store_kind = "dynamo"
 
 
+class WithTenantCredentials(ServiceCase):
+    """The production arrangement: session items are reached with the caller's tenant's own
+    credentials (finbot/tenancy.py), and not at all outside a verified tenant."""
+    store_kind = "scoped"
+
+    def test_every_session_item_is_reached_as_the_callers_tenant(self):
+        t = self.token()
+        sid = self.service.start(t, "triage")
+        self.service.send(t, "triage", sid, "msg-0001", "what is alr_7H2K9QDM about?")
+        moved = self.service.hand_off(t, "triage", sid, "hand-0001", "access_review")
+        r = self.service.send(t, "access_review", moved["session_id"], "msg-0001", "what can user_ravi.k reach?")
+        self.assertIn("data_lake:read", r["answer"])
+        self.assertEqual(self.service.send(t, "triage", sid, "msg-0001", "again")["deduplicated"], True)
+        self.assertEqual(self.used, {"sec_alpha"})
+        other = self.token(sub="eve", tenant="sec_beta")
+        with self.assertRaises(NotFound):
+            self.service.send(other, "triage", sid, "msg-0002", "what is alr_7H2K9QDM about?")
+        with self.assertRaises(TenantViolation):                      # no caller, no tenant: no session data
+            self.store.load(sid)
+
+
 class AgentsTalking(ServiceCase):
     def test_one_agent_asks_another_and_the_chain_is_in_the_grant(self):
         minted = []
@@ -410,6 +464,33 @@ class AgentsTalking(ServiceCase):
         r = self.service.send(t, "triage", sid, "msg-0001", "what is alr_9P3C6VBN about and what can that user reach?")
         self.assertIn({"name": "ask_access_review", "status": "refused"}, r["tools"])
         self.assertNotIn("data_lake:read", r["answer"])
+
+    def test_a_token_narrowed_after_the_session_opened_is_narrow_on_the_other_agent_too(self):
+        ask = "what is alr_9P3C6VBN about and what can that user reach?"
+        sid = self.service.start(self.token(), "triage")              # opened with the role's full access
+        wide = self.service.send(self.token(), "triage", sid, "msg-0001", ask)
+        self.assertIn({"name": "ask_access_review", "status": "found"}, wide["tools"])
+        # still everything triage needs, but no longer access:read, which access_review needs
+        narrow = self.token(scope="alerts:read assets:read alerts:write access_review:read")
+        with self.assertRaises(NotFound):                             # asked directly: not theirs to use
+            self.service.start(narrow, "access_review")
+        r = self.service.send(narrow, "triage", sid, "msg-0002", ask)
+        self.assertIn({"name": "ask_access_review", "status": "refused"}, r["tools"])     # nor through the link
+        self.assertNotIn("data_lake:read", r["answer"])
+
+    def test_a_request_passes_through_four_agents_at_most_by_hand_off_too(self):
+        p = Platform(events=self.events, clock=self.clock)
+        for name in "abcde":
+            p.register(AgentSpec(f"agent_{name}", "Look things up.", (Tool(
+                f"get_{name}", "Fetch a thing.", {"type": "object", "additionalProperties": False, "properties": {}},
+                f"{name}_things:read", lambda who, args: {"status": "not_found"}),),
+                {"analyst": frozenset({f"{name}_things:read"})}), Script(text("ok")))
+        s = p.agents["agent_a"].new_session(ANA)
+        for name in "bcd":
+            s = p.hand_off(s, f"agent_{name}", ANA)
+        self.assertEqual(s.caller.via, ("agent_c", "agent_b", "agent_a"))
+        with self.assertRaises(SpecError):
+            p.hand_off(s, "agent_e", ANA)
 
     def test_linked_agents_cannot_call_each_other_in_a_loop(self):
         p = self.service.platform
