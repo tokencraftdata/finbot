@@ -48,11 +48,14 @@ class Ticket:
     assignee: str = ""
     outcome_note: str = ""
     resolved: float = 0.0
+    requested_by: str = ""                  # the user whose session opened it; may not resolve it
 
 
 def ticket_id(tenant_id: str, session_id: str, kind: str, txn_id: str | None) -> str:
+    """64 bits of the hash. An approval is looked up by this id, so it must not be something a
+    user can make collide with another ticket by choosing arguments (8 hex digits could be)."""
     h = hashlib.sha256(f"{tenant_id}|{session_id}|{kind}|{txn_id or '-'}".encode()).hexdigest()
-    return f"TCK-{h[:8].upper()}"
+    return f"TCK-{h[:16].upper()}"
 
 
 class TicketStore(Protocol):
@@ -61,6 +64,8 @@ class TicketStore(Protocol):
     def get(self, ticket_id: str) -> Ticket | None: ...
 
     def put(self, t: Ticket) -> None: ...
+
+    def swap(self, old: Ticket, new: Ticket) -> bool: ...   # write `new` only if `old` is still stored
 
     def all(self) -> list[Ticket]: ...
 
@@ -80,6 +85,12 @@ class InMemoryTickets:
 
     def put(self, t: Ticket) -> None:
         self.items[t.id] = t
+
+    def swap(self, old: Ticket, new: Ticket) -> bool:
+        if self.items.get(old.id) != old:
+            return False
+        self.put(new)
+        return True
 
     def all(self) -> list[Ticket]:
         return list(self.items.values())
@@ -114,15 +125,20 @@ class JsonFileTickets(InMemoryTickets):
 
 def open_ticket(store: TicketStore, *, tenant_id: str, session_id: str, role: str, kind: str,
                 txn_id: str | None, text: str, facts: dict[str, Any], policy_note: str = "",
-                clock: Callable[[], float] = time.time) -> tuple[Ticket, bool]:
+                clock: Callable[[], float] = time.time, requested_by: str = "") -> tuple[Ticket, bool]:
     t = Ticket(ticket_id(tenant_id, session_id, kind, txn_id), tenant_id, session_id, role, kind, txn_id,
                mask_pii(text)[0], mask_value(facts), policy_note,
-               OPEN, clock())
+               OPEN, clock(), requested_by=requested_by)
     return store.create_if_absent(t)
 
 
 class TicketDesk:
-    """For people. The chatbot never calls these methods."""
+    """For people. The chatbot never calls these methods.
+
+    A reviewer sees and acts on their own tenant's tickets only; the operator's staff
+    (Authorizer.platform_tenant) on any tenant's. Nobody resolves a ticket their own session
+    opened: "support" is also a chat role, and an approval ticket holds one of the bot's tool
+    calls, so approving your own would turn the hold into a formality."""
 
     def __init__(self, store: TicketStore, authorizer: Authorizer | None = None, audit_path: str | None = None,
                  clock: Callable[[], float] = time.time):
@@ -130,44 +146,51 @@ class TicketDesk:
 
     def list(self, who: Principal, status: str = OPEN) -> list[Ticket]:
         self.authz.can_review(who)
-        return sorted((t for t in self.store.all() if t.status == status), key=lambda t: t.created)
+        mine = (t for t in self.store.all()
+                if t.status == status and (t.tenant_id == who.tenant_id or self.authz.is_operator(who)))
+        return sorted(mine, key=lambda t: t.created)
 
     def get(self, who: Principal, ticket_id: str) -> Ticket:
-        t = self.store.get(ticket_id)
-        if t is None or (who.role not in ("support", "admin") and t.tenant_id != who.tenant_id):
-            raise Forbidden("ticket not found or not yours")
         if who.role not in ("customer", "merchant", "support", "admin"):
             raise Forbidden("role may not read tickets")
+        t = self.store.get(ticket_id)
+        if t is None or not (t.tenant_id == who.tenant_id or self.authz.is_operator(who)):
+            raise Forbidden("ticket not found or not yours")     # the same answer for both
+        return t
+
+    def _reviewable(self, who: Principal, ticket_id: str) -> Ticket:
+        self.authz.can_review(who)
+        t = self.store.get(ticket_id)
+        if t is None:
+            raise Forbidden("ticket not found or not yours")
+        self.authz.can_review(who, t.tenant_id)
+        if t.requested_by and who.subject == t.requested_by:
+            raise Forbidden("a ticket cannot be handled by the user who opened it")
         return t
 
     def claim(self, who: Principal, ticket_id: str) -> Ticket:
-        self.authz.can_review(who)
-        t = self._get(ticket_id)
+        t = self._reviewable(who, ticket_id)
         if t.status != OPEN:
             raise ValueError(f"{ticket_id} is {t.status}, not open")
-        return self._save(who, replace(t, status=CLAIMED, assignee=who.subject), "claim")
+        return self._save(who, t, replace(t, status=CLAIMED, assignee=who.subject), "claim")
 
     def resolve(self, who: Principal, ticket_id: str, outcome: str, note: str) -> Ticket:
         """Record what the person did in the real system. `note` is required."""
-        self.authz.can_review(who)
+        t = self._reviewable(who, ticket_id)
         if outcome not in (DONE, REJECTED):
             raise ValueError("outcome must be 'done' or 'rejected'")
         if not note.strip():
             raise ValueError("resolving a ticket needs a note saying what was done")
-        t = self._get(ticket_id)
         if t.status not in (OPEN, CLAIMED):
             raise ValueError(f"{ticket_id} is already {t.status}")
-        return self._save(who, replace(t, status=outcome, assignee=t.assignee or who.subject,
-                                       outcome_note=mask_pii(note)[0], resolved=self.clock()), outcome)
+        return self._save(who, t, replace(t, status=outcome, assignee=t.assignee or who.subject,
+                                          outcome_note=mask_pii(note)[0], resolved=self.clock()), outcome)
 
-    def _get(self, ticket_id: str) -> Ticket:
-        t = self.store.get(ticket_id)
-        if t is None:
-            raise KeyError(ticket_id)
-        return t
-
-    def _save(self, who: Principal, t: Ticket, op: str) -> Ticket:
-        self.store.put(t)
+    def _save(self, who: Principal, was: Ticket, t: Ticket, op: str) -> Ticket:
+        # Two reviewers who press the button together must not both be told the ticket is
+        # theirs: each would then do the real-world action (a refund, a release) once.
+        if not self.store.swap(was, t):
+            raise ValueError(f"{t.id} was changed by someone else; read it again")
         auditlog.write(self.audit_path, "tickets", {"ts": self.clock(), "actor": who.subject, "op": op,
                                                      "ticket": t.id, "status": t.status})
         return t
@@ -204,6 +227,14 @@ class DynamoTickets:
 
     def put(self, t: Ticket) -> None:
         self.t.put(self._item(t))
+
+    def swap(self, old: Ticket, new: Ticket) -> bool:
+        from .store_dynamo import ConditionFailed
+        try:
+            self.t.put(self._item(new), ("#t = :t", {"#t": "ticket"}, {":t": self._item(old)["ticket"]}))
+            return True
+        except ConditionFailed:
+            return False
 
     def all(self) -> list[Ticket]:
         return [Ticket(**json.loads(r["ticket"])) for r in self.t.query(self.PK, "K#")]

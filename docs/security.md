@@ -161,9 +161,19 @@ paths where that was not true; all are fixed and each has a test in `tests/test_
 | CVV/CVC ("cvv 123", "security code is 123", "cvc2: 1234", "3 digits on the back are 123") | `[REDACTED]` | never stored |
 | Expiry ("exp 12/27"), PIN ("my PIN is 4321") | `[REDACTED]` | |
 
-Before matching, zero-width characters are removed and full-width digits are converted, and
-separators may be spaces, dots, dashes, underscores, slashes or a line break. Dates, amounts,
-phone numbers and 13-14 digit order numbers that fail Luhn are left alone.
+Before matching, the text is read the way a person would see it (`pii._plain`): characters that
+render as nothing are removed (zero-width, direction marks, variation selectors, fillers), any
+Unicode digit becomes an ASCII digit (full-width, circled, superscript, other scripts), and any
+kind of space or dash becomes the plain one. Groups may then be joined by up to three of space,
+tab, dot, dash, underscore, slash, comma, colon, plus, star or bar, by an `x`, or by a line
+break. A card typed one or two digits at a time ("4 1 1 1 ...") is caught when the digits pass
+Luhn, and so is one padded with leading zeros. Dates, amounts, phone numbers, lists of short
+numbers and 13-14 digit order numbers that fail Luhn are left alone, because a false match on an
+outgoing answer raises `egress_leak`, which pages someone and rolls back a release.
+
+What this does not catch: a card number written in words ("four one one one"), split across two
+messages, or inside an image or file. The Bedrock guardrail's PII filter is the second layer for
+the first; nothing here reads images. Detection costs time in proportion to the length of the text.
 
 | Path | Where it is masked |
 |---|---|
@@ -172,7 +182,7 @@ phone numbers and 13-14 digit order numbers that fail Luhn are left alone.
 | Tool results (every tool, every string field) before the model, memory and grounding | `ToolResultScreen._walk` |
 | Tool inputs written to the audit log | `_mask_values` |
 | Turn journal (also on crash recovery) | `Worker.handle`, `SessionStore.begin_turn`, `DynamoSessionStore.begin_turn` (journal items now expire with the session) |
-| Queue bodies and dead-letter copies | `SqsQueue.send`, `SqsQueue.dead_letter`, `InMemoryQueue.send` |
+| Queue bodies and dead-letter copies (the text; ids are left as sent) | `queue.queued`, used by `SqsQueue.send`, `SqsQueue.dead_letter`, `InMemoryQueue.send` |
 | Reviewer labels | `LabelLog.add` |
 | Ingestion: the whole document before chunking (a number split across chunks), titles, Claude-written context; the local index too | `IngestionPipeline`, `Index.upsert_page` |
 | Bedrock guardrail | PII types plus regexes for track data and CVV phrasings (`infra/create_guardrail.py`); a second layer, not a replacement for local masking |
@@ -286,5 +296,52 @@ gitleaks and Trivy, and Dependabot opens weekly update PRs. The first Bandit and
 The rest were reviewed and suppressed with a reason: jitter randomness, `assert` for typing, and
 a pod-private heartbeat file.
 
-Not done: a hash-pinned lock file, live KMS/WAF runs, and an asymmetric grant signer.
+Not done: a hash-pinned lock file and live KMS/WAF runs.
+
+## 6. Security review
+
+Three independent reviews of the code read it as an attacker would: the request boundary
+(tokens, roles, the ticket desk), data and storage (masking, stores, queue, ingestion) and the
+deployment (AWS stack, Kubernetes, release pipeline). Each finding below was reproduced first.
+The attacks are kept as tests in `tests/test_security_review.py` and `tests/test_infra.py`.
+
+| Was possible | Now |
+|---|---|
+| A support or admin user of one tenant listed, claimed and resolved another tenant's tickets, and approved a held tool call from their own chat session | The desk is tenant-scoped; only the operator's tenant (`FINBOT_PLATFORM_TENANT`) acts across tenants; nobody handles a ticket they opened |
+| Any tenant's admin drained models and revoked users platform-wide | With an operator tenant set, only its admins reach the control plane; a tenant admin revokes only its own users |
+| Revoking a token by id without its expiry did nothing; two revocations at once lost one | A missing or past expiry revokes for the longest token lifetime (24 h); the list is updated atomically on both stores |
+| Revoking user `u1` in one tenant locked out `u1` in every tenant | Revocations are keyed by tenant and user |
+| A token with no scope claim got the role's full default scopes; `null` and numeric claims were turned into strings | Claims are type-checked; an empty scope list means no scopes; a tenant id must match `[A-Za-z0-9_-]{1,64}` |
+| Malformed tokens and ordinary identity-provider claim shapes returned HTTP 500 | 401 |
+| A card number with different spacing, another separator, invisible characters or look-alike digits passed unmasked to the model, history, queue and audit log | Section 4a |
+| A message of short digit groups cost seconds of CPU per request (cubic in length) | Linear; 16 KB in under 0.1 s |
+| A held tool call ran without approval if any resolved ticket shared its 32-bit id, which a user could arrange by choosing an argument | 64-bit ids; the ticket must be for the same tool, session and tenant; integer arguments are bounded |
+| Two reviewers could both claim one ticket and both act on it | Claim and resolve are compare-and-swap |
+| In production a stored value replaced with plain JSON was read as genuine | `FINBOT_REQUIRE_KMS_KEYS=1` also requires `FINBOT_ENCRYPTION_REQUIRED=1` |
+| One tenant sending guessable message ids made another tenant's messages vanish for five minutes | The queue's deduplication id covers tenant, session and message |
+| The worker took access from the stored session only; the API never sent the caller's | The API sends the verified caller's access; the worker requires it and never takes more than the session had |
+| An id that looked like a card number was rewritten on the queue, so the caller waited forever | Only the text is masked |
+| A page on an allowed site redirected ingestion to an internal host, or stalled it for hours with unclosed tags, or returned an unbounded body | Redirects stay on allowed hosts; parsing is linear; responses over 5 MiB are refused; `robots.txt` has a time limit |
+| Cancelling a turn left no audit record | It does |
+| A VPC endpoint carried any credentials to any account's buckets | Endpoint policies: this account's principals, and for S3 and DynamoDB this account's resources (plus the registry's layer bucket, read-only) |
+| Pods could write and read audit objects | Pods write audit records to stdout only; a delivery stream owns the write-once bucket; a separate MFA-only role reads it |
+| No record of account activity, and no alarm reached a person | CloudTrail (all regions, log validation, write-once bucket); alarms for card data in an answer, dead letters, a stuck queue and a failing key mirror go to an encrypted topic |
+| Pod roles held broad queue and key permissions | Each action is listed; the data key is usable for the queue only through SQS |
+| Release actions were pinned to tags; a tag on any commit could release; production did not verify the signature or update the API | Actions pinned to commits; the tag must be on `main`; staging and production verify the exact signing identity; production updates the API after the workers |
+| The demo accepted a remote caller that named itself `localhost`, and trusted a caller-written `X-Forwarded-For` for its per-caller cap | Loopback names are accepted from loopback connections only; the header counts only behind the declared public host |
+
+### Still open
+
+These need infrastructure, people or a decision, not a code change.
+
+| Gap | Why it is open |
+|---|---|
+| Traffic from the load balancer to the pods is plain HTTP inside the VPC | Needs a certificate in each pod (PCI DSS 4.2.1 applies if the network is in scope) |
+| Sealed values are bound to tenant, session and purpose, not to the message or version | Someone who can write the table but not use KMS can still copy one turn's sealed answer onto another message in the same session, or put back an older sealed state. Closing it changes the stored format |
+| A queue message is not signed | Anyone holding `sqs:SendMessage` can run text in a session with that session's own access. Only the API role holds it |
+| The signing and audit keys have no automatic rotation | KMS cannot rotate asymmetric or HMAC keys; rotation is a manual, scheduled change |
+| No backup plan beyond point-in-time recovery | AWS Backup with a vault lock, to be decided with the retention policy |
+| Dependencies are not hash-pinned and the base image is not pinned by digest | |
+| The canary metrics command does not exist yet | The production job now stops if it is not set |
+| None of this has run in a real account, and there has been no penetration test or QSA review | |
 

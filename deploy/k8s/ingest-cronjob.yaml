@@ -13,6 +13,8 @@ spec:
     spec:
       backoffLimit: 2
       template:
+        metadata:
+          labels: {app: finbot-ingest}
         spec:
           serviceAccountName: finbot-ingest
           restartPolicy: OnFailure
@@ -29,9 +31,18 @@ spec:
                         "--embed", "bedrock:amazon.titan-embed-text-v2:0@1024"]
               envFrom:
                 - configMapRef: {name: finbot-config}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 1Gi}
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 256Mi}
 ---
 # Weekly full sync: the nightly run only adds and updates, so a page deleted at the source would
 # stay searchable and citable. A full sync also removes those pages from the index.
@@ -47,6 +58,8 @@ spec:
     spec:
       backoffLimit: 2
       template:
+        metadata:
+          labels: {app: finbot-ingest}
         spec:
           serviceAccountName: finbot-ingest
           restartPolicy: OnFailure
@@ -63,9 +76,18 @@ spec:
                         "--embed", "bedrock:amazon.titan-embed-text-v2:0@1024"]
               envFrom:
                 - configMapRef: {name: finbot-config}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 1Gi}
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 256Mi}
 ---
 # Daily reconciliation: resolved tickets against the systems of record, and the help-page index
 # against its source. Read-only; differences go to the audit stream "reconciliation" and the job
@@ -82,6 +104,8 @@ spec:
     spec:
       backoffLimit: 0
       template:
+        metadata:
+          labels: {app: finbot-reconcile}
         spec:
           serviceAccountName: finbot-worker
           restartPolicy: Never
@@ -97,6 +121,15 @@ spec:
                         "--store", "opensearch:https://REPLACE_ME.us-east-1.aoss.amazonaws.com/finbot-kb"]
               envFrom:
                 - configMapRef: {name: finbot-config}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 1Gi}
               securityContext:
                 allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
                 capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 256Mi}

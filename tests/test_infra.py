@@ -98,7 +98,7 @@ class Stack(unittest.TestCase):
         self.assertIn("aws:RequestTag/tenant_id", self.json)
 
     def test_ticket_store_operations_are_allowed_without_widening_session_access(self):
-        from finbot.security import Principal
+        from finbot.security import Authorizer, Principal
         from finbot.store_dynamo import InMemoryDynamo
         from finbot.tenancy import TenantScopedTable, tenant_scope
         from finbot.tickets import DONE, DynamoTickets, TicketDesk, open_ticket
@@ -145,7 +145,7 @@ class Stack(unittest.TestCase):
                 ticket, created = open_ticket(store, tenant_id="m_100", session_id="m_100.s1", role="customer",
                                               kind="refund", txn_id="txn_ABC123", text="refund please", facts={})
             self.assertTrue(created)
-            desk = TicketDesk(store)
+            desk = TicketDesk(store, Authorizer("internal"))   # operator staff work every tenant's tickets
             support = Principal("staff", "internal", "support")
             self.assertEqual([t.id for t in desk.list(support)], [ticket.id])
             desk.claim(support, ticket.id)
@@ -186,6 +186,55 @@ class Stack(unittest.TestCase):
         outputs = self.t.to_json()["Outputs"]
         self.assertIn("TenantDataRoleArn", outputs)
         self.assertIn("TenantDataRole", json.dumps(outputs["TenantDataRoleArn"]["Value"]))
+
+    def test_endpoints_carry_only_this_accounts_requests(self):
+        """Without a policy an endpoint carries any request: a breached pod could use an
+        outsider's credentials to copy data to the outsider's bucket."""
+        endpoints = self.t.find_resources("AWS::EC2::VPCEndpoint")
+        self.assertGreaterEqual(len(endpoints), 9)
+        for name, e in endpoints.items():
+            doc = json.dumps(e["Properties"].get("PolicyDocument", {}))
+            self.assertIn("aws:PrincipalAccount", doc, name)
+        gateways = [e for e in endpoints.values() if e["Properties"].get("VpcEndpointType") == "Gateway"]
+        self.assertEqual(len(gateways), 2)
+        for e in gateways:
+            self.assertIn("aws:ResourceAccount", json.dumps(e["Properties"]["PolicyDocument"]))
+
+    def test_pods_cannot_write_or_read_the_audit_bucket(self):
+        """Audit records leave a pod on stdout; a delivery stream owns the bucket."""
+        self.t.resource_count_is("AWS::KinesisFirehose::DeliveryStream", 1)
+        self.t.has_resource_properties("AWS::Logs::SubscriptionFilter", {"LogGroupName": Match.any_value()})
+        self.t.has_resource_properties("AWS::Logs::LogGroup", {"LogGroupName": "/finbot/audit", "RetentionInDays": 400})
+        audit_bucket = next(k for k in self.t.find_resources("AWS::S3::Bucket") if k.startswith("Audit"))
+        checked = 0
+        for name, pol in self.t.find_resources("AWS::IAM::Policy").items():
+            roles = json.dumps(pol["Properties"]["Roles"])
+            if any(who in roles for who in ("ApiRoleArn", "WorkerRoleArn", "IngestRoleArn", "TenantDataRole")):
+                checked += 1
+                for st in pol["Properties"]["PolicyDocument"]["Statement"]:
+                    self.assertNotIn(audit_bucket, json.dumps(st.get("Resource")), name)
+        self.assertGreaterEqual(checked, 2)
+
+    def test_account_activity_is_recorded_and_alarms_reach_a_person(self):
+        self.t.has_resource_properties("AWS::CloudTrail::Trail", {
+            "IsMultiRegionTrail": True, "EnableLogFileValidation": True, "IsLogging": True})
+        self.t.has_resource_properties("AWS::SNS::Subscription", {"Protocol": "email"})
+        self.t.has_resource_properties("AWS::Logs::MetricFilter", {"FilterPattern": '{ $.class = "egress_leak" }'})
+        alarms = self.t.find_resources("AWS::CloudWatch::Alarm")
+        self.assertGreaterEqual(len(alarms), 5)
+        for name, a in alarms.items():
+            self.assertTrue(a["Properties"].get("AlarmActions"), name)
+
+    def test_every_log_group_is_encrypted_and_kept_a_year(self):
+        for name, g in self.t.find_resources("AWS::Logs::LogGroup").items():
+            self.assertIn("KmsKeyId", g["Properties"], name)
+            self.assertGreaterEqual(g["Properties"]["RetentionInDays"], 365, name)
+
+    def test_queue_permissions_are_spelled_out(self):
+        """No pod role may purge the queue or change its settings; a failed turn's text does not
+        outlive a session in the dead-letter queue."""
+        self.assertNotIn("sqs:PurgeQueue", self.json)
+        self.t.has_resource_properties("AWS::SQS::Queue", {"MessageRetentionPeriod": 86400})
 
     def test_audit_bucket_is_write_once(self):
         self.t.has_resource_properties(

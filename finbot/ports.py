@@ -68,6 +68,8 @@ class HealthStore(Protocol):
 
     def read_control(self, key: str) -> dict | None: ...
 
+    def update_control(self, key: str, change: Callable[[dict | None], dict]) -> dict: ...
+
 
 class SessionRepository(HealthStore, Protocol):
     """Durable case record. Same contract for SQLite (finbot/store.py) and

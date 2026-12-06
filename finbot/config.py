@@ -85,6 +85,10 @@ class Settings:
     grant_kms_key_id: str = field(default_factory=lambda: _env("FINBOT_GRANT_KMS_KEY_ID"))
     audit_kms_key_id: str = field(default_factory=lambda: _env("FINBOT_AUDIT_KMS_KEY_ID"))
     require_kms_keys: bool = field(default_factory=lambda: _env("FINBOT_REQUIRE_KMS_KEYS") == "1")
+    # The tenant the operator's own staff sign in under (finbot/security.py Authorizer). Set it
+    # when tenants have admins or support users of their own: only this tenant's admins then reach
+    # the control plane, and only its staff act on other tenants' users and tickets.
+    platform_tenant: str = field(default_factory=lambda: _env("FINBOT_PLATFORM_TENANT"))
     # Audit log hash chain: HMAC key for the chain (finbot/auditlog.py). Empty: plain SHA-256.
     audit_key: str = field(default_factory=lambda: _env("FINBOT_AUDIT_KEY"), repr=False)
     # Delegation grants for tool calls (finbot/agent_identity.py). Empty: a random per-process key.
@@ -181,8 +185,14 @@ class Settings:
                 raise ValueError(f"FINBOT_REQUIRE_KMS_KEYS=1 needs {', '.join(missing)}")
             if self.auth_mode != "jwks" or self.auth_secret or self.auth_previous_secrets:
                 raise ValueError("FINBOT_REQUIRE_KMS_KEYS=1 needs FINBOT_AUTH=jwks and no shared auth secret")
+            if not self.platform_tenant:
+                raise ValueError("FINBOT_REQUIRE_KMS_KEYS=1 needs FINBOT_PLATFORM_TENANT (who may operate the bot)")
             if self.encryption != "kms" or self.local_keys:
                 raise ValueError("FINBOT_REQUIRE_KMS_KEYS=1 needs FINBOT_ENCRYPTION=kms and no local key ring")
+            if not self.encryption_required:
+                # Otherwise a stored value that is plain JSON is read as if it were genuine, and
+                # anyone who can write the table can hand a session any role without touching KMS.
+                raise ValueError("FINBOT_REQUIRE_KMS_KEYS=1 needs FINBOT_ENCRYPTION_REQUIRED=1")
 
     def resolved_model(self) -> str:
         if self.model:

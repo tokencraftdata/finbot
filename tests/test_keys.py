@@ -141,7 +141,8 @@ class KmsAudit(unittest.TestCase):
 
 BASE_PROD = {"FINBOT_AUTH": "jwks", "FINBOT_ENCRYPTION": "kms", "FINBOT_KMS_KEY_ID": "alias/finbot-data",
              "FINBOT_GRANT_KMS_KEY_ID": "alias/finbot-grants", "FINBOT_AUDIT_KMS_KEY_ID": "alias/finbot-audit-mac",
-             "FINBOT_REQUIRE_KMS_KEYS": "1"}
+             "FINBOT_REQUIRE_KMS_KEYS": "1", "FINBOT_PLATFORM_TENANT": "ops",
+             "FINBOT_ENCRYPTION_REQUIRED": "1"}
 
 
 class NoSharedSecretsInPods(unittest.TestCase):

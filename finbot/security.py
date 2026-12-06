@@ -25,6 +25,8 @@ import base64
 import hashlib
 import hmac
 import json
+import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -41,6 +43,13 @@ class Forbidden(Exception):
     """Authenticated, but not allowed to do this (403)."""
 
 
+TENANT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+SCOPE = re.compile(r"^[a-z_]{1,40}:[a-z_*]{1,40}$")
+OIDC_SCOPES = frozenset({"openid", "profile", "email", "address", "phone", "offline_access"})
+NO_SCOPES = "none:none"     # a scope claim that grants nothing; matches no tool's scope
+MAX_TOKEN_TTL_S = 24 * 3600   # no token outlives this, so no revocation needs to either
+
+
 @dataclass(frozen=True)
 class Principal:
     subject: str
@@ -54,13 +63,43 @@ class Principal:
 
     @classmethod
     def from_claims(cls, c: dict) -> Principal:
-        try:
-            scope = c.get("scope", "")
-            scopes = tuple(scope.split() if isinstance(scope, str) else scope)
-            return cls(str(c["sub"]), str(c["tenant_id"]), str(c["role"]), tuple(c.get("groups", ())),
-                       scopes, str(c.get("jti", "")))
-        except KeyError as e:
-            raise AuthError(f"token missing claim {e}") from None
+        """Claims are checked, never coerced: str(None) is "None", and a token with `sub: null`
+        would become a real user of that name that every such token shares."""
+        for name in ("sub", "tenant_id", "role"):
+            if name not in c:
+                raise AuthError(f"token missing claim {name}")
+            if not isinstance(c[name], str):
+                raise AuthError(f"claim {name} must be a string")
+        if not TENANT_ID.match(c["tenant_id"]):      # it becomes part of session ids and store keys
+            raise AuthError("claim tenant_id is not a valid tenant id")
+        if not c["role"] or len(c["sub"]) > 256:
+            raise AuthError("claim role or sub is not valid")
+        groups = c.get("groups", [])
+        if not isinstance(groups, (list, tuple)) or not all(isinstance(g, str) for g in groups):
+            raise AuthError("claim groups must be a list of strings")
+        jti = c.get("jti", "")
+        if not isinstance(jti, str):
+            raise AuthError("claim jti must be a string")
+        return cls(c["sub"], c["tenant_id"], c["role"], tuple(groups), _scopes(c), jti)
+
+
+def _scopes(c: dict) -> tuple[str, ...]:
+    """Scopes from `scope` (a space-separated string, RFC 8693) or `scp` (a list, some providers).
+
+    No scope claim: () and the role's defaults apply. A claim that carries only OpenID Connect
+    identity scopes ("openid profile") says nothing about finbot, so the defaults apply too. Any
+    other claim narrows: its "<resource>:<action>" scopes, or NO_SCOPES when it has none, so an
+    empty or unrecognised scope never widens to the role's defaults."""
+    if "scope" not in c and "scp" not in c:
+        return ()
+    raw = c["scope"] if "scope" in c else c["scp"]
+    if isinstance(raw, str):
+        raw = raw.split()
+    if not isinstance(raw, (list, tuple)) or not all(isinstance(x, str) for x in raw):
+        raise AuthError("claim scope must be a string or a list of strings")
+    if raw and all(x in OIDC_SCOPES for x in raw):
+        return ()
+    return tuple(x for x in raw if SCOPE.match(x)) or (NO_SCOPES,)
 
 
 # ------------------------------------------------------------------ revocation
@@ -72,8 +111,9 @@ class Revocations:
 
     KEY = "revocations"
 
-    def __init__(self, store, clock: Callable[[], float] = time.time, cache_s: float = 2.0):
-        self.store, self.clock, self.cache_s = store, clock, cache_s
+    def __init__(self, store, clock: Callable[[], float] = time.time, cache_s: float = 2.0,
+                 max_ttl_s: float = MAX_TOKEN_TTL_S):
+        self.store, self.clock, self.cache_s, self.max_ttl_s = store, clock, cache_s, max_ttl_s
         self._cached: tuple[float, dict] | None = None
 
     def _load(self, fresh: bool = False) -> dict:
@@ -82,29 +122,54 @@ class Revocations:
             self._cached = (now, self.store.read_control(self.KEY) or {"jti": {}, "subjects": {}})
         return self._cached[1]
 
-    def _save(self, doc: dict) -> None:
+    def _update(self, change: Callable[[dict], None]) -> None:
+        """Apply `change` to the stored list atomically. Two pods revoking at once must both
+        land: a read, edit and blind write would let the second overwrite the first."""
         now = self.clock()
-        doc["jti"] = {j: exp for j, exp in doc["jti"].items() if exp > now}   # expired tokens fail anyway
-        self.store.write_control(self.KEY, doc)
-        self._cached = (now, doc)
 
-    def revoke_token(self, jti: str, expires_at: float) -> None:
-        doc = self._load(fresh=True)
-        doc["jti"][jti] = expires_at
-        self._save(doc)
+        def edit(doc: dict | None) -> dict:
+            doc = doc or {"jti": {}, "subjects": {}}
+            change(doc)
+            doc["jti"] = {j: exp for j, exp in doc["jti"].items() if exp > now}   # expired tokens fail anyway
+            # every token issued before a subject revocation has expired after the longest lifetime
+            doc["subjects"] = {k: t for k, t in doc["subjects"].items() if t > now - self.max_ttl_s}
+            return doc
+        self._cached = (now, self.store.update_control(self.KEY, edit))
 
-    def revoke_subject(self, subject: str) -> None:
-        doc = self._load(fresh=True)
-        doc["subjects"][subject] = self.clock()
-        self._save(doc)
+    def revoke_token(self, jti: str, expires_at: float = 0) -> float:
+        """Deny this token id until it would have expired. An unknown, past or absurd expiry is
+        not trusted: the entry is then kept for the longest lifetime a token can have, so a
+        revocation is never dropped the moment it is written. Returns when the entry lapses."""
+        now = self.clock()
+        if not math.isfinite(expires_at) or not now < expires_at <= now + self.max_ttl_s:
+            expires_at = now + self.max_ttl_s
+        self._update(lambda doc: doc["jti"].__setitem__(jti, expires_at))
+        return expires_at
+
+    def revoke_subject(self, subject: str, tenant_id: str) -> None:
+        """Deny every token this user was issued before now. Users are named per tenant: the same
+        `sub` in another tenant is another person and stays valid."""
+        now = self.clock()
+        self._update(lambda doc: doc["subjects"].__setitem__(self._subject_key(tenant_id, subject), now))
+
+    @staticmethod
+    def _subject_key(tenant_id: str, subject: str) -> str:
+        return f"{tenant_id}/{subject}"       # a tenant id cannot contain "/"
 
     def check(self, claims: dict) -> None:
         doc = self._load()
         if claims.get("jti") and claims["jti"] in doc["jti"]:
             raise AuthError("token revoked")
-        before = doc["subjects"].get(str(claims.get("sub")))
-        if before is not None and float(claims.get("iat", 0)) <= before:
-            raise AuthError("token revoked")
+        sub, tenant = claims.get("sub"), claims.get("tenant_id")
+        if not isinstance(sub, str) or not isinstance(tenant, str):
+            return                                 # from_claims refuses the token next
+        iat = claims.get("iat", 0)
+        issued = float(iat) if isinstance(iat, (int, float)) and not isinstance(iat, bool) else 0.0
+        # the bare-subject key is how entries were written before they were scoped to a tenant
+        for key in (self._subject_key(tenant, sub), sub):
+            before = doc["subjects"].get(key)
+            if before is not None and issued <= before:
+                raise AuthError("token revoked")
 
 
 # ------------------------------------------------------------------ token verification
@@ -146,6 +211,7 @@ def hs256_decode(token: str, keys: dict[str, bytes], default_kid: str) -> dict:
         head, payload, sig = token.split(".")
         header = json.loads(_b64d(head))
         claims = json.loads(_b64d(payload))
+        signature = _b64d(sig)
     except Exception:  # noqa: BLE001
         raise AuthError("malformed token") from None
     if not isinstance(header, dict) or not isinstance(claims, dict):
@@ -156,7 +222,7 @@ def hs256_decode(token: str, keys: dict[str, bytes], default_kid: str) -> dict:
     if key is None:
         raise AuthError("unknown signing key")
     want = hmac.new(key, f"{head}.{payload}".encode(), hashlib.sha256).digest()
-    if not hmac.compare_digest(want, _b64d(sig)):
+    if not hmac.compare_digest(want, signature):
         raise AuthError("bad signature")
     return claims
 
@@ -281,6 +347,24 @@ def make_verifier(settings, clock: Callable[[], float] = time.time, revocations:
 # ------------------------------------------------------------------ authorization
 
 class Authorizer:
+    """Who may do what. Roles come from the verified token.
+
+    `platform_tenant` (FINBOT_PLATFORM_TENANT) names the tenant the operator's own staff sign in
+    under. When it is set, only its admins reach the control plane (model drains and routing are
+    shared by every tenant) and only its staff act across tenants; a tenant's own admin or
+    support user is kept to that tenant. Unset means a deployment whose only admins are the
+    operator's: role alone then decides, but acting on another tenant's users or tickets is
+    still refused, because nothing says who would be allowed to."""
+
+    def __init__(self, platform_tenant: str = ""):
+        self.platform_tenant = platform_tenant
+
+    def is_operator(self, p: Principal) -> bool:
+        return bool(self.platform_tenant) and hmac.compare_digest(p.tenant_id, self.platform_tenant)
+
+    def _same_tenant_or_operator(self, p: Principal, tenant_id: str) -> bool:
+        return hmac.compare_digest(p.tenant_id, tenant_id) or self.is_operator(p)
+
     def can_chat(self, p: Principal) -> None:
         if p.role not in CHAT_ROLES:
             raise Forbidden("role may not chat")
@@ -291,13 +375,19 @@ class Authorizer:
             raise Forbidden("not your session")
 
     def can_control(self, p: Principal) -> None:
-        if p.role != "admin":
-            raise Forbidden("control plane requires admin")
+        if p.role != "admin" or (self.platform_tenant and not self.is_operator(p)):
+            raise Forbidden("control plane requires an operator admin")
 
-    def can_revoke(self, p: Principal) -> None:
+    def can_revoke(self, p: Principal, tenant_id: str | None = None) -> None:
+        """Admins revoke tokens of their own tenant's users; operator admins, of any tenant."""
         if p.role != "admin":
             raise Forbidden("revoking tokens requires admin")
+        if tenant_id is not None and not self._same_tenant_or_operator(p, tenant_id):
+            raise Forbidden("revoking another tenant's tokens requires an operator admin")
 
-    def can_review(self, p: Principal) -> None:
+    def can_review(self, p: Principal, tenant_id: str | None = None) -> None:
+        """Support and admins work their own tenant's tickets; operator staff, any tenant's."""
         if p.role not in ("support", "admin"):
             raise Forbidden("review queue requires support or admin")
+        if tenant_id is not None and not self._same_tenant_or_operator(p, tenant_id):
+            raise Forbidden("ticket not found or not yours")

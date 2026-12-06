@@ -46,16 +46,28 @@ def _version(content: str) -> str:
 _MD_HEADING = re.compile(r"^(#{1,4})\s+(.*)$")
 
 
-class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to another https URL. urllib otherwise follows http and ftp
-    redirects, so a source page could steer ingestion to plain text or another protocol."""
+MAX_BYTES = 5 * 1024 * 1024     # one source page; a larger response is refused, not read into memory
+
+
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to an https URL on the host that was asked, or on one of `hosts`.
+
+    urllib otherwise follows any redirect. A page on an allowed site could then send ingestion
+    to plain http, or to an internal https service whose content would be indexed and served
+    to users by the bot."""
+
+    def __init__(self, hosts: Iterable[str] = ()):
+        self.hosts = frozenset(hosts)
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _require_https(newurl)
+        target = urllib.parse.urlparse(newurl).netloc
+        if target != urllib.parse.urlparse(req.full_url).netloc and target not in self.hosts:
+            raise ValueError(f"refusing redirect to another host: {target}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_HttpsOnlyRedirects)
+_OPENER = urllib.request.build_opener(_SafeRedirects())
 
 
 def _require_https(url: str) -> None:
@@ -73,7 +85,43 @@ def _open(req: urllib.request.Request, timeout: float):
 
 def _fetch(req: urllib.request.Request, timeout: float) -> str:
     with _open(req, timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        data = resp.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError(f"response larger than {MAX_BYTES} bytes: {req.full_url}")
+    return data.decode("utf-8", errors="replace")
+
+
+_OPEN_TAG = re.compile(r"<(main|article|script|style|nav|footer)\b[^<>]*>", re.I)
+
+
+def _main_content(body: str) -> str:
+    """The page's <main> or <article> without scripts, styles, navigation and footer.
+
+    One pass over the tags. (A lazy "<tag>.*?</tag>" pattern rescans the rest of the page for
+    every unclosed tag, so one crafted page could stall the sync for hours.)"""
+    lower = body.lower()
+    opens = list(_OPEN_TAG.finditer(body))
+    for m in opens:
+        tag = m.group(1).lower()
+        if tag in ("main", "article"):
+            end = lower.find(f"</{tag}>", m.end())
+            if end != -1:
+                body, lower = body[m.end():end], lower[m.end():end]
+                opens = list(_OPEN_TAG.finditer(body))
+            break
+    out, at, unclosed = [], 0, set()
+    for m in opens:
+        tag = m.group(1).lower()
+        if m.start() < at or tag in ("main", "article") or tag in unclosed:
+            continue
+        end = lower.find(f"</{tag}>", m.end())
+        if end == -1:
+            unclosed.add(tag)        # no later one closes either: stop looking for this tag
+            continue
+        out.append(body[at:m.start()])
+        at = end + len(tag) + 3
+    out.append(body[at:])
+    return "".join(out)
 
 
 def text_to_html(text: str, markdown: bool = True) -> str:
@@ -112,7 +160,10 @@ def _http_json(url: str, headers: dict, breaker: CircuitBreaker, data: bytes | N
         req = urllib.request.Request(url, data=data, headers=headers)  # noqa: S310 - https enforced in _open
         try:
             with _open(req, 30) as r:
-                return json.loads(r.read())
+                raw = r.read(4 * MAX_BYTES + 1)
+            if len(raw) > 4 * MAX_BYTES:
+                raise ValueError(f"response larger than {4 * MAX_BYTES} bytes: {url}")
+            return json.loads(raw)
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
                 raise TransientError(f"HTTP {e.code}") from e
@@ -244,9 +295,11 @@ class WebSource:
             if url in seen or host not in self.hosts:
                 continue
             if host not in robots:
-                rp = urllib.robotparser.RobotFileParser(f"https://{host}/robots.txt")
-                try:
-                    rp.read()
+                rp = urllib.robotparser.RobotFileParser()
+                try:      # fetched like any page: https, time limit, size limit (rp.read() has none)
+                    rules = _fetch(urllib.request.Request(  # noqa: S310 - https enforced in _open
+                        f"https://{host}/robots.txt", headers={"User-Agent": "finbot-ingest"}), 15)
+                    rp.parse(rules.splitlines())
                 except Exception:  # noqa: BLE001 - unreadable robots.txt: be conservative
                     rp.parse(["User-agent: *", "Disallow: /"])
                 robots[host] = rp
@@ -258,10 +311,10 @@ class WebSource:
                 body = retry_call(partial(_fetch, req, 30), attempts=3, breaker=self.breaker)
             except Exception:  # noqa: BLE001, S112 - skip one bad page, keep crawling
                 continue
-            title = re.search(r"<title>(.*?)</title>", body, re.I | re.S)
-            main = re.search(r"<(main|article)[^>]*>(.*?)</\1>", body, re.I | re.S)
-            content = re.sub(r"<(script|style|nav|footer)[^>]*>.*?</\1>", "", main.group(2) if main else body,
-                             flags=re.I | re.S)
+            if urllib.parse.urlparse(url).scheme != "https":
+                continue
+            title = re.search(r"<title>(.{0,300}?)</title>", body, re.I | re.S)
+            content = _main_content(body)
             yield make_doc("web", url, htmlmod.unescape(title.group(1).strip()) if title else url, url, content,
                            is_html=True, access=self.access)
             for href in re.findall(r'href="([^"#]+)"', body):

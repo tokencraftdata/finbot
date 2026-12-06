@@ -17,17 +17,27 @@ from typing import Any
 
 # Cardholder data. Masking runs on every path that stores or forwards text (user input,
 # model output, tool results, ingestion, labels, journals, queues), not only on input.
-ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060-\u2064\ufeff\u00ad]")
-# A run of digit groups that could be a PAN: one 13-19 digit group, or groups of 3-6 digits
-# joined by up to two separators (space, tab, dot, dash, underscore, slash) or a line break.
-# Groups of 1-2 digits (dates, amounts) never join a run.
-PAN_RUN = re.compile(r"(?<!\d)\d{3,19}(?:(?:[ \t._/\-]{1,2}|\r?\n)\d{3,6})*(?!\d)")
+#
+# Characters that render as nothing (zero-width, bidi marks, variation selectors, fillers).
+# Typed between digits they would split a card number without changing what a person sees.
+INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]")
+# What may sit between two digit groups of one number: up to three of these, an "x", or a line break.
+_SEP = r"(?:[ \t._/\-,:+*|]{1,3}|[xX]|\r?\n)"
+# A run of digit groups that could be a PAN: one long group, or groups of 3-6 digits. Groups of
+# 1-2 digits (dates, amounts) never join this run, so a table of amounts is not read as a card.
+PAN_RUN = re.compile(r"(?<!\d)\d{3,}(?:" + _SEP + r"\d{3,6})*(?!\d)")
+# A card typed one or two digits at a time ("4 1 1 1 ..." or "41 11 11 ..."): at least seven
+# groups of the same width. Only a Luhn-valid window is masked, so ordinary number lists survive.
+SPACED_RUN = re.compile(r"(?<!\d)(?:\d(?:" + _SEP + r"\d(?!\d)){12,}|\d\d(?:" + _SEP + r"\d\d(?!\d)){6,})(?!\d)")
+PAN_MIN, PAN_MAX = 13, 19
 TRACK = re.compile(r"%?B\d{12,19}\^[^^\n]{0,26}\^\d{4}[^?\s]*\??|;?\d{12,19}=\d{4}\d*\??")
-SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+SSN = re.compile(r"\b\d{3}([- ])\d{2}\1\d{4}\b")
 AWS_KEY = re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b")
 _IS = r"\W{0,3}(?:is|was|=|:)?\W{0,3}"
 CVV = re.compile(r"\b(?:cvv2?|cvc2?|cid|csc|card verification (?:value|code)|security code)\b" + _IS +
-                 r"\d{3,4}\b|\bon the back\b[^.\n\d]{0,20}\b\d{3,4}\b", re.I)
+                 r"\d(?:[ \-]?\d){2,3}\b|\bon the back\b[^.\n\d]{0,20}\b\d{3,4}\b", re.I)
 EXPIRY = re.compile(r"\b(?:exp(?:iry|iration)?(?: date)?|valid (?:thru|through|until)|expires?|expiring)\b" +
                     _IS + r"(?:0?[1-9]|1[0-2])\s?[/\-]\s?(?:\d{4}|\d{2})\b", re.I)
 PIN = re.compile(r"\bpin(?: code| number)?\b" + _IS + r"\d{4,6}\b", re.I)
@@ -42,26 +52,44 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
-def _ascii_digits(text: str) -> str:
-    """Full-width and other Unicode decimal digits -> ASCII, so "４１１１" can't slip past."""
-    return "".join(str(unicodedata.decimal(c)) if not c.isascii() and c.isdecimal() else c for c in text)
+def _plain(text: str) -> str:
+    """Text with its disguises removed: invisible characters dropped, any Unicode digit
+    (full-width, circled, superscript, other scripts) as ASCII, any space or dash as the
+    plain one. "４１１１", "④①①①" and a card split by no-break spaces all read as digits."""
+    out = []
+    for c in INVISIBLE.sub("", text):
+        if not c.isascii():
+            digit = unicodedata.digit(c, None)
+            if digit is not None:
+                c = str(digit)
+            else:
+                category = unicodedata.category(c)
+                c = " " if category == "Zs" else "-" if category == "Pd" else c
+        out.append(c)
+    return "".join(out)
 
 
 def _pan_windows(groups: list[str]) -> list[tuple[int, int]]:
     """Consecutive group ranges [i, j) that form a Luhn-valid 13-19 digit number, longest
-    first, without overlap. "order 1234 4111 1111 1111 1111" masks only the card."""
+    first, without overlap. "order 1234 4111 1111 1111 1111" masks only the card.
+
+    Linear in the number of groups: a window never holds more than 19 digits, so each start
+    looks at most 19 groups ahead. (Trying every end for every start made a message of a
+    thousand short groups cost seconds.)"""
     found: list[tuple[int, int]] = []
     i = 0
     while i < len(groups):
-        best = None
-        for j in range(len(groups), i, -1):
-            digits = "".join(groups[i:j])
-            if 13 <= len(digits) <= 19 and _luhn(digits):
-                best = (i, j)
+        ends, total = [], 0
+        for j in range(i, len(groups)):
+            total += len(groups[j])
+            if total > PAN_MAX:
                 break
+            if total >= PAN_MIN:
+                ends.append(j + 1)
+        best = next((j for j in reversed(ends) if _luhn("".join(groups[i:j]))), None)
         if best:
-            found.append(best)
-            i = best[1]
+            found.append((i, best))
+            i = best
         else:
             i += 1
     return found
@@ -75,18 +103,26 @@ def mask_pii(text: str) -> tuple[str, list[str]]:
     PIN are removed outright: sensitive authentication data must never be stored.
     """
     reasons: list[str] = []
-    text = _ascii_digits(ZERO_WIDTH.sub("", text))
+    text = _plain(text)
 
     def track(m: re.Match) -> str:
         reasons.append("pii:track_data")
         return "[TRACK DATA REDACTED]"
 
-    def pan(m: re.Match) -> str:
+    def pan(m: re.Match, spaced: bool = False) -> str:
         run = m.group(0)
         groups = re.findall(r"\d+", run)
         seps = re.split(r"\d+", run)[1:-1]
+        if len(groups) == 1 and len(run) > PAN_MAX:      # a card padded with leading zeros
+            card = run.lstrip("0")
+            if PAN_MIN <= len(card) <= PAN_MAX and _luhn(card):
+                reasons.append("pii:card")
+                return f"[CARD ••••{card[-4:]}]"
+            return run
         wins = _pan_windows(groups)
         if not wins:
+            if spaced:
+                return run
             digits = "".join(groups)
             if 15 <= len(digits) <= 19 and (len(groups) == 1 or all(3 <= len(g) <= 6 for g in groups)):
                 reasons.append("pii:card_like")
@@ -105,6 +141,7 @@ def mask_pii(text: str) -> tuple[str, list[str]]:
 
     text = TRACK.sub(track, text)
     text = PAN_RUN.sub(pan, text)
+    text = SPACED_RUN.sub(lambda m: pan(m, spaced=True), text)
     for pat, tag in ((SSN, "pii:ssn"), (AWS_KEY, "secret:aws_key"), (CVV, "pii:cvv"),
                      (EXPIRY, "pii:expiry"), (PIN, "pii:pin")):
         if pat.search(text):

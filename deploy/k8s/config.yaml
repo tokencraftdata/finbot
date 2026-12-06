@@ -9,8 +9,11 @@ metadata:
 data:
   AWS_REGION: us-east-1
   FINBOT_LLM_PROVIDER: bedrock
-  # Ordered failover chain: one region, then another (breaker per target, shared via the store)
-  FINBOT_MODEL_CHAIN: "bedrock:anthropic.claude-opus-5-5@us-east-1,bedrock:anthropic.claude-opus-5-5@us-west-2"
+  # One region. The pods have no internet route, so a model in another region is reachable only
+  # through a VPC endpoint for that region, and sending customer text to another region is a data
+  # residency decision. To add a failover region: add its Bedrock endpoint in infra/cdk, record the
+  # decision, then list it here ("...@us-east-1,...@us-west-2").
+  FINBOT_MODEL_CHAIN: "bedrock:anthropic.claude-opus-5-5@us-east-1"
   FINBOT_GUARDRAIL: bedrock
   FINBOT_GUARDRAIL_ID: REPLACE_ME
   FINBOT_GUARDRAIL_VERSION: "1"
@@ -44,6 +47,9 @@ data:
   FINBOT_GRANT_KMS_KEY_ID: alias/finbot-grants
   FINBOT_AUDIT_KMS_KEY_ID: alias/finbot-audit-mac
   FINBOT_REQUIRE_KMS_KEYS: "1"
+  # The operator's own tenant: only its admins drain models or change routing, and only its
+  # staff act on other tenants' users and tickets. A tenant's own admin stays inside that tenant.
+  FINBOT_PLATFORM_TENANT: REPLACE-operator-tenant-id
   FINBOT_AUTH: jwks
   FINBOT_AUTH_ISSUER: https://login.example.com/
   FINBOT_AUTH_AUDIENCE: finbot

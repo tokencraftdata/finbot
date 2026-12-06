@@ -472,6 +472,28 @@ class DynamoSessionStore:
         r = self.t.get(f"C#{key}", "C")
         return json.loads(r["value"]) if r else None
 
+    def update_control(self, key, change, attempts: int = 8):
+        """Read, change and write one control value; the write is conditional on the revision
+        read, and is retried when another pod got there first, so no writer's change is lost."""
+        for _ in range(attempts):
+            r = self.t.get(f"C#{key}", "C")
+            value = change(json.loads(r["value"]) if r else None)
+            rev = (r or {}).get("rev")
+            item = {"pk": f"C#{key}", "sk": "C", "value": json.dumps(value), "updated": self.clock(),
+                    "rev": int(rev or 0) + 1}
+            if r is None:
+                cond: Cond = ("attribute_not_exists(pk)", {}, {})
+            elif rev is None:                      # written by write_control, which keeps no revision
+                cond = ("attribute_not_exists(#r) AND #u = :u", {"#r": "rev", "#u": "updated"}, {":u": r["updated"]})
+            else:
+                cond = ("#r = :r", {"#r": "rev"}, {":r": rev})
+            try:
+                self.t.put(item, cond)
+            except ConditionFailed:
+                continue
+            return value
+        raise StaleWrite(f"control value {key} is changing too fast; try again")
+
     # ---------------------------------------------------------------- shared counters (rate limits)
 
     def incr_counter(self, key: str, ttl_s: float) -> int:

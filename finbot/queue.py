@@ -29,10 +29,15 @@ puts the verified token's role, groups and scopes in the body as "principal". A 
 body is not a verified token, so the worker never takes more from it than the session
 already had: the role is the less privileged of the two, groups and scopes the
 intersection. A principal naming another user is dead-lettered. A body without one
-keeps the session's stored access, unless require_principal is set.
+keeps the session's stored access, unless require_principal is set (the worker sets it).
+
+Only the text is masked at enqueue. Ids are left alone: an id that happens to look like a
+card number would otherwise be rewritten, and the caller would wait for an answer filed
+under a different id.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import random
@@ -40,7 +45,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .pii import mask_value
+from .pii import mask_pii
 from .runtime import Worker
 from .store import LeaseHeld, SessionExpired, StaleWrite
 from .tenancy import TenantViolation, tenant_scope
@@ -56,6 +61,19 @@ class Message:
     visible_at: float = 0.0
 
 
+def queued(body: dict) -> dict:
+    """The body as it goes on the queue: card data in the text masked, everything else as sent."""
+    return {**body, "text": mask_pii(str(body.get("text", "")))[0]}
+
+
+def dedup_id(body: dict) -> str:
+    """SQS drops a repeat of this id for five minutes, across the whole queue. It covers the
+    tenant and session as well as the message id, so one tenant sending guessable ids cannot
+    make another tenant's messages disappear."""
+    key = f"{body['tenant_id']}|{body['session_id']}|{body['msg_id']}"
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 class InMemoryQueue:
     """Same semantics as SQS (visibility timeout, receive count, DLQ), for tests and local runs."""
 
@@ -65,7 +83,7 @@ class InMemoryQueue:
         self.visibility_s, self.clock = visibility_s, clock
 
     def send(self, body: dict) -> None:
-        self.items.append(Message(mask_value(body), handle=str(len(self.items))))
+        self.items.append(Message(queued(body), handle=str(len(self.items))))
 
     def receive(self, max_messages: int = 10) -> list[Message]:
         now = self.clock()
@@ -101,8 +119,8 @@ class SqsQueue:
     def send(self, body: dict) -> None:
         # FIFO queue keyed by session keeps one session's turns in order.
         # Masked at enqueue: the queue never holds card data, even for the seconds before a worker.
-        self.sqs.send_message(QueueUrl=self.url, MessageBody=json.dumps(mask_value(body)),
-                              MessageGroupId=body["session_id"], MessageDeduplicationId=body["msg_id"])
+        self.sqs.send_message(QueueUrl=self.url, MessageBody=json.dumps(queued(body)),
+                              MessageGroupId=body["session_id"], MessageDeduplicationId=dedup_id(body))
 
     def receive(self, max_messages: int = 10) -> list[Message]:
         r = self.sqs.receive_message(QueueUrl=self.url, MaxNumberOfMessages=max_messages, WaitTimeSeconds=20,
@@ -123,7 +141,7 @@ class SqsQueue:
         fifo = {"MessageGroupId": m.body.get("session_id", "dlq"),
                 "MessageDeduplicationId": f"dlq-{m.body.get('msg_id', m.handle)[:120]}"} \
             if self.dlq_url.endswith(".fifo") else {}
-        body = json.dumps({**mask_value(m.body), "dlq_reason": reason})
+        body = json.dumps({**queued(m.body), "dlq_reason": reason})
         self.sqs.send_message(QueueUrl=self.dlq_url, MessageBody=body, **fifo)
         self.ack(m)
 
@@ -197,6 +215,7 @@ class QueueConsumer:
         try:
             with tenant_scope(str(b.get("tenant_id") or "")):   # data access only for the message's tenant
                 if self.worker.store.tenant_of(b["session_id"]) != b["tenant_id"]:
+                    log.warning("queue message refused: tenant mismatch for session %s", b.get("session_id"))
                     self.source.dead_letter(m, "tenant mismatch")  # forged or corrupted message: never process
                     self.stats.dead_lettered += 1
                     return
@@ -211,6 +230,7 @@ class QueueConsumer:
                 r = self.worker.handle(b["session_id"], b["msg_id"], b["text"],   # handle() masks card data
                                        principal=principal)
         except PrincipalMismatch:
+            log.warning("queue message refused: principal is not the owner of session %s", b.get("session_id"))
             self.source.dead_letter(m, "principal mismatch")
             self.stats.dead_lettered += 1
             return

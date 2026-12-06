@@ -83,7 +83,8 @@ class ChatService:
         if not text or len(text) > MAX_TEXT:
             raise BadRequest(f"text must be 1-{MAX_TEXT} characters")
         text, inbound = dlp.scan(text)
-        result, outbound = dlp.scan(self.dispatch.run(p.tenant_id, session_id, msg_id, text))
+        who = {"subject": p.subject, "role": p.role, "groups": list(p.groups), "scopes": list(p.scopes) or None}
+        result, outbound = dlp.scan(self.dispatch.run(p.tenant_id, session_id, msg_id, text, principal=who))
         self._audit_dlp(p, session_id, msg_id, inbound, outbound)
         if inbound.found:
             result["dlp"] = sorted(inbound.found)   # the client can tell the user not to send card data
@@ -97,6 +98,8 @@ class ChatService:
             if not MSG_ID.match(msg_id or ""):
                 raise BadRequest("msg_id must be 8-64 chars of [A-Za-z0-9_-]")
             self.worker.cancel(session_id, msg_id, by=p.subject)
+        auditlog.write(self.audit_path, "control", {"actor": p.subject, "actor_tenant": p.tenant_id, "op": "cancel",
+                                                    "session_id": session_id, "msg_id": msg_id})
         return {"cancelled": msg_id}
 
     def _audit_dlp(self, p: Principal, session_id: str, msg_id: str, inbound: dlp.DlpReport,
@@ -118,20 +121,32 @@ class ChatService:
 
     # ------------------------------------------------------------------ token revocation (admin)
 
-    def revoke(self, token: str, *, jti: str = "", expires_at: float = 0, subject: str = "") -> dict:
-        p = self.principal(token)
+    def revoke(self, token: str, *, jti: str = "", expires_at: float = 0, subject: str = "",
+               tenant_id: str = "") -> dict:
+        """Revoke one token (jti) or every token of a user. A user is named within a tenant:
+        the caller's own, or `tenant_id` for an operator admin."""
+        p = self._limited(token)
         self.authz.can_revoke(p)
         if self.revocations is None:
             raise BadRequest("revocation is not configured")
-        if jti:
-            self.revocations.revoke_token(jti, expires_at)
-        if subject:
-            self.revocations.revoke_subject(subject)
         if not jti and not subject:
             raise BadRequest("give jti or subject")
-        auditlog.write(self.audit_path, "control", {"actor": p.subject, "op": "revoke", "jti": jti,
-                                                    "subject": subject})
-        return {"revoked": {"jti": jti, "subject": subject}}
+        if subject and not tenant_id:
+            # Never guess the tenant: defaulting to the caller's would report success while
+            # revoking a different person, or nobody.
+            raise BadRequest("give tenant_id with subject")
+        tenant = tenant_id
+        if subject:
+            self.authz.can_revoke(p, tenant)
+        until = self.revocations.revoke_token(jti, expires_at) if jti else None
+        if subject:
+            self.revocations.revoke_subject(subject, tenant)
+        auditlog.write(self.audit_path, "control", {"actor": p.subject, "actor_tenant": p.tenant_id, "op": "revoke",
+                                                    "jti": jti, "subject": subject,
+                                                    "tenant_id": tenant if subject else ""})
+        # `until` tells the operator the revocation really is in force, and for how long
+        return {"revoked": {"jti": jti, "subject": subject, **({"tenant_id": tenant} if subject else {}),
+                            **({"until": until} if until else {})}}
 
     def _own(self, p: Principal, session_id: str) -> dict:
         try:

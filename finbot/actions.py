@@ -141,5 +141,6 @@ class TicketIntake:
                                f"allowed only: {', '.join(g.get('retry_only_if', [])) or 'none'}")
         ticket, created = open_ticket(self.store, tenant_id=session.tenant_id, session_id=session.session_id,
                                       role=session.role, kind=req.kind, txn_id=req.txn_id,
-                                      text=req.text, facts=facts, policy_note=policy_note)
+                                      text=req.text, facts=facts, policy_note=policy_note,
+                                      requested_by=session.subject)
         return TicketOutcome(ticket, created, policy_note, tool_log)

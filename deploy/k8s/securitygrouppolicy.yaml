@@ -23,3 +23,17 @@ spec:
     matchLabels: {app: finbot-worker}   # stable and canary
   securityGroups:
     groupIds: [REPLACE_ME]        # infra/cdk output WorkerPodSecurityGroup
+---
+# The scheduled jobs (ingestion, reconciliation) get the worker's group as well: without a policy
+# a pod falls back to the node's security group, which is wider than any pod needs.
+apiVersion: vpcresources.k8s.aws/v1beta1
+kind: SecurityGroupPolicy
+metadata:
+  name: finbot-jobs
+  namespace: finbot
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [finbot-ingest, finbot-reconcile]}
+  securityGroups:
+    groupIds: [REPLACE_ME]        # infra/cdk output WorkerPodSecurityGroup
