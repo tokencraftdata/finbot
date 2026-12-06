@@ -263,7 +263,8 @@ class ContradictorySelection(unittest.TestCase):
         events = [message("Card payment to Willow Repairs"), {"type": "confirm", "record_id": self.transfer}]
         for resolved in (False, True):
             if resolved:
-                events.append({"type": "resolve_selection", "record_id": self.transfer, "choice": "use_record", "conflict_id": 1})
+                events.append({"type": "resolve_selection", "record_id": self.transfer, "choice": "use_record",
+                        "conflict_id": 1})
             wire = json.dumps({"events": events}).encode()
             statuses = []
             env = {"REQUEST_METHOD": "POST", "PATH_INFO": "/api/conversation", "HTTP_HOST": "127.0.0.1:8765",

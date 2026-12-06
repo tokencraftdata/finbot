@@ -11,10 +11,10 @@ import re
 
 from .missing_information import states_absent, value_for_field
 
-REFUND = re.compile(r"\b(?:refund\w*|reimburse\w*|money back|return(?:ed)?(?:\s+(?:show|clear|appear|from|on|to|in|of|a purchase)))\b", re.I)
-PENDING = re.compile(r"\b(?:pending|processing|stuck|not (?:yet )?(?:cleared|complete|completed|processed|go(?:ne)? through)|"
+REFUND = re.compile(r"\b(?:refund\w*|reimburse\w*|money back|return(?:ed)?(?:\s+(?:show|clear|appear|from|on|to|in|of|a purchase)))\b", re.I)  # noqa: E501
+PENDING = re.compile(r"\b(?:pending|processing|stuck|not (?:yet )?(?:cleared|complete|completed|processed|go(?:ne)? through)|"  # noqa: E501
                      r"(?:hasn['’]t|has not|didn['’]t|did not)\s+(?:(?:it|this|that|the payment|my payment)\s+)?"
-                     r"(?:cleared|clear|gone through|go through|completed)|still[^.?!]{0,25}(?:clear\w*|through)|taking[^.?!]{0,20}long)\b", re.I)
+                     r"(?:cleared|clear|gone through|go through|completed)|still[^.?!]{0,25}(?:clear\w*|through)|taking[^.?!]{0,20}long)\b", re.I)  # noqa: E501
 TIMING = re.compile(r"\b(?:when|how long|how many days|how much time|time frame|timeframe|date|eta)\b", re.I)
 WHY = re.compile(r"\b(?:why|how come|reason|cause|explain|what(?:'s| is) (?:wrong|happening|going on))\b", re.I)
 DECLINE = re.compile(r"\b(?:declin\w*|fail\w*|reject\w*|refus\w*|bounc\w*)\b", re.I)
@@ -138,7 +138,7 @@ def status_claims(text: str):
     """
     from .missing_information import clauses
     status = "|".join(sorted(STATES | set(ALIASES), key=len, reverse=True))
-    about = r"(?:\s+(?:for|on|of)\s+(?:(?:the|this|your|my)\s+)?(?:transaction|payment|transfer)(?:\s+(?:txn|xfer)_[A-Za-z0-9]+)?)?"
+    about = r"(?:\s+(?:for|on|of)\s+(?:(?:the|this|your|my)\s+)?(?:transaction|payment|transfer)(?:\s+(?:txn|xfer)_[A-Za-z0-9]+)?)?"  # noqa: E501
     pattern = re.compile(rf"\b(?P<subject>refund|settlement|payment)\b(?:\s+status)?"
                          rf"{about}\s*"
                          rf"(?:(?:is|was|remains|has status)\s+|:\s*)"
@@ -147,7 +147,8 @@ def status_claims(text: str):
         if clause.endswith("?"):
             continue
         for match in pattern.finditer(clause):
-            yield match.group("subject").lower() + "_status", _normal(match.group("status")), bool(match.group("negative")), match.group(0)
+            yield (match.group("subject").lower() + "_status", _normal(match.group("status")),
+                   bool(match.group("negative")), match.group(0))
 
 
 def covered(answer: str, field: str, data: dict) -> bool:
@@ -186,11 +187,8 @@ def supplement(question: str, data: dict, answer: str = "") -> str:
         if value is None:
             lines.append(f"The record does not show a {LABELS[field]}." if not field.startswith("expected") else
                          f"The record does not show an {LABELS[field]}.")
-        elif field.endswith("status") and _normal(value) in STATES:
-            lines.append(f"{LABELS[field].capitalize()}: {value}.")
-        elif field.endswith("date"):
-            lines.append(f"{LABELS[field].capitalize()}: {value}.")
-        elif isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9 ,'\-]{0,199}", value):
+        elif field.endswith("status") and _normal(value) in STATES or field.endswith("date") or isinstance(value,
+                str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9 ,'\-]{0,199}", value):
             lines.append(f"{LABELS[field].capitalize()}: {value}.")
     return " ".join(lines)
 

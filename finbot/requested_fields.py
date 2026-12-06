@@ -24,8 +24,8 @@ import re
 from .binding import segments
 from .financial_roles import _field, _normalized, claims
 from .guardrails import AMOUNT, BLOCKED_OUTPUT_MSG, MONEY, GuardResult
-from .provenance import trusted_log
 from .missing_information import states_absent, value_for_field
+from .provenance import trusted_log
 
 # Ordered: the label used in reasons, the trigger phrasings, and the words a "not recorded"
 # statement must name. Triggers look for an explicit request, not a passing mention.
@@ -64,16 +64,16 @@ LABELS = {"refund_amount": "a refund amount", "expected_settlement_date": "an ex
 def requested_roles(question: str) -> tuple[str, ...]:
     """Fields the question explicitly asks about, in a fixed order (possibly none)."""
     q = question.casefold().replace("’", "'")
-    from .support_coverage import REFUND, PENDING, WHY, DECLINE, ambiguous_return, timing_requests
+    from .support_coverage import DECLINE, PENDING, REFUND, WHY, ambiguous_return, timing_requests
     roles = [role for role, (trigger, _) in ROLES.items() if re.search(trigger, q)]
     resolution_time, process_time = timing_requests(q)
     if resolution_time and not process_time:
         roles = [role for role in roles if role != "expected_settlement_date"]
     if (REFUND.search(q) or ambiguous_return(q)) and not re.search(r"\bsettle\w*\b", q):
         roles = [role for role in roles if "settlement" not in role]
-    elif PENDING.search(q) and process_time and "actual_settlement_date" not in roles:
-        if "expected_settlement_date" not in roles:
-            roles.append("expected_settlement_date")
+    elif (PENDING.search(q) and process_time and "actual_settlement_date" not in roles
+          and "expected_settlement_date" not in roles):
+        roles.append("expected_settlement_date")
     if WHY.search(q) and DECLINE.search(q) and "decline_reason" not in roles:
         roles.append("decline_reason")
     return tuple(roles)
@@ -94,7 +94,8 @@ def _covered(text: str, role: str, data: dict) -> bool:
         stated = set(AMOUNT.findall(text)) | {m[0] or m[1] for m in MONEY.findall(text)}
         return any(v.replace(",", "") == amount for v in stated)
     if role == "decline_reason":
-        code, message = str(data.get("decline_code") or data.get("error") or ""), str(data.get("processor_response") or "")
+        code = str(data.get("decline_code") or data.get("error") or "")
+        message = str(data.get("processor_response") or "")
         return bool(code and re.search(rf"\b{re.escape(code)}\b", text)) or bool(
             message and message.casefold() in text.casefold())
     if any(r == role for r, _, _ in claims(text)):
@@ -189,7 +190,8 @@ class RequestedInformationVerifier:
                            reasons, checks)
 
 
-def complete_record_answer(tool_log: list[dict], focus: str | None, roles: tuple[str, ...], question: str = "") -> str | None:
+def complete_record_answer(tool_log: list[dict], focus: str | None, roles: tuple[str, ...],
+        question: str = "") -> str | None:
     """The record-built fallback plus explicit statements for requested fields it lacks."""
     from .recordanswer import record_answer
     built = record_answer(tool_log, focus)
@@ -199,8 +201,8 @@ def complete_record_answer(tool_log: list[dict], focus: str | None, roles: tuple
              and (focus is None or c["input"].get("txn_id") == focus)]
     if not calls:
         return built
-    from .support_coverage import supplement
     from .provenance import trusted_view
+    from .support_coverage import supplement
     data = trusted_view(calls[-1]["result"]["data"])
     extra = missing_statements(data, roles)
     completed = f"{built} {extra}" if extra else built

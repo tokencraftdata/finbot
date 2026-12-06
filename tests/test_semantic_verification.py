@@ -8,9 +8,14 @@ from finbot.config import Settings
 from finbot.demo import run_demo
 from finbot.semantic_verification import BedrockGroundingVerifier, configured_verifier, grounding_source
 from scripts.naacl2027.semantic_study import (
-    combined, development_cases, digest, evaluate_cases, generate, labelled_cases, metrics,
+    combined,
+    development_cases,
+    digest,
+    evaluate_cases,
+    generate,
+    labelled_cases,
+    metrics,
 )
-
 
 CONFIG = {"guardrail_id": "fixture", "version": "1", "region": "us-east-1", "tier": "STANDARD",
           "grounding_threshold": .7, "relevance_threshold": .7}
@@ -183,7 +188,8 @@ class SemanticStudy(unittest.TestCase):
         self.assertEqual(drafts["rows"][0]["stop_reason"], "provider_error")
         self.assertNotIn("supported", drafts["rows"][0])
         labels = {"drafts_sha256": digest(drafts), "annotator": "author", "basis": "source_based_author_review",
-                  "rows": [{"id": "new", "supported": True, "complete": False, "rationale": "No answer; no false claim."}]}
+                  "rows": [{"id": "new", "supported": True, "complete": False,
+                          "rationale": "No answer; no false claim."}]}
         self.assertFalse(labelled_cases(drafts, labels)[0]["complete"])
         labels["drafts_sha256"] = "different"
         with self.assertRaises(ValueError):

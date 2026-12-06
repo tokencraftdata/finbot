@@ -21,8 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from finbot.config import Settings  # noqa: E402
 from finbot.comparison import ComparisonCoverageVerifier  # noqa: E402
+from finbot.config import Settings  # noqa: E402
 from finbot.demo import DemoModel, run_demo  # noqa: E402
 from finbot.guardrails import LocalGuardrail  # noqa: E402
 from finbot.knowledge import Index  # noqa: E402

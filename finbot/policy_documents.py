@@ -18,8 +18,8 @@ from collections.abc import Callable
 from datetime import date
 
 from .guardrails import BLOCKED_OUTPUT_MSG, URL, GuardResult
-from .provenance import trusted_log
 from .policy_relevance import passage_codes, policy_codes
+from .provenance import trusted_log
 from .resilience import ServiceUnavailable
 
 MODES = frozenset({"off", "extractive", "model", "strict", "hybrid"})
@@ -152,7 +152,7 @@ def policy_passage_answer(tool_log: list[dict], question: str = "") -> str | Non
     requested = policy_codes(question)
     if requested:
         # Rank within each requested code, never let a high-scoring wrong code win.
-        chosen = []
+        chosen: list = []
         for code in sorted(requested):
             eligible = [h for h in hits if code in passage_codes(h)]
             if not eligible:

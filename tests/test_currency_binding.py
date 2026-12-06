@@ -41,7 +41,8 @@ class CurrencyBinding(unittest.TestCase):
     def test_structured_settlement_currency_is_not_treated_as_a_swap(self):
         log = copy.deepcopy(evidence())
         log[0]["result"]["data"]["settlement_currency"] = "GBP"
-        self.assertEqual(binding_check("txn_CURR0001 was approved for 210.00 EUR. Settlement currency is GBP.", log), [])
+        self.assertEqual(binding_check("txn_CURR0001 was approved for 210.00 EUR. Settlement currency is GBP.", log),
+                [])
 
     def test_real_workflow_repairs_currency_swap_before_release(self):
         original = FakeLLM._answer
@@ -50,7 +51,8 @@ class CurrencyBinding(unittest.TestCase):
             response = original(model, results)
             calls.append(1)
             if len(calls) == 1:
-                response.content[0].text = response.content[0].text.replace("EUR", "__SWAP__").replace("GBP", "EUR").replace("__SWAP__", "GBP")
+                response.content[0].text = response.content[0].text.replace("EUR", "__SWAP__").replace("GBP",
+                        "EUR").replace("__SWAP__", "GBP")
             return response
         records = [{**c["result"]["data"], "tenant_id": "m_100"} for c in evidence()]
         with patch.object(FakeLLM, "_answer", swap):

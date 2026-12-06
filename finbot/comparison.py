@@ -26,7 +26,7 @@ class ComparisonCoverageVerifier:
     name = "comparison_coverage"
 
     def __init__(self, question: str):
-        fields = []
+        fields: list = []
         if re.search(r"\bamounts?\b", question, re.I):
             fields.extend(("amount", "currency"))
         elif re.search(r"\bcurrenc(?:y|ies)\b", question, re.I):

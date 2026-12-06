@@ -63,7 +63,7 @@ def price(value):
 
 
 def public_endpoint():
-    with urllib.request.urlopen(f"{BASE}/models/{MODEL}/endpoints", timeout=25) as response:
+    with urllib.request.urlopen(f"{BASE}/models/{MODEL}/endpoints", timeout=25) as response:  # noqa: S310  # nosec B310 - fixed https URL
         data = json.load(response)
     matches = [e for e in data["data"]["endpoints"] if e["tag"] == ENDPOINT]
     if len(matches) != 1:

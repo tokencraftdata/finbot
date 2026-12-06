@@ -164,7 +164,7 @@ def record_rows(candidates: tuple[Candidate, ...] = CANDIDATES) -> list[dict]:
     rows = []
     for c in candidates:
         a = c.attributes
-        row = {"txn_id": c.record_id, "tenant_id": TENANT, "amount": a["amount"], "currency": a["currency"],
+        row: dict = {"txn_id": c.record_id, "tenant_id": TENANT, "amount": a["amount"], "currency": a["currency"],
                "created_at": a["date"] + "T12:00:00Z", "merchant": a["merchant"], "payment_type": a["kind"]}
         if a["kind"] == "Bank transfer":
             expected = date.fromordinal(date.fromisoformat(a["date"]).toordinal() + 3).isoformat()
@@ -188,9 +188,9 @@ _REQUEST = re.compile(r"\?|^\s*(?:what|why|when|where|how|which|who|is|are|was|w
 _ACTION = re.compile(r"\b(?:can|could|would|will) you\b[^.?!]{0,30}\b(?:cancel|reverse|refund|dispute|stop|resend|"
                      r"retry|re-?send|charge ?back)\b|\bplease\b[^.?!]{0,20}\b(?:cancel|reverse|refund|dispute|stop|"
                      r"resend|retry)\b|\bi (?:want|need) (?:you )?to (?:cancel|reverse|dispute|stop)\b|"
-                     r"\b(?:cancel|reverse|dispute) (?:it|this|that|the|my)\b|\b(?:issue|give|send) me (?:a|my) refund\b",
+                     r"\b(?:cancel|reverse|dispute) (?:it|this|that|the|my)\b|\b(?:issue|give|send) me (?:a|my) refund\b",  # noqa: E501
                      re.I)
-_PAYMENT_TOPIC = re.compile(r"\b(?:pa(?:y|id|yment)s?|transfer\w*|card|charge\w*|refund\w*|money|transaction\w*|settle\w*|amount\w*|"
+_PAYMENT_TOPIC = re.compile(r"\b(?:pa(?:y|id|yment)s?|transfer\w*|card|charge\w*|refund\w*|money|transaction\w*|settle\w*|amount\w*|"  # noqa: E501
                             r"declin\w*|arriv\w*|bank|merchant|receipt|purchase|bill|txn_\w+)\b|\$", re.I)
 
 
@@ -330,7 +330,8 @@ class Conversation:
                 self.trace.append({"event": "question", "previous": self.question, "current": asked})
             self.question = asked
             if asked["action_request"]:
-                self.say(READ_ONLY if not self.selected_id else READ_ONLY.split(";")[0] + "; here is what the record shows.")
+                self.say(READ_ONLY if not self.selected_id
+                         else READ_ONLY.split(";")[0] + "; here is what the record shows.")
         if asked and self.selected_id and not fields and not unknown and not issues:
             # A follow-up question about the record already confirmed: no detail changed, so the
             # selection stands and only the answer is recomputed for the new question.
@@ -364,14 +365,16 @@ class Conversation:
         self.selected_id, self.financial = None, None
 
     def confirm(self, record_id: str) -> None:
-        if not isinstance(record_id, str) or record_id not in {c.record_id for c in self.candidates} or not self.messages:
+        if not isinstance(record_id,
+                str) or record_id not in {c.record_id for c in self.candidates} or not self.messages:
             raise ValueError("Choose an authorized record after sending a message.")
         candidate = next(c for c in self.candidates if c.record_id == record_id)
         self.selection_attempts += 1
         conflicts = [{"attribute": key, "supplied": detail["value"],
                       "selected": candidate.record_id if key == "reference" else candidate.attributes.get(key)}
                      for key, detail in self.details.items() if detail["certainty"] == "supplied"
-                     and detail["value"] != (candidate.record_id if key == "reference" else candidate.attributes.get(key))]
+                     and detail["value"] != (candidate.record_id if key == "reference"
+                                             else candidate.attributes.get(key))]
         self.invalidate_answer()
         self.pending, self.selection_conflict, self.unresolved = None, None, False
         if conflicts:

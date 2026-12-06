@@ -102,7 +102,14 @@ class ToolBox:
         return retry_call(fn, attempts=3, base_s=0.2, breaker=self.breakers[backend], sleep=self.sleep)
 
     # ---- schemas (strict: the model cannot add extra fields such as tenant_id)
-    def schemas(self) -> list[dict]:
+    def schemas(self, session: Session | None = None) -> list[dict]:
+        """Every tool, or with a session only the tools its role and scopes allow. The model is
+        shown the second: a tool it may not use is not described to it, so it cannot be talked
+        into trying, and what it is told exists depends on who is asking."""
+        if session is not None:
+            from .agent_identity import allows, effective_scopes, scope_for_tool
+            have = effective_scopes(session.role, session.scopes)
+            return [s for s in self.schemas() if allows(have, scope_for_tool(s["name"]) or "")]
         kb = {
             "name": "search_knowledge_base",
             "description": ("Search internal documentation (product rules, codes, fees, limits, runbooks). Use "

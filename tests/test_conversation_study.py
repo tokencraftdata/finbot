@@ -6,8 +6,19 @@ from unittest.mock import patch
 
 from finbot.llm import FakeLLM
 from scripts.naacl2027.conversation_study import (
-    SETTINGS, build_cases, freeze, normalized, probe_checks, read, review_form, run_arm,
-    run_study, score, validate_cases, verify, write_new,
+    SETTINGS,
+    build_cases,
+    freeze,
+    normalized,
+    probe_checks,
+    read,
+    review_form,
+    run_arm,
+    run_study,
+    score,
+    validate_cases,
+    verify,
+    write_new,
 )
 
 

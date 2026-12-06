@@ -21,8 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.naacl2027.fresh_llm_study import (CONFIGS, OUT, cases, chain_for, read, sha,  # noqa: E402
-                                               verify_freeze, write_new)
+from scripts.naacl2027.fresh_llm_study import CONFIGS, OUT, cases, chain_for, read, sha, verify_freeze, write_new  # noqa: E402
 
 
 def check(attempt: int, pause: float) -> None:

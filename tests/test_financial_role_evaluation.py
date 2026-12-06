@@ -27,7 +27,7 @@ class FinancialRoleDiagnostics(unittest.TestCase):
         self.assertEqual({k: v for k, v in actual.items() if k not in {"sources", "workflows"}},
                          {k: v for k, v in saved.items() if k not in {"sources", "workflows"}})
         self.assertEqual(len(actual["workflows"]), len(saved["workflows"]))
-        for current, old in zip(actual["workflows"], saved["workflows"]):
+        for current, old in zip(actual["workflows"], saved["workflows"], strict=True):
             self.assertEqual(current["fault"], old["fault"])
             self.assertEqual(current["result"]["outcome"], old["result"]["outcome"])
             self.assertEqual(current["result"]["final"]["answer"],

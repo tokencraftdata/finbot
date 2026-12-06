@@ -35,14 +35,17 @@ class PolicyContext(unittest.TestCase):
 
     def test_other_hits_need_not_be_quoted_but_duplicate_sentence_context_is_preserved(self):
         evidence = log()
-        evidence[0]["result"]["data"].append({"text": "Call support for help.", "source_url": "https://example.com/help"})
+        evidence[0]["result"]["data"].append({"text": "Call support for help.",
+                "source_url": "https://example.com/help"})
         self.assertEqual(self.checker.check(f"{RULE} {EXCEPTION} (source: {URL})", evidence, None).action, "allow")
         # Same sentence can be supported by a different, complete source passage.
         evidence[0]["result"]["data"].append({"text": RULE, "source_url": "https://example.com/rule"})
-        self.assertEqual(self.checker.check(f"{RULE} (source: https://example.com/rule)", evidence, None).action, "allow")
+        self.assertEqual(self.checker.check(f"{RULE} (source: https://example.com/rule)", evidence, None).action,
+                "allow")
 
     def test_absent_evidence_allows_explicit_abstention_and_paraphrases_stay_restricted(self):
-        self.assertEqual(self.checker.check("I couldn't verify that from the retrieved policy documents.", log(), None).action, "allow")
+        self.assertEqual(self.checker.check("I couldn't verify that from the retrieved policy documents.", log(),
+                None).action, "allow")
         self.assertEqual(self.checker.check(f"Only credit cards qualify. (source: {URL})", log(), None).action, "block")
 
     def test_real_workflow_repairs_or_refuses_missing_exception(self):

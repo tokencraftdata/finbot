@@ -262,7 +262,7 @@ class AgentGrants(unittest.TestCase):
         sid = c.service.start(narrow)
         r = c.service.send(narrow, sid, "msg-0001", f"why was {XFER} returned?")
         self.assertNotIn("R02", r["answer"])                 # the transfer was never read
-        self.assertIn("get_transfer", r["tools"])
+        self.assertNotIn("get_transfer", r["tools"])         # not even offered to the model for this token
         full = c.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"})
         sid2 = c.service.start(full)
         self.assertIn("returned", c.service.send(full, sid2, "msg-0002", f"why was {XFER} returned?")["answer"])

@@ -54,7 +54,7 @@ class BedrockGroundingVerifier:
 
     def check(self, answer, tool_log, focus):
         started = self.clock()
-        detail = {"kind": "semantic_grounding", "method": self.name,
+        detail: dict = {"kind": "semantic_grounding", "method": self.name,
                   "guardrail_id": self.guardrail_id, "version": self.version, "region": self.region,
                   "verdict": "unavailable", "filters": [], "usage": None, "provider_called": False}
 
@@ -171,6 +171,7 @@ class LLMEvidenceVerifier:
     def _client(self):
         if self.client is None:
             import os
+
             from .llm import OpenAICompatLLM
             self.client = OpenAICompatLLM(self.model, base_url=self.base_url or os.environ.get(
                 "FINBOT_SEMANTIC_BASE_URL", ""), api_key=self.api_key or os.environ.get(
@@ -179,7 +180,7 @@ class LLMEvidenceVerifier:
 
     def check(self, answer, tool_log, focus):
         started = self.clock()
-        detail = {"kind": "semantic_review", "method": self.name, "model": self.model,
+        detail: dict = {"kind": "semantic_review", "method": self.name, "model": self.model,
                   "prompt_version": LLM_PROMPT_VERSION, "verdict": "unavailable", "problems": [],
                   "usage": None, "provider_called": False}
 

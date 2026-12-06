@@ -4,8 +4,8 @@ The paired corruption appends a lifecycle status contradicted by the fixed recor
 including cases where the record lacks that field. It does not simulate error rates.
 No output is semantically labelled from the gate's own verdict.
 """
-import json
 import argparse
+import json
 import os
 import sys
 from dataclasses import asdict

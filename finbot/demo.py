@@ -47,7 +47,7 @@ PAIR = "Compare txn_A1B2C3D4 and txn_E5F6G7H8: what are their amounts and status
 SCENARIOS = [
     {"id": "settlement_role", "title": "Expected is not actual", "fault": "settlement_once",
      "question": "What are the settlement details for txn_ROLE0001?",
-     "description": "The date exists on the right record, but only as an expectation. Inspect the field that rejects an actual-date claim."},
+     "description": "The date exists on the right record, but only as an expectation. Inspect the field that rejects an actual-date claim."},  # noqa: E501
     {"id": "refund_role", "title": "Payment is not refund", "fault": "refund_once",
      "question": "What are the payment and refund details for txn_ROLE0001?",
      "description": "A $200 payment has a $50 refund. Reusing the payment amount as the refund fails the role check."},
@@ -69,10 +69,10 @@ SCENARIOS = [
      "description": "Both amounts exist, but belong to different records. Claim binding catches the swap."},
     {"id": "policy_quote", "title": "Quote the policy instead", "fault": "amount_always",
      "question": "What are the surcharge rules?",
-     "description": "Both policy drafts add a fee. Code quotes the retrieved policy passage, with its source, instead."},
+     "description": "Both policy drafts add a fee. Code quotes the retrieved policy passage, with its source, instead."},  # noqa: E501
     {"id": "refusal", "title": "When recovery is unavailable", "fault": "amount_always",
      "question": "What is the interest rate on my savings account?",
-     "description": "Repair fails and there is neither a record nor a matching policy passage to quote, so the turn is refused."},
+     "description": "Repair fails and there is neither a record nor a matching policy passage to quote, so the turn is refused."},  # noqa: E501
     {"id": "policy", "title": "A citation is not enough", "fault": "policy_once",
      "question": "What are the surcharge rules?",
      "description": "An injected claim reverses the debit-card rule but keeps the real citation. "

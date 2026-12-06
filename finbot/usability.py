@@ -48,7 +48,8 @@ def validate_export(entry: dict, *, allow_rehearsal: bool = False) -> dict:
     if type(effort) is not int or not 1 <= effort <= 7:
         raise ValueError("Effort must be an integer from 1 (very low) to 7 (very high).")
     elapsed = entry.get("elapsed_ms")
-    if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or not 0 < elapsed <= 1_800_000:
+    if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or not math.isfinite(elapsed) \
+            or not 0 < elapsed <= 1_800_000:
         raise ValueError("Invalid elapsed time; interrupted sessions need separate review.")
     timed = entry.get("events")
     if not isinstance(timed, list) or not 2 <= len(timed) <= 12:
@@ -102,7 +103,8 @@ def summarize(exports: list[dict], *, allow_rehearsal: bool = False) -> dict:
             groups.append({"arm": arm, "task": task, "participants": len(group),
                 **{k: sum(r["outcome"] == k for r in group) for k in ("correct", "wrong", "unresolved")},
                 "median_decision_seconds_all": median(r["decision_ms"] for r in group) / 1000,
-                "median_decision_seconds_correct": median(r["decision_ms"] for r in correct) / 1000 if correct else None,
+                "median_decision_seconds_correct": (median(r["decision_ms"] for r in correct) / 1000
+                                                    if correct else None),
                 "mean_effort": mean(r["effort"] for r in group),
                 "mean_questions": mean(r["questions"] for r in group)})
     return {"protocol": PROTOCOL, "mode": rows[0]["mode"], "participants": len(rows), "groups": groups,

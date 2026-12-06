@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 DEFAULT = ROOT / "data/naacl2027/conversation-study-v1"
-SETTINGS = dict(llm_provider="fake", semantic_verification="off", policy_verification="extractive",
+SETTINGS = dict(llm_provider="fake", semantic_verification="off", policy_verification="extractive",  # noqa: C408
                 record_fallback=True, repair_attempts=1, llm_retry_attempts=1, routing="single",
                 model_chain="", domains="payments", cache="none", kb_max_age_days=540,
                 context_window_tokens=131072, context_output_reserve_tokens=600,

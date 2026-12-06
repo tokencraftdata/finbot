@@ -7,7 +7,8 @@ requires-python = ">=3.11"
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-exclude = [".venv"]
+# The video build scripts are one-off media tooling for a paper, not part of the product.
+extend-exclude = [".venv", "docs/papers/*/video/build"]
 
 [tool.ruff.lint]
 # pyflakes, pycodestyle, isort, bugbear, pyupgrade, simplify, comprehensions
@@ -22,9 +23,15 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["E402"]
+# Study scripts are kept as they were when the published numbers were produced. They run
+# fixed local commands (git, python) with no outside input.
+"scripts/naacl2027/*" = ["E402", "E501", "E701", "E702", "E731", "B023", "S603", "S607", "SIM115"]
+"scripts/kdd2027/*" = ["E402", "E501", "E701", "E702", "E731", "B023", "S603", "S607", "SIM115"]
 "infra/*" = ["E402"]   # scripts put the repo on sys.path before importing finbot
 "finbot/orchestrator.py" = ["E501"]   # the system prompt is prose, one rule per line
-"tests/*" = ["E402", "S105", "S106", "S108", "S110", "S310", "S324", "S603"]   # test fixtures: fake secrets, temp paths
+# Test fixtures: fake secrets, temp paths. B023: a helper defined in a loop is called inside that
+# same iteration. SIM117: nested patches read better one per line.
+"tests/*" = ["E402", "S105", "S106", "S108", "S110", "S310", "S324", "S603", "B023", "SIM117"]
 
 [tool.mypy]
 python_version = "3.11"

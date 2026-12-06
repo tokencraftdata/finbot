@@ -221,7 +221,7 @@ tests/test_infra.py          6 tests: ALB TLS and hardening, WAF rules, KMS rota
                             bucket (needs aws-cdk-lib)
 ```
 
-972 tests in all (4 need the production packages from requirements.txt: boto3, pyjwt, opensearch-py, gunicorn).
+976 tests in all (4 need the production packages from requirements.txt: boto3, pyjwt, opensearch-py, gunicorn).
 Releases: [CHANGELOG.md](CHANGELOG.md) and [docs/release.md](docs/release.md).
 
 ## Design

@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from scripts.naacl2027.check_injection import DraftPair, held_injected, held_pairs
+from scripts.naacl2027.check_injection import held_injected, held_pairs
 from scripts.naacl2027.paired_verification import summarize, transition
 
 

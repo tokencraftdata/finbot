@@ -16,7 +16,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from .binding import segments
-from .guardrails import BLOCKED_OUTPUT_MSG, GuardResult, NEGATION
+from .guardrails import BLOCKED_OUTPUT_MSG, NEGATION, GuardResult
 from .provenance import trusted_log
 
 PATHS = {
@@ -47,7 +47,7 @@ _PATTERNS = [
 
 
 def _field(data: dict, path: str):
-    value = data
+    value: object = data
     for key in path.split("."):
         value = value.get(key) if isinstance(value, dict) else None
     return value
@@ -73,7 +73,7 @@ def claims(text: str):
     Negated phrases are outside this affirmative-claim check.
     """
     text = re.sub(r"[*_`]", "", text)
-    occupied = []
+    occupied: list = []
     found = []
     for role, pattern in _PATTERNS:
         for match in pattern.finditer(text):

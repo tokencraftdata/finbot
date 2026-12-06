@@ -26,7 +26,8 @@ class PublicWordingProtocol(unittest.TestCase):
             with patch.object(study, "DATA", path), patch.object(study, "sources", return_value={"finbot/a.py": "new"}):
                 with self.assertRaisesRegex(ValueError, "Frozen runtime"):
                     study.verify()
-            with patch.object(study, "DATA", path), patch.object(study, "sources", return_value={"finbot/a.py": "old", "finbot/b.py": "extra"}):
+            with patch.object(study, "DATA", path), patch.object(study, "sources", return_value={"finbot/a.py": "old",
+                    "finbot/b.py": "extra"}):
                 with self.assertRaisesRegex(ValueError, "Frozen runtime"):
                     study.verify()
 
