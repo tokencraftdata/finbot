@@ -538,7 +538,7 @@ starting point.
 
 | Suite | What it covers | Result (offline) |
 |---|---|---|
-| Unit and integration tests | 1090 tests; includes the review regressions below | all pass where the production packages are installed |
+| Unit and integration tests | 1096 tests; includes the review regressions below | all pass where the production packages are installed |
 | Release gate | `scripts/release_check.py`: every gate with fixed thresholds | see [release.md](release.md) |
 | Permission changes | same-subject reduced scopes, role/group changes, old-reply replay, equivalent token renewal and fresh-session access | `test_layers.SessionPermissions` |
 | Release and retention | overlapping release/commit and renewal, local thread exclusion, real adapter update shape, TTL deletion simulation, fixed session horizon and legacy migration | `test_store_contract`, `test_deployment.ReleaseExclusion` |

@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .agentkit import Agent, AgentSession, Platform, SpecError
+from .agentkit import Agent, AgentSession, Once, Platform, SpecError
 from .crypto import session_tenant
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _str, _token
 from .ratelimit import RateLimited
@@ -75,29 +75,31 @@ class AgentService:
             raise NotFound(name)                       # an agent you may not use is not listed either
         return agent
 
+    def _owned(self, agent: Agent, session_id: str, who: Principal) -> tuple[int, AgentSession | None]:
+        """The stored session if it is live, on this agent and this caller's; else (0, None).
+        Takes no lease."""
+        if not SESSION_ID.match(session_id or "") or session_tenant(session_id) != who.tenant_id:
+            return 0, None
+        try:
+            version, state = self.store.load(session_id)
+            ok = (state.get("kind") == "agentkit" and state.get("agent") == agent.spec.name
+                  and state["caller"]["session_id"] == session_id)
+            session = AgentSession.load(state) if ok else None
+        except (KeyError, TypeError, AttributeError, SessionExpired):
+            return 0, None
+        mine = session is not None and (session.caller.tenant_id, session.caller.subject) == (
+            who.tenant_id, who.subject)
+        return version, session if mine else None
+
     def _open(self, agent: Agent, session_id: str, who: Principal) -> tuple[int, AgentSession]:
         """Claim and load a session for this caller, or NotFound."""
-        if not SESSION_ID.match(session_id or "") or session_tenant(session_id) != who.tenant_id:
-            raise NotFound("session")
-        def owned() -> tuple[int, AgentSession | None]:
-            try:
-                version, state = self.store.load(session_id)
-                ok = (state.get("kind") == "agentkit" and state.get("agent") == agent.spec.name
-                      and state["caller"]["session_id"] == session_id)
-                session = AgentSession.load(state) if ok else None
-            except (KeyError, TypeError, AttributeError, SessionExpired):
-                return 0, None
-            mine = session is not None and (session.caller.tenant_id, session.caller.subject) == (
-                who.tenant_id, who.subject)
-            return version, session if mine else None
-
-        if owned()[1] is None:                         # checked before the lease: a stranger cannot hold it
+        if self._owned(agent, session_id, who)[1] is None:     # before the lease: a stranger cannot hold it
             raise NotFound("session")
         try:
             self.store.claim(session_id, self.worker_id, self.lease_s)      # LeaseHeld -> 409
         except (KeyError, SessionExpired):
             raise NotFound("session") from None
-        version, session = owned()                     # read again under the lease
+        version, session = self._owned(agent, session_id, who)              # read again under the lease
         if session is None:
             self.store.release(session_id, self.worker_id)
             raise NotFound("session")
@@ -115,40 +117,61 @@ class AgentService:
         who = self._who(token)
         return self._create(self._agent(agent_name, who).new_session(who))
 
-    def _once(self, session_id: str, msg_id: str) -> Callable[[str, int, dict, Callable[[], Any]], Any]:
+    def _once(self, agent: Agent, session: AgentSession, msg_id: str) -> Once:
         """Each write tool call of one message runs at most once, across workers and reruns.
 
         A call is journaled before it runs, under its place in the message (the n-th write the
         model asked for). When the message is run again, that place answers from the journal:
         done, not done, or unknown. The handler is not called a second time. If the model asks
         for something else at that place than it did before, the call is refused: a rerun may
-        repeat what the first run did, never add to it."""
+        repeat what the first run did, never add to it. Every answer the journal gives in place
+        of the tool is a security event. The tool's result is not stored, so a replayed call
+        says that it was done, not what it returned."""
+        who, session_id = session.caller, session.caller.session_id
+
         def op(*parts: Any) -> str:
             return hashlib.sha256(json.dumps([session_id, msg_id, *parts], sort_keys=True).encode()).hexdigest()[:48]
 
+        def note(event: str, severity: str, tool: str, reason: str) -> None:
+            self.platform.events.emit(event, severity, tenant=who.tenant_id, session_id=session_id,
+                                      subject=who.subject, resource=tool, decision="replay", reasons=[reason],
+                                      agent=agent.spec.name)
+
         def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
             place, exact = op(tool, n), op(tool, n, args)        # no arguments are stored, only their hash
-            mark = self.store.begin_action(exact, session_id, msg_id, tool, {})      # these arguments, first
+            # `exact` only records which arguments were first asked for at this place. Its status
+            # is "new" (never asked), "failed" (asked later, refused as a different call) or
+            # anything else (the first run's call; a takeover may have marked it unknown).
+            mark = self.store.begin_action(exact, session_id, msg_id, f"{tool}#args", {})
             seen = self.store.begin_action(place, session_id, msg_id, tool, {})
             if seen == "new":
+                if mark == "new":
+                    self.store.finish_action(exact, "succeeded", {})
                 try:
                     env = run()
                 except Exception:
                     self.store.finish_action(place, "unknown", {})
+                    note("write_outcome_unknown", "high", tool, "tool_raised")
                     raise
                 status = env.get("status") if isinstance(env, dict) else None
                 # "refused" is the only status that says the handler changed nothing
                 outcome = {"found": "succeeded", "refused": "failed"}.get(str(status), "unknown")
                 self.store.finish_action(place, outcome, {})
+                if outcome == "unknown":
+                    note("write_outcome_unknown", "high", tool, f"status_{status}"[:40])
                 return env
-            if mark != "pending":                      # not the call the first run made at this place
+            if mark in ("new", "failed"):              # not the call the first run made at this place
                 self.store.finish_action(exact, "failed", {})
+                note("write_not_repeated", "medium", tool, "different_call")
                 return {"status": "refused", "source": "platform", "data": None}
             if seen == "failed":                       # the first run's call changed nothing; nor does this
+                note("write_not_repeated", "low", tool, "not_made")
                 return {"status": "refused", "source": "platform", "data": None}
             if seen == "succeeded":
+                note("write_not_repeated", "low", tool, "already_done")
                 return {"status": "found", "source": tool, "data": {"already_done": True}}
-            return {"status": "error", "source": tool, "data": None}     # started, never finished: nobody knows
+            note("write_not_repeated", "high", tool, "outcome_unknown")     # started, never finished
+            return {"status": "error", "source": tool, "data": None}
         return once
 
     def _exists(self, session_id: str) -> bool:
@@ -183,7 +206,7 @@ class AgentService:
                 return done
             turn = agent.ask(session, text, who,
                              before_step=lambda: self.store.claim(session_id, self.worker_id, self.lease_s),
-                             once=self._once(session_id, msg_id))
+                             once=self._once(agent, session, msg_id))
             meta = {"blocked_by": turn.blocked_by, "reasons": turn.reasons, "agent": agent.spec.name,
                     "tools": turn.tools_called, "steps": turn.steps}
             if turn.blocked_by == "unavailable":       # not committed: the same msg_id can be sent again
@@ -204,22 +227,35 @@ class AgentService:
             raise BadRequest("msg_id must be 8-64 characters of A-Z a-z 0-9 _ -")
         agent = self._agent(agent_name, who)
         target = self._agent(to, who)                  # NotFound if this caller may not use the target
+        # The new session's id follows from the request, so a resend finds the one already made.
+        new_id = f"{who.tenant_id}.{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}/{msg_id}/{target.spec.name}')}"
+        made = {"session_id": new_id, "agent": target.spec.name}
+
+        def resent() -> bool:
+            """True if this hand-off was already made. No lease is taken, so a session that is
+            busy answering can still be named; one that has expired, or is not this caller's,
+            is not found."""
+            if not self._exists(new_id):
+                return False
+            if self._owned(target, new_id, who)[1] is None:
+                raise NotFound("session")
+            return True
+
+        if resent():                                   # nothing is checked or recorded a second time
+            return made
         _, source = self._open(agent, session_id, who)
         try:
+            if resent():                               # made while we waited for the source session
+                return made
             try:
                 new = self.platform.hand_off(source, target.spec.name, who)     # PermissionError -> 403
             except SpecError:
                 raise BadRequest("a request cannot be handed to an agent it has already passed through") from None
-            # The new session's id follows from the request, so a resend finds the one already made.
-            new_id = f"{who.tenant_id}.{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}/{msg_id}/{target.spec.name}')}"
             new.caller = dataclasses.replace(new.caller, session_id=new_id)
-            if not self._exists(new_id):               # one at a time: we hold the source session's lease
-                self._create(new)
-            self._open(target, new_id, who)            # NotFound if it has since expired
-            self.store.release(new_id, self.worker_id)
+            self._create(new)
         finally:
             self.store.release(session_id, self.worker_id)
-        return {"session_id": new_id, "agent": target.spec.name}
+        return made
 
 
 class AgentApp:

@@ -250,11 +250,12 @@ class StoredSessions(ServiceCase):
         again = service().send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
         self.assertEqual((self.data.notes, again["tools"]), ([], [{"name": "add_triage_note", "status": "error"}]))
 
-    def rerun(self, first_call, second_call, handler=None):
+    def rerun(self, first_call, second_call, handler=None, killed=False):
         """One message run twice: the first run makes its call and loses the commit; a second
-        worker runs the message again. Returns the second run's result."""
+        worker runs the message again. Returns the second run's result. `killed`: the first
+        worker's pod dies, so it never releases the session and the second takes over the lease."""
         def service(worker, call):
-            p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+            p = self.replayed = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
             agent = p.register(triage_spec(self.data), Script(call, text("ok")), approver=lambda *a: True)
             if handler:
                 agent.tools["add_triage_note"] = dataclasses.replace(agent.tools["add_triage_note"], handler=handler)
@@ -264,10 +265,49 @@ class StoredSessions(ServiceCase):
         sid = first.start(t, "triage")
         real_commit = self.store.commit_turn
         self.store.commit_turn = lambda *a, **k: (_ for _ in ()).throw(StaleWrite("lost"))
+        real_release = self.store.release
+        if killed:
+            self.store.release = lambda *a, **k: None
         with self.assertRaises(StaleWrite):
             first.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
-        self.store.commit_turn = real_commit
+        self.store.commit_turn, self.store.release = real_commit, real_release
+        if killed:
+            self.clock.t += first.lease_s + 1
+            t = self.token()
         return service("w2", second_call).send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
+
+    def journal_events(self):
+        return [(e["class"], e["severity"], e["reasons"]) for e in self.replayed.events.events
+                if e["class"].startswith("write_")]
+
+    def test_after_a_pod_dies_the_next_worker_says_the_change_was_made_and_does_not_repeat_it(self):
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+        again = self.rerun(note, note, killed=True)
+        self.assertEqual((len(self.data.notes), again["tools"]), (1, [{"name": "add_triage_note", "status": "found"}]))
+        self.assertEqual(self.journal_events(), [("write_not_repeated", "low", ["already_done"])])
+
+    def test_a_change_cut_short_by_a_dying_pod_is_unknown_and_says_so_loudly(self):
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+
+        def dies(caller, args):                    # the pod is gone before the tool answers
+            raise SystemExit("killed")
+        p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+        agent = p.register(triage_spec(self.data), Script(note, text("ok")), approver=lambda *a: True)
+        agent.tools["add_triage_note"] = dataclasses.replace(agent.tools["add_triage_note"], handler=dies)
+        first, t = AgentService(p, self.store, self.verifier, worker_id="w1"), self.token()
+        sid = first.start(t, "triage")
+        real_release, self.store.release = self.store.release, lambda *a, **k: None
+        with self.assertRaises(SystemExit):
+            first.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.store.release = real_release
+        self.clock.t += first.lease_s + 1
+        p2 = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+        p2.register(triage_spec(self.data), Script(note, text("ok")), approver=lambda *a: True)
+        again = AgentService(p2, self.store, self.verifier, worker_id="w2").send(
+            self.token(), "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.assertEqual((self.data.notes, again["tools"]), ([], [{"name": "add_triage_note", "status": "error"}]))
+        self.assertIn(("write_not_repeated", "high", ["outcome_unknown"]),
+                      [(e["class"], e["severity"], e["reasons"]) for e in p2.events.events])
 
     def test_a_change_that_reported_an_error_is_not_made_again(self):
         made = []
@@ -278,6 +318,7 @@ class StoredSessions(ServiceCase):
         note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
         again = self.rerun(note, note, handler=half)
         self.assertEqual((len(made), again["tools"]), (1, [{"name": "add_triage_note", "status": "error"}]))
+        self.assertEqual(self.journal_events(), [("write_not_repeated", "high", ["outcome_unknown"])])
 
     def test_a_rerun_that_asks_for_a_different_change_is_refused(self):
         first = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "true_positive"}))
@@ -285,6 +326,7 @@ class StoredSessions(ServiceCase):
         again = self.rerun(first, other)
         self.assertEqual([n["verdict"] for n in self.data.notes], ["true_positive"])
         self.assertEqual(again["tools"], [{"name": "add_triage_note", "status": "refused"}])
+        self.assertEqual(self.journal_events(), [("write_not_repeated", "medium", ["different_call"])])
 
     def test_a_call_the_tool_refused_is_not_tried_again_by_a_rerun(self):
         asked = []
@@ -309,6 +351,18 @@ class StoredSessions(ServiceCase):
         with self.assertRaises(LeaseHeld):
             agent.ask(session, "mark alr_7H2K9QDM benign", ANA, before_step=lease)
         self.assertEqual((self.data.notes, session.history), ([], []))
+
+    def test_a_hand_off_sent_again_names_a_busy_session_and_records_nothing_new(self):
+        t = self.token()
+        sid = self.service.start(t, "triage")
+        first = self.service.hand_off(t, "triage", sid, "hand-0001", "access_review")
+        recorded = len(self.events.events)
+        self.store.claim(first["session_id"], "w9", 60)               # another worker is answering on it
+        self.store.claim(sid, "w8", 60)                               # and the source is busy too
+        self.assertEqual(self.service.hand_off(t, "triage", sid, "hand-0001", "access_review"), first)
+        self.assertEqual(len(self.events.events), recorded)
+        with self.assertRaises(NotFound):                             # still only for the person it belongs to
+            self.service.hand_off(self.token(sub="oli"), "triage", sid, "hand-0001", "access_review")
 
     def test_a_hand_off_sent_again_after_its_session_expired_is_not_found(self):
         t = self.token()

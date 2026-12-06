@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import unittest
+from unittest import mock
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -188,6 +189,10 @@ class ToolPod(unittest.TestCase):
                 from_env({k: v for k, v in env.items() if k != missing})
         with self.assertRaises(ValueError):
             from_env({**env, "FINBOT_TOOLS": "lookup=sandbox_tools:lookup"})
+        # Started as the pod starts it, the runner turns on INFO logging: each call is an INFO line.
+        with mock.patch.dict(os.environ, env), mock.patch("logging.basicConfig") as configured:
+            from_env()
+        configured.assert_called_once_with(level="INFO")
 
 
 class Client(unittest.TestCase):
@@ -214,7 +219,7 @@ class Manifest(unittest.TestCase):
         self.assertIn("matchExpressions: [{key: app, operator: NotIn, values: [finbot-tool]}]", net)
         self.assertIn("name: default-deny", net)
         self.assertIn("kind: PodDisruptionBudget", pod)
-        self.assertIn("livenessProbe:", pod)
+        self.assertIn("livenessProbe:\n            tcpSocket:", pod)    # a busy pod must not look dead
         # room for every tool process the pod can run at once: workers x threads x the runner's default
         workers, threads = (int(re.search(rf'"--{k}", "(\d+)"', pod).group(1)) for k in ("workers", "threads"))
         limit_mb = int(re.search(r"limits: \{cpu: \"\d+\", memory: (\d+)Mi\}", pod).group(1))

@@ -66,13 +66,18 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - A write tool call in the agent service runs once per message: it is journaled before it runs,
   under its place in the message, so a message that is run again never calls the tool a second
   time, and a rerun that asks for a different change is refused. A lost lease stops the turn
-  before a write, not after. A hand-off takes a `msg_id`; sending it again returns the same
-  session, or 404 once that session has expired.
+  before a write, not after. This holds after a pod dies and another worker takes over. Each
+  answer the journal gives in place of the tool is a security event (`write_not_repeated`,
+  `write_outcome_unknown`). A hand-off takes a `msg_id`; sending it again returns the same
+  session, even while that session is busy, and checks and records nothing a second time; it
+  is 404 once that session has expired.
 - Tool pod (`finbot/tool_runner.py`, `deploy/k8s/tool-runner.yaml`): a tool can run in a pod with
   no cloud role, no token and no egress. The runner checks the caller's grant with the public
   half of the grant key and cannot make one. The shared egress policy now leaves tool pods out.
-  Every call and every refused grant is logged, without arguments. Calls in one pod share its
-  `/tmp`, so tenants that must not share a hostile tool need a Deployment each.
+  Every call and every refused grant is logged, without arguments; the runner turns INFO
+  logging on when the pod starts it. The liveness probe is a TCP check, so a pod that is busy
+  is not restarted. Calls in one pod share its `/tmp`, so tenants that must not share a hostile
+  tool need a Deployment each.
 - `docs/agent-platform-security.md`: the security of the agent platform in one document.
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - Threat model (`docs/threat-model.md`).
@@ -129,6 +134,9 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Old DynamoDB sessions without a fixed expiry, and sessions with pre-tenant ids, need a new
   session. `fbenc1:` values still decrypt.
 - With `FINBOT_DISPATCH=queue`, clients must handle `202 Accepted` and resend the same `msg_id`.
+- Agent service: `POST /v1/agents/<agent>/sessions/<id>/handoff` now requires `msg_id` in its
+  body, next to `to`; a request without it is a 400. Code that passes `once=` to `Agent.ask`
+  receives `(tool, n, args, run)`, where `n` is the write call's place in the turn.
 - Production uses `FINBOT_GRANT_KMS_KEY_ID`, `FINBOT_AUDIT_KMS_KEY_ID` and
   `FINBOT_REQUIRE_KMS_KEYS=1`; remove `FINBOT_GRANT_KEY` and `FINBOT_AUDIT_KEY`. Audit logs written
   before the switch verify with the old key, later ones with `FINBOT_AUDIT_KMS_KEY_ID`.

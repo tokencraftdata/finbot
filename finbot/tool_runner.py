@@ -177,9 +177,12 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
         FINBOT_TOOL_ROOT           folder the tool modules are imported from
         FINBOT_GRANT_PUBLIC_DER    the grant key's public half (base64 DER, from kms get-public-key)
         FINBOT_GRANT_KID           its key id, as the agent's grants name it
+        LOG_LEVEL                  optional, default INFO: each call is one INFO line
 
     There is no shared-secret mode: a pod that could check a grant with a secret could also make one."""
     e = os.environ if env is None else env
+    if env is None:            # the pod's own start: without this the per-call INFO lines are dropped
+        logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     missing = [k for k in ("FINBOT_TOOLS", "FINBOT_TOOL_AGENT", "FINBOT_TOOL_ROOT", "FINBOT_GRANT_PUBLIC_DER",
                            "FINBOT_GRANT_KID") if not e.get(k)]
     if missing:
