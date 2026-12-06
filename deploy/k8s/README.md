@@ -9,12 +9,13 @@ files have not been applied to a live cluster; replace every `ACCOUNT_ID`,
 |---|---|
 | `namespace.yaml` | `finbot` namespace with the restricted Pod Security standard |
 | `serviceaccounts.yaml` | one identity per role (worker, api, ingest), each mapped to its own IAM role |
-| `config.yaml` | non-secret settings; there are no secrets in the cluster |
+| `config.yaml` | non-secret settings and KMS key ids; there are no secrets in the cluster (`FINBOT_REQUIRE_KMS_KEYS=1` enforces it) |
 | `worker.yaml` | queue workers (`python -m finbot.worker_main`), PDB, KEDA scaling on SQS depth |
 | `api.yaml` | the trust boundary: `finbot/http_api.py` under gunicorn |
 | `targetgroupbinding.yaml` | registers API pods with the ALB target group from `infra/cdk` (WAF and TLS are there) |
 | `ingest-cronjob.yaml` | nightly incremental ingestion into the vector index |
 | `networkpolicy.yaml` | default deny; workers take no inbound traffic; egress only to DNS and AWS endpoints |
+| `securitygrouppolicy.yaml` | each pod gets its infra/cdk security group: outbound HTTPS to VPC endpoints only (the subnets have no internet route) |
 
 Prerequisites outside the cluster: the AWS stack in `infra/cdk` (ALB, WAF, KMS
 keys, DynamoDB session table, SQS FIFO queue and dead-letter queue, write-once

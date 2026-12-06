@@ -1,0 +1,25 @@
+# Security groups for pods (VPC CNI, ENABLE_POD_ENI=true): each pod gets the security group
+# infra/cdk created for it, so the AWS network, not only Kubernetes, limits where it can connect.
+# Both groups allow outbound HTTPS only to the VPC endpoints and the S3 / DynamoDB prefix lists;
+# the app subnets have no internet route at all.
+apiVersion: vpcresources.k8s.aws/v1beta1
+kind: SecurityGroupPolicy
+metadata:
+  name: finbot-api
+  namespace: finbot
+spec:
+  podSelector:
+    matchLabels: {app: finbot-api}
+  securityGroups:
+    groupIds: [REPLACE_ME]        # infra/cdk output ApiPodSecurityGroup
+---
+apiVersion: vpcresources.k8s.aws/v1beta1
+kind: SecurityGroupPolicy
+metadata:
+  name: finbot-worker
+  namespace: finbot
+spec:
+  podSelector:
+    matchLabels: {app: finbot-worker}   # stable and canary
+  securityGroups:
+    groupIds: [REPLACE_ME]        # infra/cdk output WorkerPodSecurityGroup

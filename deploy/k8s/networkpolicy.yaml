@@ -1,6 +1,8 @@
 # Workers accept no inbound traffic at all: work arrives through the queue.
-# Egress is DNS plus HTTPS. Restrict the HTTPS rule to your VPC endpoint subnets
-# (Bedrock, DynamoDB, SQS, STS, OpenSearch) so pods cannot reach the internet.
+# Egress is DNS plus HTTPS inside the VPC. This is the second layer: the app subnets have no NAT
+# or internet route, and the pod security groups (infra/cdk) allow HTTPS only to the VPC
+# endpoints and the S3 / DynamoDB prefix lists. Set the CIDR to your VPC's (or narrower, to the
+# endpoint subnets).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -25,7 +27,7 @@ spec:
             matchLabels: {k8s-app: kube-dns}
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     - to:
-        - ipBlock: {cidr: 10.0.0.0/16}           # REPLACE: VPC endpoint subnets only
+        - ipBlock: {cidr: 10.0.0.0/16}           # REPLACE: your VPC CIDR; it has no internet route
       ports: [{protocol: TCP, port: 443}]
 ---
 apiVersion: networking.k8s.io/v1

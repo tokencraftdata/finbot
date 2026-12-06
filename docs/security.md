@@ -131,9 +131,9 @@ Both are fixed, and a regression test now screens every knowledge-base chunk. Se
 | Central security gateway: every tool call checked against its schema and deployment rules, sensitive calls held for human approval, session behaviour scored, one security event stream | done (`security_gateway.py`); [agent-security.md](agent-security.md) |
 | Encryption at rest: AES-256-GCM envelope encryption with KMS of session state, user text, answers and turn metadata, bound to tenant, session and purpose | done (`crypto.py`); section 5 |
 | Authorization: deny by default; an unknown session and another tenant's session give the same 403 | done (`service.py`) |
-| Secrets: IAM roles through the boto3 default chain, no static keys; production sign-in verifies with the identity provider's public keys (JWKS), so no shared secret is stored. The HS256 secret is for development only and comes from the environment | done in code; roles and the identity provider are set up in AWS |
+| Secrets: no static keys and no shared secret in a pod. AWS access through IAM roles (boto3 default chain); sign-in verified with the identity provider's public keys (JWKS, mirrored to S3); grants signed with a KMS P-256 key and audit records MACed with a KMS HMAC key, neither of which leaves KMS (`keys.py`). `FINBOT_REQUIRE_KMS_KEYS=1` refuses to start with any env-var key, shared auth secret or local key ring; a test fails if a manifest carries a secret. Env-var keys remain for development | done in code (`keys.py`, `config.py`, `tests/test_keys.py`); KMS keys in `infra/cdk` |
 | PII / PCI: card data masked at every edge; see section 4a | done (`guardrails.mask_pii`, `tests/test_pci.py`) |
-| Audit: blocked reasons, tools, screened fields per turn; hash-chained (HMAC with `FINBOT_AUDIT_KEY`), checked by `scripts/verify_audit.py`; shipped to S3 Object Lock | done (`auditlog.py`, `infra/cdk`) |
+| Audit: blocked reasons, tools, screened fields per turn; hash-chained (HMAC inside KMS; `FINBOT_AUDIT_KEY` in development), checked by `scripts/verify_audit.py`; shipped to S3 Object Lock | done (`auditlog.py`, `infra/cdk`) |
 | DLP: every request and every response scanned at the service boundary (PCI, PII, secrets); card data in a response is masked and raised as `egress_leak` | done (`dlp.py`); section 5 |
 | Lockout after repeated blocked injections | done (session risk score, `adaptive/risk.py`) |
 | Rate limiting per verified user and tenant (sliding window in the shared store, exact across pods; 429 + Retry-After); per IP at the WAF | done (`ratelimit.py`, `infra/cdk`) |
@@ -227,8 +227,10 @@ that tool's declared scope before any backend is touched. A tool without a decla
 not run. A user token with `scope: accounts:read` lets the bot read accounts and nothing else,
 however it is prompted. The agent's ceiling is read-only, so a write scope on the user's token is
 dropped from the grant. Remote tool services can verify the same grant, so the check also holds
-at the data owner. In production, sign it with an asymmetric KMS key (`kms:Sign`) so tool
-services verify with a public key instead of a shared secret.
+at the data owner. In production it is signed ES256 with a KMS key (`kms:Sign`, `keys.py`
+`KmsGrantSigner`), so tool services verify with the public key alone and a breached tool service
+holds nothing that can mint a grant. The verifier takes the algorithm from its key, never from the
+token header, so `alg: none` and HS256-with-the-public-key forgeries fail.
 
 **Keys.** Session state, the user's text, answers and turn metadata are sealed with AES-256-GCM
 under a fresh data key per value. The data key is wrapped by KMS (`GenerateDataKey` / `Decrypt`).
@@ -254,6 +256,13 @@ cloud keys, private keys and bearer tokens. Emails and phone numbers are counted
 because answers legitimately contain the support contact. Card data found in a response means an
 internal path failed to mask it, so it is audited as `egress_leak`. Audit records hold categories
 and counts, never values.
+
+**Egress.** A breached pod should have nowhere to send what it finds. The app subnets have no
+NAT and no internet route. Pod security groups (`deploy/k8s/securitygrouppolicy.yaml`) allow
+outbound HTTPS only to the VPC endpoints (KMS, SQS, STS, Logs, Bedrock, ECR, OpenSearch) and the
+S3 and DynamoDB prefix lists; the Kubernetes network policy repeats the limit inside the cluster.
+The one outside dependency, the identity provider's public keys, is copied to S3 every 15 minutes
+by a function outside the VPC, and pods read the copy.
 
 **Edge.** `infra/cdk` (Python) defines the ALB, WAF, KMS keys, DynamoDB table, FIFO queues,
 write-once audit bucket and VPC endpoints. The WAF rate rule limits per IP; `ratelimit.py` limits

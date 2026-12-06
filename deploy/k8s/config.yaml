@@ -39,9 +39,14 @@ data:
   # Per verified user / tenant; the WAF limits per IP before this
   FINBOT_RATE_USER_PER_MIN: "30"
   FINBOT_RATE_TENANT_PER_MIN: "600"
-  # FINBOT_AUDIT_KEY and FINBOT_GRANT_KEY are secrets: mount them from AWS Secrets Manager
-  # (Secrets Store CSI driver), never put them here.
+  # Signing keys live in KMS and never reach the pod (finbot/keys.py). These are key ids, not
+  # secrets. FINBOT_REQUIRE_KMS_KEYS=1 refuses to start with any env-var key or shared secret.
+  FINBOT_GRANT_KMS_KEY_ID: alias/finbot-grants
+  FINBOT_AUDIT_KMS_KEY_ID: alias/finbot-audit-mac
+  FINBOT_REQUIRE_KMS_KEYS: "1"
   FINBOT_AUTH: jwks
   FINBOT_AUTH_ISSUER: https://login.example.com/
   FINBOT_AUTH_AUDIENCE: finbot
-  FINBOT_AUTH_JWKS_URL: https://login.example.com/.well-known/jwks.json
+  # The pods have no internet route: read the identity provider's keys from the S3 mirror
+  # (infra/cdk output JwksUrl), which a function outside the VPC refreshes every 15 minutes.
+  FINBOT_AUTH_JWKS_URL: s3://REPLACE-jwks-mirror-bucket/jwks.json

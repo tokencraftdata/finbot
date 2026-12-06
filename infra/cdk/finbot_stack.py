@@ -2,7 +2,13 @@
 
     internet -> WAF (managed + custom rules) -> ALB (TLS 1.2+, strong ciphers; HTTP->HTTPS)
              -> API pods (TargetGroupBinding)
-    API / worker pods -> VPC endpoints -> DynamoDB, SQS, KMS, Bedrock     (no NAT for AWS traffic)
+    API / worker pods -> VPC endpoints -> DynamoDB, SQS, KMS, Bedrock, STS, ECR, Logs, S3, OpenSearch
+
+Egress: the app subnets are isolated (no NAT, no internet gateway route). Pod security groups
+allow outbound HTTPS only to the VPC endpoints and the S3 / DynamoDB gateway prefix lists, so a
+compromised pod has nowhere outside AWS to send what it finds. The one outside dependency, the
+identity provider's public keys (JWKS), is mirrored into S3 by a small function that runs
+outside the VPC; pods read the copy through the S3 gateway endpoint.
 
 Keys:
     data key   KMS CMK, yearly automatic rotation. Encrypts the session table, the queues and,
@@ -11,6 +17,10 @@ Keys:
                The key policy lets the pod roles use it only with a finbot `purpose` context.
     audit key  separate CMK for the audit bucket, so the people who can read sessions are not
                the people who can read (or erase) the audit trail.
+    grant key  ECC_NIST_P256 SIGN_VERIFY. Workers may kms:Sign delegation grants; verifiers need
+               only kms:GetPublicKey. Replaces the FINBOT_GRANT_KEY shared secret.
+    audit MAC  HMAC_256 GENERATE_VERIFY_MAC for the audit hash chain. Pods may kms:GenerateMac;
+               nobody can read the key. Replaces the FINBOT_AUDIT_KEY shared secret.
 
 Audit: S3 with Object Lock in COMPLIANCE mode for 365 days (PCI DSS 10.5.1 keeps a year of
 logs); nobody, the root account included, can delete or overwrite a record before then.
@@ -27,9 +37,13 @@ from aws_cdk import aws_certificatemanager as acm
 from aws_cdk import aws_dynamodb as ddb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_elasticloadbalancingv2 as elbv2
+from aws_cdk import aws_events as events
+from aws_cdk import aws_events_targets as targets_
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_kms as kms
+from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
+from aws_cdk import aws_opensearchserverless as aoss
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_sqs as sqs
 from aws_cdk import aws_wafv2 as waf
@@ -38,6 +52,28 @@ from constructs import Construct
 PURPOSES = ["session_state", "user_text", "answer", "turn_meta"]  # finbot/crypto.py contexts
 MAX_BODY = 16 * 1024  # finbot/http_api.py MAX_BODY
 WAF_RATE_PER_5_MIN = 1000  # per client IP
+JWKS_OBJECT = "jwks.json"
+
+# Copies the identity provider's public keys into S3, so pods with no internet route can read
+# them. Public keys only: nothing secret passes through it. Refuses anything that is not a JWKS
+# with at least one key, so a bad fetch keeps the last good copy.
+JWKS_MIRROR = """
+import json, os, urllib.request
+import boto3
+
+def handler(event, context):
+    url = os.environ["JWKS_SOURCE_URL"]
+    if not url.startswith("https://"):
+        raise ValueError("JWKS source must be https")
+    with urllib.request.urlopen(url, timeout=10) as r:
+        doc = json.loads(r.read(65536))
+    keys = doc.get("keys") if isinstance(doc, dict) else None
+    if not keys or any("d" in k or "k" in k for k in keys):
+        raise ValueError("not a public JWKS")
+    boto3.client("s3").put_object(Bucket=os.environ["BUCKET"], Key=os.environ["OBJECT"],
+                                  Body=json.dumps({"keys": keys}).encode(), ContentType="application/json")
+    return {"keys": len(keys)}
+"""
 
 
 def _managed(name: str, priority: int, count_rules: tuple[str, ...] = ()) -> waf.CfnWebACL.RuleProperty:
@@ -97,6 +133,10 @@ class FinbotStack(Stack):
         worker_role_arn = CfnParameter(self, "WorkerRoleArn", description="IAM role of the worker pods (IRSA)")
         api_role = iam.Role.from_role_arn(self, "ApiRole", api_role_arn.value_as_string)
         worker_role = iam.Role.from_role_arn(self, "WorkerRole", worker_role_arn.value_as_string)
+        jwks_source = CfnParameter(self, "JwksSourceUrl", description="Identity provider JWKS URL (https)")
+        # AWS-managed prefix lists of the gateway endpoints (com.amazonaws.<region>.s3 / .dynamodb)
+        s3_prefix_list = CfnParameter(self, "S3PrefixListId", description="Managed prefix list id for S3")
+        ddb_prefix_list = CfnParameter(self, "DynamoDbPrefixListId", description="Managed prefix list id for DynamoDB")
 
         # ------------------------------------------------------------ keys
         data_key = kms.Key(
@@ -124,6 +164,40 @@ class FinbotStack(Stack):
             enable_key_rotation=True,
             removal_policy=RemovalPolicy.RETAIN,
             description="finbot audit trail",
+        )
+        grant_key = kms.Key(
+            self,
+            "GrantKey",
+            alias="alias/finbot-grants",
+            key_spec=kms.KeySpec.ECC_NIST_P256,
+            key_usage=kms.KeyUsage.SIGN_VERIFY,
+            removal_policy=RemovalPolicy.RETAIN,
+            description="finbot delegation grants (ES256); the private key never leaves KMS",
+        )
+        grant_key.add_to_resource_policy(
+            iam.PolicyStatement(
+                principals=[iam.ArnPrincipal(worker_role.role_arn)],
+                actions=["kms:Sign", "kms:GetPublicKey"],
+                resources=["*"],
+                conditions={"StringEquals": {"kms:SigningAlgorithm": "ECDSA_SHA_256"}},
+            )
+        )
+        audit_mac_key = kms.Key(
+            self,
+            "AuditMacKey",
+            alias="alias/finbot-audit-mac",
+            key_spec=kms.KeySpec.HMAC_256,
+            key_usage=kms.KeyUsage.GENERATE_VERIFY_MAC,
+            removal_policy=RemovalPolicy.RETAIN,
+            description="finbot audit hash chain (HMAC inside KMS)",
+        )
+        audit_mac_key.add_to_resource_policy(
+            iam.PolicyStatement(
+                principals=[iam.ArnPrincipal(r.role_arn) for r in (api_role, worker_role)],
+                actions=["kms:GenerateMac"],
+                resources=["*"],
+                conditions={"StringEquals": {"kms:MacAlgorithm": "HMAC_SHA_256"}},
+            )
         )
 
         # ------------------------------------------------------------ data plane
@@ -255,23 +329,81 @@ class FinbotStack(Stack):
             self,
             "Vpc",
             max_azs=3,
-            nat_gateways=1,
+            nat_gateways=0,  # no route from the app subnets to the internet
             subnet_configuration=[
                 ec2.SubnetConfiguration(name="public", subnet_type=ec2.SubnetType.PUBLIC, cidr_mask=24),
-                ec2.SubnetConfiguration(name="app", subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS, cidr_mask=20),
+                ec2.SubnetConfiguration(name="app", subnet_type=ec2.SubnetType.PRIVATE_ISOLATED, cidr_mask=20),
             ],
         )
         vpc.add_flow_log("FlowLogs")
         vpc.add_gateway_endpoint("DynamoDb", service=ec2.GatewayVpcEndpointAwsService.DYNAMODB)
         vpc.add_gateway_endpoint("S3", service=ec2.GatewayVpcEndpointAwsService.S3)
+        # Pods: outbound HTTPS to the endpoints and gateway prefix lists only. The API pods also
+        # take traffic from the ALB (below); worker pods take none.
+        pod_sg = ec2.SecurityGroup(
+            self, "ApiPodSg", vpc=vpc, allow_all_outbound=False, description="finbot API pods: only from the ALB"
+        )
+        worker_sg = ec2.SecurityGroup(
+            self, "WorkerPodSg", vpc=vpc, allow_all_outbound=False, description="finbot worker pods: no inbound"
+        )
+        endpoint_sg = ec2.SecurityGroup(
+            self, "EndpointSg", vpc=vpc, allow_all_outbound=False, description="VPC endpoints: HTTPS from finbot pods"
+        )
+        for sg in (pod_sg, worker_sg):
+            endpoint_sg.add_ingress_rule(sg, ec2.Port.tcp(443), "pods to AWS APIs")
+            sg.add_egress_rule(endpoint_sg, ec2.Port.tcp(443), "AWS APIs through VPC endpoints")
+            sg.add_egress_rule(ec2.Peer.prefix_list(s3_prefix_list.value_as_string), ec2.Port.tcp(443), "S3")
+            sg.add_egress_rule(ec2.Peer.prefix_list(ddb_prefix_list.value_as_string), ec2.Port.tcp(443), "DynamoDB")
         for name, svc in (
             ("Kms", ec2.InterfaceVpcEndpointAwsService.KMS),
             ("Sqs", ec2.InterfaceVpcEndpointAwsService.SQS),
             ("Sts", ec2.InterfaceVpcEndpointAwsService.STS),
             ("Logs", ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS),
             ("Bedrock", ec2.InterfaceVpcEndpointAwsService.BEDROCK_RUNTIME),
+            ("EcrApi", ec2.InterfaceVpcEndpointAwsService.ECR),          # image pulls with no NAT
+            ("EcrDocker", ec2.InterfaceVpcEndpointAwsService.ECR_DOCKER),
         ):
-            vpc.add_interface_endpoint(name, service=svc, private_dns_enabled=True)
+            vpc.add_interface_endpoint(name, service=svc, private_dns_enabled=True,
+                                       security_groups=[endpoint_sg], open=False)
+
+        # The help-page index (OpenSearch Serverless) has its own kind of endpoint.
+        aoss.CfnVpcEndpoint(
+            self,
+            "SearchEndpoint",
+            name="finbot-search",
+            vpc_id=vpc.vpc_id,
+            subnet_ids=[sn.subnet_id for sn in vpc.isolated_subnets],
+            security_group_ids=[endpoint_sg.security_group_id],
+        )
+
+        # The identity provider's public keys, mirrored for pods that cannot reach it.
+        jwks_bucket = s3.Bucket(
+            self,
+            "JwksMirror",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            versioned=True,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+        jwks_bucket.grant_read(api_role, JWKS_OBJECT)
+        mirror = lambda_.Function(
+            self,
+            "JwksMirrorFn",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler="index.handler",
+            code=lambda_.Code.from_inline(JWKS_MIRROR),
+            timeout=Duration.seconds(30),
+            environment={"JWKS_SOURCE_URL": jwks_source.value_as_string, "BUCKET": jwks_bucket.bucket_name,
+                         "OBJECT": JWKS_OBJECT},
+        )
+        jwks_bucket.grant_put(mirror, JWKS_OBJECT)
+        events.Rule(
+            self,
+            "JwksMirrorSchedule",
+            schedule=events.Schedule.rate(Duration.minutes(15)),
+            targets=[targets_.LambdaFunction(mirror)],
+        )
 
         # ------------------------------------------------------------ ALB
         alb_sg = ec2.SecurityGroup(
@@ -279,7 +411,6 @@ class FinbotStack(Stack):
         )
         alb_sg.add_ingress_rule(ec2.Peer.any_ipv4(), ec2.Port.tcp(443), "HTTPS")
         alb_sg.add_ingress_rule(ec2.Peer.any_ipv4(), ec2.Port.tcp(80), "redirected to HTTPS")
-        pod_sg = ec2.SecurityGroup(self, "ApiPodSg", vpc=vpc, description="finbot API pods: only from the ALB")
         pod_sg.add_ingress_rule(alb_sg, ec2.Port.tcp(8080), "ALB to pods")
         alb_sg.add_egress_rule(pod_sg, ec2.Port.tcp(8080), "to pods")
 
@@ -408,6 +539,10 @@ class FinbotStack(Stack):
             ("AlbDns", alb.load_balancer_dns_name),
             ("TargetGroupArn", targets.target_group_arn),
             ("ApiPodSecurityGroup", pod_sg.security_group_id),
+            ("WorkerPodSecurityGroup", worker_sg.security_group_id),
+            ("GrantKeyArn", grant_key.key_arn),
+            ("AuditMacKeyArn", audit_mac_key.key_arn),
+            ("JwksUrl", f"s3://{jwks_bucket.bucket_name}/{JWKS_OBJECT}"),
             ("DataKeyArn", data_key.key_arn),
             ("WebAclArn", acl.attr_arn),
             ("QueueUrl", queue.queue_url),
