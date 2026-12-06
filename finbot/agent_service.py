@@ -26,6 +26,7 @@ caller from another tenant, or the right tenant but another person, is told it d
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -41,6 +42,7 @@ from .ratelimit import RateLimited
 from .security import AuthError, Forbidden, Principal
 from .service import MSG_ID, BadRequest
 from .store import LeaseHeld, SessionExpired, StaleWrite
+from .tenancy import tenant_scope
 
 log = logging.getLogger("finbot.agents")
 SESSION_ID = re.compile(r"^[A-Za-z0-9_.-]{8,128}$")
@@ -53,6 +55,19 @@ ROUTES = {"sessions": re.compile(rf"^/v1/agents/{AGENT}/sessions$"),
 class NotFound(Exception):
     """No such agent or session for this caller. Also the answer for another tenant's or another
     person's session: it must look exactly like one that does not exist."""
+
+
+def _as_tenant(method: Callable[..., Any]) -> Callable[..., Any]:
+    """An operation called with the caller's token: the token is verified once, and everything
+    the operation reads or writes in the store is done inside that caller's tenant scope
+    (finbot/tenancy.py), so tenant-scoped storage serves it with that tenant's credentials and
+    refuses anything else. The method itself receives the verified caller in place of the token."""
+    @functools.wraps(method)
+    def run(self: AgentService, token: str, *args: Any, **kwargs: Any) -> Any:
+        who = self._who(token)
+        with tenant_scope(who.tenant_id):
+            return method(self, who, *args, **kwargs)
+    return run
 
 
 class AgentService:
@@ -113,8 +128,8 @@ class AgentService:
                            for name, a in sorted(self.platform.agents.items())
                            if a.spec.scopes_for(who.role, who.scopes or None)]}
 
-    def start(self, token: str, agent_name: str) -> str:
-        who = self._who(token)
+    @_as_tenant
+    def start(self, who: Principal, agent_name: str) -> str:
         return self._create(self._agent(agent_name, who).new_session(who))
 
     def _once(self, agent: Agent, session: AgentSession, msg_id: str) -> Once:
@@ -138,7 +153,9 @@ class AgentService:
                                       agent=agent.spec.name)
 
         def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
-            place, exact = op(tool, n), op(tool, n, args)        # no arguments are stored, only their hash
+            # One place per write position, whatever the tool: a rerun that asks for another tool
+            # there is a different call, like one with other arguments. Only hashes are stored.
+            place, exact = op(n), op(n, tool, args)
             # `exact` only records which arguments were first asked for at this place. Its status
             # is "new" (never asked), "failed" (asked later, refused as a different call) or
             # anything else (the first run's call; a takeover may have marked it unknown).
@@ -188,8 +205,8 @@ class AgentService:
         self.store.create(session.caller.session_id, session.caller.tenant_id, session.dump())
         return session.caller.session_id
 
-    def send(self, token: str, agent_name: str, session_id: str, msg_id: str, text: str) -> dict:
-        who = self._who(token)
+    @_as_tenant
+    def send(self, who: Principal, agent_name: str, session_id: str, msg_id: str, text: str) -> dict:
         if not MSG_ID.match(msg_id or ""):
             raise BadRequest("msg_id must be 8-64 characters of A-Z a-z 0-9 _ -")
         if not isinstance(text, str):
@@ -220,9 +237,9 @@ class AgentService:
             except Exception as e:  # noqa: BLE001 - best effort; the lease expires anyway
                 log.warning("lease release failed: %s", type(e).__name__)
 
-    def hand_off(self, token: str, agent_name: str, session_id: str, msg_id: str, to: str) -> dict:
+    @_as_tenant
+    def hand_off(self, who: Principal, agent_name: str, session_id: str, msg_id: str, to: str) -> dict:
         """A session on agent `to`. Sending the same msg_id again returns the same session."""
-        who = self._who(token)
         if not MSG_ID.match(msg_id or ""):
             raise BadRequest("msg_id must be 8-64 characters of A-Z a-z 0-9 _ -")
         agent = self._agent(agent_name, who)

@@ -86,10 +86,12 @@ agent already in its chain, and an expired or revoked source session cannot hand
 the model calls it:
 
 - the question runs on the target as the same person, under the target's own role table, so a
-  caller who could not use the target directly gets a refusal, not an answer;
+  caller who could not use the target directly gets a refusal, not an answer. The person is
+  taken as they are in this request: a token narrowed since the session opened is narrow on
+  the target too;
 - the question gets the target's read scopes only, so text planted in a tool result cannot use
   one agent to change something through another;
-- the grant carries the chain of agents, a chain goes at most three calls deep, and no agent is
+- the grant carries the chain of agents, a chain goes at most three calls deep (a chain of hand-offs has the same limit), and no agent is
   visited twice, so two agents linked in both directions cannot call each other in a loop;
 - a question over 500 characters is refused, and an expired, revoked or locked session cannot ask;
 - the reply comes back as tool data and is screened like any other tool result before the model
@@ -136,7 +138,8 @@ Three things keep a change from being made twice:
   time: a call that succeeded comes back as already done, a call the tool refused comes back
   refused, and a call that failed or never reported back comes back as an error, because nobody
   knows whether it happened. If the model asks for a different change at that place than it
-  did the first time, the call is refused: a rerun may repeat the first run, never add to it.
+  did the first time (other arguments, or another tool), the call is refused: a rerun may
+  repeat the first run, never add to it.
   This holds when the first worker's pod died and another took over its lease. Each answer the
   journal gives in place of the tool is a security event (`write_not_repeated`), and a write
   whose outcome nobody knows is a high-severity one (`write_outcome_unknown`); a person has to

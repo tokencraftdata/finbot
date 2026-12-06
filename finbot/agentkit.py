@@ -307,6 +307,10 @@ class Agent:
             self._event(caller, "authz", "high", "deny", [problem])
             turn = AgentTurn(SIGN_IN_AGAIN, "identity", [problem])
         else:
+            # What the caller's token carries NOW. A tool that passes the request to another agent
+            # speaks for this person as they are in this request, not as they were when the session
+            # was opened: a token narrowed since then is narrow there too.
+            session.caller = dataclasses.replace(caller, token_scopes=tuple(who.scopes), token_id=who.token_id)
             turn = self._ask(session, user_text, who, before_step, once)
             session.last_used = self.clock()
         session.turns += 1
@@ -623,6 +627,8 @@ class Platform:
             raise KeyError(to)
         if to == source.caller.agent or to in source.caller.via:
             raise SpecError("an agent cannot hand a request back into its own chain")
+        if len(source.caller.via) >= MAX_CHAIN:
+            raise SpecError(f"a request can pass through at most {MAX_CHAIN + 1} agents")
         if (who.tenant_id, who.subject, who.role) != (source.caller.tenant_id, source.caller.subject,
                                                       source.caller.role):
             raise PermissionError("a hand-off keeps the same person, tenant and role")

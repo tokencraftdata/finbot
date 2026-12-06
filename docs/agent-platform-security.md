@@ -74,6 +74,8 @@ There are two ways one agent reaches another. Both keep the human as the subject
 1. **The subject never changes.** The target runs as the same person, tenant and role. An agent
    has no access of its own to lend. This is the answer to the confused-deputy problem: agent A
    cannot be used to reach something the person could not reach by asking agent B directly.
+   The person is taken as they are in this request, with the scopes of the token just presented,
+   not as they were when the session was opened.
 2. **The target applies its own role table.** If the person's role is not allowed on the target,
    the answer is a refusal. The source agent's permissions are irrelevant.
 3. **The chain is in the grant.** Each grant carries `act` claims (RFC 8693) naming every agent
@@ -89,7 +91,7 @@ There are two ways one agent reaches another. Both keep the human as the subject
    match. Triage's grant opens none of access review's tools, and the support bot's grant opens
    no kit tool.
 5. **No loops, bounded depth.** A request cannot return to an agent already in its chain, and a
-   chain goes at most three calls deep. Two agents linked in both directions cannot ping-pong.
+   chain goes at most three calls deep, by question or by hand-off. Two agents linked in both directions cannot ping-pong.
 6. **A question is a read.** A linked question gets the target's read scopes only. Without
    this, text planted in an alert could steer one agent into changing something through another.
 7. **The answer is data, not instructions.** It returns as a tool result and goes through the
