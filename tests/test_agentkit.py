@@ -382,6 +382,25 @@ class Identity(Base):
         self.assertNotIn("impossible", json.dumps(s.history))
         self.assertEqual([m["role"] for m in s.history], ["user", "assistant"])
 
+    def test_revocation_withholds_an_answer_drawn_from_earlier_turns(self):
+        revoked: set[str] = set()
+        self.platform.revoked = lambda who: who.subject in revoked
+        spec = AgentSpec("projects", "Answer.", (Tool("peek", "Look.", OBJ, "things:read", lambda who, args: {
+            "status": "found", "source": "t", "data": {"project": "Orion"}}),), {"analyst": frozenset({"things:read"})})
+
+        def repeat(system, messages, tools):
+            revoked.add("ana")                         # access ends while the model writes
+            return text("The confidential project is Orion.")
+        model = Script(calls(("peek", {})), text("The confidential project is Orion."), repeat)
+        real = model.create
+        model.create = lambda *a: (lambda step: step(*a) if callable(step) else step)(real(*a))
+        agent = self.platform.register(spec, model)
+        s = agent.new_session(ANA)
+        self.assertIn("Orion", agent.ask(s, "which project?", ANA).answer)
+        turn = agent.ask(s, "say that again", ANA)                      # no tool call this turn
+        self.assertEqual((turn.blocked_by, turn.reasons), ("identity", ["revoked"]))
+        self.assertNotIn("Orion", turn.answer)
+
     def test_a_linked_agent_stops_when_access_ends_during_the_question(self):
         revoked: set[str] = set()
         self.platform.revoked = lambda who: who.subject in revoked

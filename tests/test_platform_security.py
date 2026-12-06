@@ -205,7 +205,7 @@ class TokenLifecycle(unittest.TestCase):
         self.clock.t += 3
         with self.assertRaisesRegex(AuthError, "revoked"):
             pod_b.verify(t2)
-        self.clock.t += 1
+        self.clock.t += 31                                  # the clock leeway after the revocation
         pod_b.verify(pod_a.issue({"sub": "u2", "tenant_id": "t", "role": "customer"}))   # new sign-in works
 
     def test_only_admin_revokes_through_the_service(self):

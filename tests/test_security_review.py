@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from finbot.agent_identity import allows, effective_scopes  # noqa: E402
 from finbot.http_api import App  # noqa: E402
 from finbot.security import (  # noqa: E402
+    MAX_TOKEN_TTL_S,
     NO_SCOPES,
     AuthError,
     Authorizer,
@@ -20,6 +21,7 @@ from finbot.security import (  # noqa: E402
     Principal,
     Revocations,
     b64url_encode,
+    hs256_sign,
 )
 from finbot.service import BadRequest  # noqa: E402
 from finbot.store import SessionStore  # noqa: E402
@@ -157,8 +159,56 @@ class Revocation(unittest.TestCase):
         self.addCleanup(r.store.close)
         r.revoke_subject("alice", "m_100")
         self.clock.t += r.max_ttl_s + 1
+        r.revoke_subject("carol", "m_100")                 # a token may still be inside the clock leeway
+        self.assertIn("m_100/alice", r.store.read_control(r.KEY)["subjects"])
+        self.clock.t += 60
         r.revoke_subject("bob", "m_100")
-        self.assertEqual(list(r.store.read_control(r.KEY)["subjects"]), ["m_100/bob"])
+        self.assertEqual(sorted(r.store.read_control(r.KEY)["subjects"]), ["m_100/bob", "m_100/carol"])
+
+    def token(self, **claims):
+        """Signed by the right key, with exactly these time claims."""
+        v = self.c.verifier
+        now = int(self.clock())
+        body = {"aud": v.audience, "iat": now, "exp": now + 900, "jti": "tok-life-0001", **CLAIMS, **claims}
+        return hs256_sign(v.keys[v.kid], v.kid, {k: x for k, x in body.items() if x is not None})
+
+    def test_a_token_must_say_when_it_was_issued_and_when_it_ends(self):
+        now = int(self.clock())
+        self.c.service.start(self.token())
+        for bad in ({"exp": None}, {"iat": None}, {"exp": "soon"}, {"iat": "today"}, {"exp": True},
+                    {"exp": float("inf")}, {"exp": float("nan")}, {"nbf": "later"},
+                    {"iat": now + 3600, "exp": now + 4000},            # issued in the future
+                    {"exp": now + MAX_TOKEN_TTL_S + 1},                 # lives longer than a revocation is kept
+                    {"iat": now - 10 * 365 * 86400, "exp": now + 900}):
+            with self.subTest(bad=bad), self.assertRaises(AuthError):
+                self.c.service.start(self.token(**bad))
+        # the documented leeway, on both sides
+        self.c.service.start(self.token(iat=now + 30, exp=now + 900))
+        self.c.service.start(self.token(iat=now - 900, exp=now - 30))
+        with self.assertRaises(AuthError):
+            self.c.service.start(self.token(iat=now + 31, exp=now + 900))
+        with self.assertRaises(AuthError):
+            self.c.service.start(self.token(iat=now - 900, exp=now - 31))
+
+    def test_a_revocation_is_kept_for_as_long_as_any_token_it_covers_can_pass(self):
+        now = int(self.clock())
+        longest = self.token(sub="alice", jti="tok-long-0001", exp=now + MAX_TOKEN_TTL_S)
+        self.c.service.revoke(self.admin, jti="tok-long-0001", expires_at=now + MAX_TOKEN_TTL_S)
+        self.c.service.revoke(self.admin, subject="alice", tenant_id="m_100")
+        for step in (3, MAX_TOKEN_TTL_S - 10, 30):         # up to the last second the token could pass
+            self.clock.t += step
+            admin = self.c.verifier.issue({"sub": "ops", "tenant_id": "internal", "role": "admin"})
+            self.c.service.revoke(admin, jti=f"other-{step:08d}")        # each write prunes the list
+            self.clock.t += 3
+            with self.assertRaises(AuthError):
+                self.c.service.start(longest)
+
+    def test_a_token_issued_in_the_future_does_not_escape_a_subject_revocation(self):
+        late = self.token(sub="alice", iat=int(self.clock()) + 20)       # inside the leeway
+        self.c.service.revoke(self.admin, subject="alice", tenant_id="m_100")
+        self.clock.t += 3
+        with self.assertRaises(AuthError):
+            self.c.service.start(late)
 
 
 class ConcurrentRevocation(unittest.TestCase):

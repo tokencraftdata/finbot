@@ -100,11 +100,12 @@ def triage_spec(data: SecurityData) -> AgentSpec:
                                                    "source_network", "detail", "created_at", "mfa", "device_known",
                                                    "key_age_minutes", "objects", "verdict", "file_name",
                                                    "change_ticket"}),
-                 untrusted=frozenset({"file_name"})),
+                 untrusted=frozenset({"file_name"}), key="alert_id"),
             Tool("list_related_alerts", "Other alerts for the same identity as this alert.", _obj(alert),
-                 "alerts:read", data.related_alerts),
+                 "alerts:read", data.related_alerts, key="alert_id"),
             Tool("get_asset", "Fetch one asset: kind, criticality, owner team, internet exposure.",
-                 _obj({"asset_id": {"type": "string", "pattern": ASSET_ID}}), "assets:read", data.get_asset),
+                 _obj({"asset_id": {"type": "string", "pattern": ASSET_ID}}), "assets:read", data.get_asset,
+                 key="asset_id"),
             Tool("add_triage_note", "Record a verdict on an alert. Changes the alert queue; needs approval.",
                  _obj({**alert, "verdict": {"type": "string", "enum": VERDICTS}}), "alerts:write", data.add_note),
         ),
@@ -121,7 +122,8 @@ def access_review_spec(data: SecurityData) -> AgentSpec:
         instructions=("You answer what an identity in the caller's organisation is entitled to: groups, "
                       "entitlements, last sign-in, and whether it is an administrator or a service identity."),
         tools=(Tool("get_identity_access", "Fetch one identity's groups and entitlements.",
-                    _obj({"principal": {"type": "string", "pattern": PRINCIPAL}}), "access:read", data.get_access),),
+                    _obj({"principal": {"type": "string", "pattern": PRINCIPAL}}), "access:read", data.get_access,
+                    key="principal"),),
         roles={"analyst": frozenset({"access:read"})})
 
 

@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -217,7 +218,8 @@ class S3JwksMirror(unittest.TestCase):
 
     def _token(self, kid):
         return jwt.encode({"sub": "u1", "tenant_id": "m_100", "role": "merchant", "iss": "https://idp/",
-                           "aud": "finbot", "exp": 4_000_000_000}, self.keys[kid], "RS256", headers={"kid": kid})
+                           "aud": "finbot", "iat": int(time.time()), "exp": int(time.time()) + 900},
+                          self.keys[kid], "RS256", headers={"kid": kid})
 
     def test_keys_come_from_the_mirror_and_refresh_on_rotation(self):
         from finbot.security import JwksJwtVerifier

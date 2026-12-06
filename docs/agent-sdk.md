@@ -66,7 +66,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | A turn names a different person or tenant than the one that opened the session | Refused (`another_caller`) |
 | The same person arrives with a different role | Refused (`role_changed`): start a session under the new role |
 | The token now allows less than the session was opened with | Refused (`scopes_narrowed`) |
-| The token or the user was revoked | Refused at the start of the turn, before every tool call (also between two calls the model asked for together) and before an answer built on records is returned. A turn stopped this way keeps nothing it read. A linked agent runs the same checks. What cannot be undone is a tool call already running when access ended |
+| The token or the user was revoked | Refused at the start of the turn, before every tool call (also between two calls the model asked for together) and before any answer is returned, including one drawn from earlier turns of the session. A turn stopped this way keeps nothing it read. A linked agent runs the same checks. What cannot be undone is a tool call already running when access ended |
 | The revocation store cannot be reached | Refused: an unanswered check is treated as revoked |
 | The session was idle for 30 minutes, or is 8 hours old | Refused (`session_expired`) |
 | No subject, or no tenant | No session is created |
@@ -246,7 +246,7 @@ returned or stored, the kit compares it with the data the turn's tools returned 
 | In the answer | Must be |
 |---|---|
 | An identifier (letters with digits or `_`: a record id, a key, a scope) | In a tool result, in the person's own message, or a name the platform gave (a ticket reference, a tool or agent name) |
-| A number above 12, or with a decimal point or thousands separator | A number in a tool result, or the length of a list in one |
+| A number, in digits or written out above twelve | A number in a tool result, or the length of a list in one. The answer's own list numbering ("1.", "3 steps") is not a fact |
 | Money, a currency, a percentage, a date, a time, a promised timeline | In a tool result; a date introduced as one kind of date must be that field (the support bot's own checks) |
 | A link | In a tool result |
 | A value word the spec lists (`vocabulary={"severity": {...}}`) | That field's value in some record read this turn |
@@ -264,9 +264,17 @@ describe it, but no fact can rest on it. And what another agent said: when an ag
 agent, the reply's words are left out and the records the linked agent read are carried over, so
 a sentence repeated from it is checked against records like any other.
 
-Limits, stated plainly. This is narrower than the support bot's check. Plain prose with none of
-the items above is not checked. The evidence is the whole turn, not one record, so a value from
-one record stated about another passes. Value words are matched as words, so "a high number of
+Which record. A tool names the field that identifies one of its records (`Tool(..., key="alert_id")`).
+A sentence that names such a record is held to that record, to records it points at (the alert's
+asset), and to results with no key: another record's number or value word does not support it. A
+second call of a tool with the same arguments replaces the first, and a later read of a keyed
+record replaces its earlier values, so an answer cannot rest on what a record said before it was
+read again.
+
+Limits, stated plainly. This is narrower than the support bot's check, and "checked" does not mean
+every factual claim is verified. Plain prose with none of the items above is not checked. Without
+a `key`, and for dates and money, the evidence is the whole turn, so a value from one record stated
+about another passes. Written-out numbers up to twelve are not checked. Value words are matched as words, so "a high number of
 sign-ins" needs a record whose severity or criticality is high. Writing `check_answers=False` in a
 spec turns the check off; use it only for an agent whose answers state no facts.
 
