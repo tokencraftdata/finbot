@@ -1,0 +1,5 @@
+{"admin": false, "entitlements": ["data_lake:read", "build:deploy"], "groups": ["engineering", "data_readers"], "last_sign_in": "2026-11-20T08:13:00Z", "principal": "user_ravi.k", "service_identity": false, "tenant_id": "sec_alpha"}
+{"admin": true, "entitlements": ["build:deploy", "iam:admin"], "groups": ["deployers", "administrators"], "last_sign_in": "2026-11-21T02:09:00Z", "principal": "svc_deploybot", "service_identity": true, "tenant_id": "sec_alpha"}
+{"admin": false, "entitlements": ["ledger:read"], "groups": ["finance_ops"], "last_sign_in": "2026-11-21T09:02:00Z", "principal": "user_omar.d", "service_identity": false, "tenant_id": "sec_alpha"}
+{"admin": false, "entitlements": ["tickets:write"], "groups": ["support"], "last_sign_in": "2026-11-19T17:40:00Z", "principal": "user_lena.p", "service_identity": false, "tenant_id": "sec_alpha"}
+{"admin": true, "entitlements": ["storage:admin"], "groups": ["engineering", "administrators"], "last_sign_in": "2026-11-20T08:58:00Z", "principal": "user_tom.w", "service_identity": false, "tenant_id": "sec_beta"}

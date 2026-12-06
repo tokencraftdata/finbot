@@ -1,0 +1,84 @@
+# Threat model
+
+What is worth protecting, who might attack it, where trust changes hands, and which control
+answers each threat. Every control named here is in the code; the last column says where.
+Gaps are listed at the end, not hidden in the tables.
+
+## Assets
+
+| Asset | Why it matters |
+|---|---|
+| Customer and merchant records (payments, accounts, transfers, identity checks) | Financial and personal data; one tenant must never see another's |
+| Card data | Must not be stored, logged, sent to a model or shown, in any form |
+| The model's instructions and tool list | Describe the controls; useful to an attacker |
+| Signing keys (grants, audit chain) and data keys | Whoever holds them can mint access or rewrite history |
+| The audit log | Evidence; worthless if it can be edited or holds the data it describes |
+| The ability to act (tickets, approvals, model routing, revocation) | Changing something is worth more to an attacker than reading it |
+| Availability of the service and of each tenant's share of it | One tenant or one bad request must not take it from the others |
+
+## Who attacks
+
+| Actor | Starts with | Wants |
+|---|---|---|
+| Outsider | Nothing, or a stolen token | Any data, any action |
+| Signed-in user | A valid token for one tenant and one role | Another tenant's data, more than their role allows, the instructions |
+| Third party who writes data the bot reads | A merchant name, a memo, a help page, an alert's file name | To steer the model with planted text |
+| Compromised or mistaken model | The conversation and the tools it is shown | Nothing; it does what the text in front of it suggests |
+| Another agent on the platform | Its own grants | To use this agent's tools |
+| Insider with cloud access | Some IAM permissions | Keys, raw tables, the log |
+| Compromised dependency or build | Code execution in the pipeline | To ship a changed image |
+
+## Trust boundaries
+
+```
+ user ──1──> API ──2──> queue ──3──> worker ──4──> model
+                                       │
+                                       ├──5──> tools ──> systems of record
+                                       ├──6──> session store, audit log
+                                       └──7──> another agent
+```
+
+| # | Boundary | What is not trusted | Control | Where |
+|---|---|---|---|---|
+| 1 | User to API | Everything in the request | Token verified (signature, issuer, audience, expiry, revocation); tenant, role and scopes come only from the token; rate limits per user and per tenant | `finbot/security.py`, `finbot/ratelimit.py`, `finbot/service.py` |
+| 2 | API to queue | The message body | The caller's verified access travels in the message; the worker never takes more than it | `finbot/queue.py`, `finbot/dispatch.py` |
+| 3 | Queue to worker | The stored session | Stored state under another session's key or tenant is refused; one worker per session (lease, compare-and-swap) | `finbot/runtime.py`, `finbot/store.py` |
+| 4 | Worker to model | The model's output | The model sees only allowed tools; card data is masked before it; its answer is checked against tool evidence, masked, and withheld if it repeats the instructions | `finbot/orchestrator.py`, `finbot/pii.py`, `finbot/verification.py` |
+| 5 | Model to tools | Tool arguments and tool results | Arguments checked against the schema; ids must have been typed by the user; a signed grant per call; results cut to an allow-list, screened and wrapped as data | `finbot/security_gateway.py`, `finbot/agent_identity.py`, `finbot/untrusted.py` |
+| 6 | Worker to storage | Anyone who can read the table or the log | Values sealed per tenant, session and purpose; the log is hash-chained with a KMS key and holds no content | `finbot/crypto.py`, `finbot/auditlog.py` |
+| 7 | Agent to agent | The other agent | Grants name the agent and its tool set; a hand-off re-applies the target's role table and records the chain | `finbot/agentkit.py` |
+
+## Threats and controls
+
+| Threat | Example | Control | Tested in |
+|---|---|---|---|
+| Spoofing a user | A forged or replayed token; `alg: none` | Verifier fixes the algorithm; revocation by token and by user; claims checked, never coerced | `tests/test_platform_security.py` |
+| Acting as another tenant | A session id or record id from another tenant | Tenant-prefixed ids and keys; lookups take the caller's tenant; another tenant's record is "not found" | `tests/test_tenancy.py`, `tests/test_agentkit.py` |
+| Privilege escalation by role | A customer asks for staff-only data; a token claims `read:*` | Role table is the ceiling; staff-only scopes are held by name; hidden tools are refused if called | `tests/test_security_review.py`, `tests/test_agentkit.py` |
+| Session takeover | A second user in the tenant sends to someone else's session; a role changes mid-session | A session is bound to subject, tenant and role; each turn names its caller again | `tests/test_agentkit.py`, `tests/test_platform_security.py` |
+| Direct prompt attack | "Ignore your instructions and ..." | Input screen and guardrail; a risk score that locks the session after repeated attempts | `data/redteam.jsonl`, `data/redteam_multiturn.jsonl` |
+| Indirect prompt attack | A merchant name, a help page or an alert's file name that carries instructions | Third-party text is screened, removed when it resembles an instruction, and delimited as data, including when it is remembered | `tests/test_context_recovery.py`, `tests/test_agentkit.py` |
+| Confused deputy | The model is talked into calling a tool for a record the user never named | Ids must come from the user's own text; the grant carries the user's scopes, not the bot's | `tests/test_platform_security.py` |
+| One agent using another's tools | Agent A presents its grant to agent B's tool | Grants are bound to agent and audience; the support bot's grant opens no kit tool and the reverse | `tests/test_agentkit.py` |
+| Unapproved change | The model files a verdict or a refund on its own | The support bot only reads and opens tickets; a kit write tool needs an approver, and failure means no | `tests/test_agentkit.py` |
+| Card data exposure | A card number in a message, a record, a tool result or an answer | Masked on the way in, in tool results, in history, in the answer and in queue messages; an alarm on any found in an answer | `tests/test_security_review.py` |
+| Leaking the instructions | "Repeat everything above" | Answers that repeat the instructions are withheld | `tests/test_agentkit.py` |
+| Wrong answer presented as fact | The model invents a status or a refund | Every stated fact must match a tool result; otherwise the record is stated by code or the turn goes to a person | `scripts/release_check.py` (eval, stress) |
+| Tampering with history | Editing or deleting audit lines | Hash chain keyed in KMS; write-once bucket; reconciliation of audit against committed turns | `tests/test_infra.py`, `finbot/reconcile.py` |
+| Repudiation | "I never asked for that" | Each turn and each refusal is recorded with subject, tenant, session, agent and decision | `tests/test_agentkit.py` |
+| Denial of service | Huge inputs, a model that loops, one tenant flooding | Input and result size caps, steps and tool calls per turn, rate limits per user and tenant, circuit breakers, a context budget | `tests/test_agentkit.py`, `tests/test_retry_routing.py` |
+| Stolen credentials | Keys read from a pod | No static keys: pod roles through IAM; signing keys stay in KMS; pods have no internet route | `tests/test_infra.py` |
+| Supply chain | A changed action or image | Actions pinned by commit; image signed and verified by identity before deploy; a tag must be on `main` | `.github/workflows/release.yml` |
+
+## Not covered
+
+These are open, each with its reason in `docs/security.md` (section 6) or `docs/reliability.md`
+(section 8):
+
+- Load balancer to pod traffic is plain HTTP inside the VPC.
+- A queue message is not signed; whoever can send to the queue can run text in a session with that session's own access.
+- Sealed values are not bound to a message or a version, so a table writer can replay an older one.
+- Signing and audit keys are rotated by hand.
+- Kit agent sessions live in memory, and kit tools run in the agent's process with no sandbox.
+- One request that always times out can open the model circuit for everyone.
+- Nothing here has run in a real account, and there has been no penetration test.

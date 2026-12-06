@@ -1,0 +1,498 @@
+"""Agent kit: build another agent on the controls the support bot uses.
+
+A team that wants its own agent writes two things, an AgentSpec and its Tools:
+
+    lookup = Tool("get_alert", "Fetch one alert ...", schema, scope="alerts:read", handler=fetch)
+    spec = AgentSpec("triage", "You triage security alerts ...", tools=(lookup,),
+                     roles={"analyst": frozenset({"alerts:read"})})
+    agent = Agent(spec, llm)
+    session = agent.new_session(principal)
+    turn = agent.ask(session, "what is alr_7H2K9QDM about?")
+
+and gets, without writing any of it:
+
+    identity      a session is bound to one verified Principal (tenant, subject, role, scopes);
+                  every turn names its caller again, and a different person, tenant or role, a
+                  wider scope set, a revoked token or user, or an expired session is refused
+    least access  a role's scopes come from the spec; a token can narrow them, never widen them;
+                  the model is shown only the tools the caller may use
+    grants        every tool call needs a signed, short-lived grant for this tenant, session,
+                  agent and scope (finbot/agent_identity.py). One agent's grant opens no other
+                  agent's tools
+    tenancy       a handler receives the Caller; the model cannot name a tenant
+    arguments     checked against the tool's JSON schema before the handler runs
+    writes        a tool that changes something runs only when an approver says yes
+    data in       tool results are cut to the tool's field list, screened for planted
+                  instructions, masked for card and personal data, size-capped and wrapped in
+                  a per-turn delimiter
+    data out      the answer is masked, and withheld if it repeats the instructions
+    limits        steps and tool calls per turn, input size, history size, denials per session
+    audit         one record per turn and one security event per refusal, without content
+
+The turn pipeline of the support bot (evidence checks, typed memory, tickets) is not part of
+the kit: it is specific to answering customers about financial records.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import auditlog
+from .agent_identity import GrantDenied, GrantIssuer
+from .dlp import scan
+from .pii import mask_pii
+from .ports import LLMClient
+from .security import Principal
+from .security_gateway import SecurityEvents, _check_args
+from .untrusted import SPOTLIGHT_RULE, USER_INPUT_CATEGORIES, ToolResultScreen, clean, leaks_prompt, screen_text
+
+NAME = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+SCOPE = re.compile(r"^[a-z][a-z0-9_]{1,31}:(read|write)$")
+ENVELOPE = {"found", "not_found", "error", "refused"}      # the statuses a tool result may carry
+MAX_RESULT_CHARS = 20_000
+
+REFUSED_INPUT = "I can't help with that request."
+NO_ACCESS = "Your account has no access to this assistant."
+SIGN_IN_AGAIN = "This session is no longer valid. Please sign in and start again."
+LOCKED = "This session has been stopped after repeated refused requests. Please contact the platform team."
+OVER_BUDGET = "I could not finish this within the limits for one request. Please ask a narrower question."
+WITHHELD = "I can't share that."
+NO_ANSWER = "I could not produce an answer for that."
+RULES = (
+    "- Use only the tools you are given. State facts only from tool results in this conversation.\n"
+    "- If a tool returns not_found, refused or error, say so plainly; do not guess.\n"
+    "- You cannot change anything unless a tool for it exists and its result says it was done.\n"
+    + SPOTLIGHT_RULE)
+
+
+class SpecError(ValueError):
+    """The agent's definition is unsafe or inconsistent. Raised when it is built, not at run time."""
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who a tool runs for. Built by the kit from the verified session, never from model output."""
+    tenant_id: str
+    subject: str
+    role: str
+    session_id: str
+    agent: str
+    scopes: frozenset[str]
+    via: tuple[str, ...] = ()          # agents this request passed through before this one
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    input_schema: dict
+    scope: str                                   # "<resource>:read" or "<resource>:write"
+    handler: Callable[[Caller, dict], dict]      # returns {"status": ..., "source": ..., "data": ...}
+    fields: frozenset[str] | None = None         # allow-list for a dict result; None keeps every field
+
+    @property
+    def writes(self) -> bool:
+        return self.scope.endswith(":write")
+
+    def schema(self) -> dict:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema,
+                "strict": True}
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    name: str
+    instructions: str
+    tools: tuple[Tool, ...]
+    roles: Mapping[str, frozenset[str]]          # role -> scopes; a role not listed gets nothing
+    max_steps: int = 6                           # model calls per turn
+    max_calls: int = 12                          # tool calls per turn
+    max_input_chars: int = 4000
+    max_history_chars: int = 60_000
+    max_denials: int = 5                         # refused tool calls before the session is stopped
+    idle_s: float = 1800                         # a session unused this long is over
+    lifetime_s: float = 8 * 3600                 # and it never outlives this, however busy
+
+    def __post_init__(self) -> None:
+        problems: list[str] = []
+        if not NAME.match(self.name):
+            problems.append(f"agent name {self.name!r} must match {NAME.pattern}")
+        if not self.instructions.strip():
+            problems.append("instructions are empty")
+        if not self.tools:
+            problems.append("an agent needs at least one tool")
+        seen: set[str] = set()
+        for t in self.tools:
+            if not NAME.match(t.name):
+                problems.append(f"tool name {t.name!r} must match {NAME.pattern}")
+            if t.name in seen:
+                problems.append(f"tool {t.name} is declared twice")
+            seen.add(t.name)
+            if not SCOPE.match(t.scope):
+                problems.append(f"tool {t.name}: scope {t.scope!r} must be '<resource>:read' or ':write'")
+            s = t.input_schema
+            if s.get("type") != "object" or s.get("additionalProperties") is not False:
+                problems.append(f"tool {t.name}: input_schema must be an object with additionalProperties false")
+            if any(k in s.get("properties", {}) for k in ("tenant_id", "tenant", "subject", "role", "scopes")):
+                problems.append(f"tool {t.name}: identity comes from the Caller, not from an argument")
+        declared = {t.scope for t in self.tools}
+        for role, scopes in self.roles.items():
+            unknown = sorted(set(scopes) - declared)
+            if unknown:
+                problems.append(f"role {role}: scopes {unknown} belong to no tool (wildcards are not accepted)")
+        if not self.roles:
+            problems.append("no role may use this agent")
+        if min(self.max_steps, self.max_calls, self.max_input_chars, self.max_denials, self.idle_s,
+               self.lifetime_s) < 1:
+            problems.append("limits must be at least 1")
+        if problems:
+            raise SpecError("; ".join(problems))
+
+    @property
+    def ceiling(self) -> frozenset[str]:
+        return frozenset(t.scope for t in self.tools)
+
+    @property
+    def audience(self) -> str:
+        return f"{self.name}-tools"
+
+    def scopes_for(self, role: str, token_scopes: Iterable[str] | None) -> frozenset[str]:
+        """The role's scopes, cut to the token's when it carries any. Held by name only."""
+        allowed = frozenset(self.roles.get(role, frozenset())) & self.ceiling
+        return allowed & frozenset(token_scopes) if token_scopes else allowed
+
+
+@dataclass
+class AgentSession:
+    caller: Caller
+    history: list = field(default_factory=list)
+    denials: int = 0
+    turns: int = 0
+    token_id: str = ""                 # the token that opened it (jti), for revocation
+    created: float = 0.0
+    last_used: float = 0.0
+
+
+@dataclass
+class AgentTurn:
+    answer: str
+    blocked_by: str | None = None
+    reasons: list[str] = field(default_factory=list)
+    tools_called: list[dict] = field(default_factory=list)   # {"name", "status"}; no arguments, no data
+    steps: int = 0
+
+
+def _block(b: Any, key: str, default: Any = None) -> Any:
+    return b.get(key, default) if isinstance(b, dict) else getattr(b, key, default)
+
+
+def _chars(history: list) -> int:
+    return len(json.dumps(history, default=str))
+
+
+class Agent:
+    """Runs one AgentSpec. `approver(caller, tool, args) -> bool` decides write calls; without one
+    every write is refused. `events` and `audit_path` share the support bot's audit streams."""
+
+    def __init__(self, spec: AgentSpec, llm: LLMClient, *, grants: GrantIssuer | None = None,
+                 events: SecurityEvents | None = None, screen: ToolResultScreen | None = None,
+                 approver: Callable[[Caller, str, dict], bool] | None = None, audit_path: str | None = None,
+                 revoked: Callable[[Principal], bool] | None = None, clock: Callable[[], float] = time.time):
+        """`revoked(principal)` is asked at the start of every turn and before every tool call
+        and is yours to supply (for example a lookup of the token id and the user in the
+        revocation list the API uses); if it cannot answer, the call is refused."""
+        self.spec, self.llm, self.clock = spec, llm, clock
+        self.grants = grants or GrantIssuer(clock=clock)
+        self.events = events or SecurityEvents(audit_path, clock=clock)
+        self.screen = screen or ToolResultScreen()
+        self.approver, self.audit_path, self.revoked = approver, audit_path, revoked
+        self.tools = {t.name: t for t in spec.tools}
+        self.system = f"{spec.instructions.strip()}\n\nRules:\n{RULES}"
+
+    # ------------------------------------------------------------------ sessions
+
+    def new_session(self, who: Principal, via: tuple[str, ...] = ()) -> AgentSession:
+        """A session for one verified caller. `via` names the agents that handed the request on."""
+        scopes = self.spec.scopes_for(who.role, who.scopes or None)
+        if not who.tenant_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", who.tenant_id):
+            raise ValueError("a session needs a verified tenant")
+        if not who.subject or not who.subject.strip():
+            raise ValueError("a session needs a named caller: no anonymous or shared identity")
+        now = self.clock()
+        return AgentSession(Caller(who.tenant_id, who.subject, who.role, f"{who.tenant_id}.{uuid.uuid4()}",
+                                   self.spec.name, scopes, tuple(via)), token_id=who.token_id,
+                            created=now, last_used=now)
+
+    def _identity_problem(self, session: AgentSession, who: Principal) -> str | None:
+        """Why this caller may not continue this session, or None. The session was opened by one
+        person with one role; the token presented now must still be that person, may not carry
+        more than the session was opened with, and must not have been revoked since."""
+        c, now = session.caller, self.clock()
+        if (who.tenant_id, who.subject) != (c.tenant_id, c.subject):
+            return "another_caller"
+        if who.role != c.role:
+            return "role_changed"
+        if not self.spec.scopes_for(who.role, who.scopes or None) >= c.scopes:
+            return "scopes_narrowed"           # the new token allows less: start a session under it
+        if now - session.last_used > self.spec.idle_s or now - session.created > self.spec.lifetime_s:
+            return "session_expired"
+        return "revoked" if self._is_revoked(who) else None
+
+    def _is_revoked(self, who: Principal) -> bool:
+        if self.revoked is None:
+            return False
+        try:
+            return bool(self.revoked(who))
+        except Exception:  # noqa: BLE001 - cannot tell: treat as revoked (fail closed)
+            return True
+
+    def visible_tools(self, caller: Caller) -> list[dict]:
+        return [t.schema() for t in self.spec.tools if t.scope in caller.scopes]
+
+    # ------------------------------------------------------------------ one turn
+
+    def ask(self, session: AgentSession, user_text: str, who: Principal) -> AgentTurn:
+        """One turn. `who` is the caller verified for THIS request, not remembered from the first."""
+        t0, caller = self.clock(), session.caller
+        problem = self._identity_problem(session, who)
+        if problem:
+            self._event(caller, "authz", "high", "deny", [problem])
+            turn = AgentTurn(SIGN_IN_AGAIN, "identity", [problem])
+        else:
+            turn = self._ask(session, user_text, who)
+            session.last_used = self.clock()
+        session.turns += 1
+        auditlog.write(self.audit_path, "agent_turn", {
+            "ts": t0, "agent": self.spec.name, "tenant": caller.tenant_id, "session": caller.session_id,
+            "subject": caller.subject, "role": caller.role, "via": list(caller.via),
+            "blocked_by": turn.blocked_by, "reasons": turn.reasons, "steps": turn.steps,
+            "tools": turn.tools_called, "ms": int((self.clock() - t0) * 1000)})
+        return turn
+
+    def _ask(self, session: AgentSession, user_text: str, who: Principal) -> AgentTurn:
+        caller = session.caller
+        if session.denials >= self.spec.max_denials:
+            return AgentTurn(LOCKED, "locked", ["denials"])
+        if not caller.scopes:
+            self._event(caller, "authz", "medium", "deny", ["no_scopes"])
+            return AgentTurn(NO_ACCESS, "no_access", ["no_scopes"])
+        if not isinstance(user_text, str) or not user_text.strip():
+            return AgentTurn(REFUSED_INPUT, "input", ["empty"])
+        if len(user_text) > self.spec.max_input_chars:
+            return AgentTurn(REFUSED_INPUT, "input", ["too_long"])
+        text, _ = mask_pii(clean(user_text))
+        flagged = screen_text(text, USER_INPUT_CATEGORIES)
+        if flagged:
+            self._event(caller, "prompt_attack", "medium", "block", flagged)
+            return AgentTurn(REFUSED_INPUT, "input_guard", flagged)
+
+        tools = self.visible_tools(caller)
+        nonce = ToolResultScreen.new_nonce()
+        before = len(session.history)
+        self._trim(session)
+        session.history.append({"role": "user", "content": text})
+        turn = AgentTurn("")
+        try:
+            return self._loop(session, turn, tools, nonce, who)
+        except Exception as e:  # noqa: BLE001 - the model or a dependency failed: undo the turn
+            del session.history[min(before, len(session.history)):]
+            return AgentTurn("The assistant is unavailable right now. Please try again shortly.", "unavailable",
+                             [type(e).__name__], turn.tools_called, turn.steps)
+
+    def _loop(self, session: AgentSession, turn: AgentTurn, tools: list[dict], nonce: str,
+              who: Principal) -> AgentTurn:
+        caller = session.caller
+        for _ in range(self.spec.max_steps):
+            turn.steps += 1
+            resp = self.llm.create(self.system, session.history, tools)
+            blocks = list(_block(resp, "content", []) or [])
+            calls = [b for b in blocks if _block(b, "type") == "tool_use"]
+            if not calls:
+                answer = "".join(_block(b, "text", "") or "" for b in blocks if _block(b, "type") == "text").strip()
+                return self._finish(session, turn, answer)
+            session.history.append({"role": "assistant", "content": [self._plain(b) for b in blocks]})
+            results = []
+            # Access is checked again for each round of tool calls: a token or user revoked while
+            # the model was thinking gets no further call, and a grant never outlives one round.
+            if self._is_revoked(who):
+                self._event(caller, "authz", "high", "deny", ["revoked"])
+                del session.history[-1]
+                turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", ["revoked"]
+                session.history.append({"role": "assistant", "content": SIGN_IN_AGAIN})
+                return turn
+            grant = self.grants.mint(caller.subject, caller.tenant_id, caller.session_id, caller.scopes,
+                                     actor=self.spec.name, audience=self.spec.audience, exact=True,
+                                     via=caller.via)
+            for c in calls:
+                if len(turn.tools_called) >= self.spec.max_calls:
+                    env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
+                else:
+                    env = self._call(session, grant, str(_block(c, "name", "")), _block(c, "input", None))
+                    turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
+                results.append({"type": "tool_result", "tool_use_id": _block(c, "id", ""),
+                                "content": ToolResultScreen.wrap(env, nonce)})
+            session.history.append({"role": "user", "content": results})
+            if session.denials >= self.spec.max_denials:
+                self._event(caller, "session_locked", "high", "block", ["denials"])
+                turn.answer, turn.blocked_by, turn.reasons = LOCKED, "locked", ["denials"]
+                session.history.append({"role": "assistant", "content": LOCKED})
+                return turn
+        turn.answer, turn.blocked_by, turn.reasons = OVER_BUDGET, "budget", ["max_steps"]
+        session.history.append({"role": "assistant", "content": OVER_BUDGET})
+        return turn
+
+    def _finish(self, session: AgentSession, turn: AgentTurn, answer: str) -> AgentTurn:
+        masked, report = scan(answer)
+        if not answer:
+            turn.answer, turn.blocked_by = NO_ANSWER, "empty"
+        elif leaks_prompt(answer, self.system):
+            self._event(session.caller, "prompt_leak", "high", "block", ["system_prompt"])
+            turn.answer, turn.blocked_by, turn.reasons = WITHHELD, "output_guard", ["system_prompt"]
+        else:
+            turn.answer = masked
+            if report.as_dict():
+                turn.reasons = sorted(f"masked:{k}" for k in report.as_dict())
+                self._event(session.caller, "egress_leak", "high", "mask", report.as_dict())
+        session.history.append({"role": "assistant", "content": turn.answer})
+        return turn
+
+    # ------------------------------------------------------------------ one tool call
+
+    def _call(self, session: AgentSession, grant: str, name: str, args: Any) -> dict:
+        """Run one tool call for this session, or refuse it. Never raises; never returns content
+        the screens have not seen."""
+        caller, tool = session.caller, self.tools.get(name)
+
+        def deny(reason: str, event: str = "authz") -> dict:
+            session.denials += 1
+            self._event(caller, event, "medium", "deny", [reason], resource=name[:40])
+            return {"status": "refused", "source": "platform", "data": None, "note": "not permitted"}
+
+        if tool is None or tool.scope not in caller.scopes:      # unknown, or not shown to this caller
+            return deny("tool_not_available")
+        if not isinstance(args, dict):
+            return deny("invalid_arguments", "invalid_arguments")
+        bad = _check_args(tool.input_schema, args)
+        if bad:
+            return deny(bad[0].split(":", 1)[0], "invalid_arguments")
+        try:
+            self.grants.verify(grant, tool=name, tenant_id=caller.tenant_id, session_id=caller.session_id,
+                               needed=tool.scope, actor=self.spec.name, audience=self.spec.audience, exact=True)
+        except GrantDenied:
+            return deny("grant")
+        if tool.writes:
+            try:
+                approved = bool(self.approver and self.approver(caller, name, dict(args)))
+            except Exception:  # noqa: BLE001 - an approver that fails has not approved
+                approved = False
+            if not approved:
+                session.denials += 1
+                self._event(caller, "held_for_approval", "medium", "deny", ["not_approved"], resource=name)
+                return {"status": "refused", "source": "platform", "data": None,
+                        "note": "this change needs a person's approval and was not made"}
+        try:
+            env = tool.handler(caller, dict(args))
+        except Exception as e:  # noqa: BLE001 - a tool's failure is a result, not a crash; no internals leak
+            self._event(caller, "tool_error", "low", "error", [type(e).__name__], resource=name)
+            return {"status": "error", "source": name, "data": None, "note": "the tool failed; nothing is known"}
+        return self._clean_result(caller, tool, env)
+
+    def _clean_result(self, caller: Caller, tool: Tool, env: Any) -> dict:
+        if not isinstance(env, dict) or env.get("status") not in ENVELOPE:
+            self._event(caller, "tool_error", "low", "error", ["bad_envelope"], resource=tool.name)
+            return {"status": "error", "source": tool.name, "data": None, "note": "the tool returned no usable result"}
+        out = {"status": env["status"], "source": str(env.get("source") or tool.name)[:80], "data": env.get("data")}
+        if out["status"] != "found":
+            out["data"] = None                       # a miss or a refusal carries no payload
+            return out
+        try:
+            out = json.loads(json.dumps(out))        # plain JSON only: no objects, no callables
+        except (TypeError, ValueError):
+            return {"status": "error", "source": tool.name, "data": None, "note": "the tool returned no usable result"}
+        if tool.fields is not None:
+            data = out["data"]
+            rows = data if isinstance(data, list) else [data]
+            kept = [{k: v for k, v in r.items() if k in tool.fields} for r in rows if isinstance(r, dict)]
+            out["data"] = kept if isinstance(data, list) else (kept[0] if kept else None)
+        out = self.screen.sanitize(tool.name, out)
+        if out.get("screened"):
+            self._event(caller, "injection_in_tool_result", "medium", "sanitize", ["screened"], resource=tool.name)
+        out, report = scan(out)
+        if report.as_dict():
+            self._event(caller, "egress_leak", "medium", "mask", report.as_dict(), resource=tool.name)
+        if len(json.dumps(out)) > MAX_RESULT_CHARS:
+            return {"status": "error", "source": tool.name, "data": None,
+                    "note": "the result was too large to use; ask for less"}
+        return out
+
+    # ------------------------------------------------------------------ helpers
+
+    @staticmethod
+    def _plain(b: Any) -> dict:
+        if _block(b, "type") == "tool_use":
+            args = _block(b, "input", {})
+            return {"type": "tool_use", "id": _block(b, "id", ""), "name": str(_block(b, "name", "")),
+                    "input": args if isinstance(args, dict) else {}}
+        return {"type": "text", "text": scan(str(_block(b, "text", "") or ""))[0]}
+
+    def _trim(self, session: AgentSession) -> None:
+        """Drop the oldest whole turns until the history fits. A turn starts at a user text."""
+        while session.history and _chars(session.history) > self.spec.max_history_chars:
+            starts = [i for i, m in enumerate(session.history)
+                      if m["role"] == "user" and isinstance(m["content"], str)]
+            if len(starts) < 2:
+                session.history.clear()
+                return
+            del session.history[:starts[1]]
+
+    def _event(self, caller: Caller, event: str, severity: str, decision: str, reasons: Iterable[str],
+               resource: str = "") -> None:
+        self.events.emit(event, severity, tenant=caller.tenant_id, session_id=caller.session_id,
+                         subject=caller.subject, resource=resource, decision=decision, reasons=reasons,
+                         agent=self.spec.name)
+
+
+# ---------------------------------------------------------------------- several agents
+
+class Platform:
+    """The agents one deployment runs, sharing one grant issuer and one event stream. A hand-off
+    from one agent to another keeps the user's identity and can only narrow what is allowed."""
+
+    def __init__(self, grants: GrantIssuer | None = None, events: SecurityEvents | None = None,
+                 audit_path: str | None = None, revoked: Callable[[Principal], bool] | None = None,
+                 clock: Callable[[], float] = time.time):
+        self.grants = grants or GrantIssuer(clock=clock)
+        self.events = events or SecurityEvents(audit_path, clock=clock)
+        self.audit_path, self.revoked, self.clock = audit_path, revoked, clock
+        self.agents: dict[str, Agent] = {}
+
+    def register(self, spec: AgentSpec, llm: LLMClient, **kw: Any) -> Agent:
+        if spec.name in self.agents:
+            raise SpecError(f"agent {spec.name} is already registered")
+        taken = {t.name: a for a, ag in self.agents.items() for t in ag.spec.tools}
+        clash = sorted(t.name for t in spec.tools if t.name in taken)
+        if clash:
+            raise SpecError(f"tool name(s) {clash} already belong to another agent")
+        agent = Agent(spec, llm, grants=self.grants, events=self.events, audit_path=self.audit_path,
+                      revoked=self.revoked, clock=self.clock, **kw)
+        self.agents[spec.name] = agent
+        return agent
+
+    def hand_off(self, source: AgentSession, to: str, who: Principal) -> AgentSession:
+        """A session on agent `to` for the same person. It gets what that person's role allows on
+        the target agent and nothing more; the chain of agents is recorded in the grant."""
+        if to not in self.agents:
+            raise KeyError(to)
+        if to == source.caller.agent or to in source.caller.via:
+            raise SpecError("an agent cannot hand a request back into its own chain")
+        if (who.tenant_id, who.subject, who.role) != (source.caller.tenant_id, source.caller.subject,
+                                                      source.caller.role):
+            raise PermissionError("a hand-off keeps the same person, tenant and role")
+        if self.agents[source.caller.agent]._identity_problem(source, who):
+            raise PermissionError("the source session is no longer valid for this caller")
+        return self.agents[to].new_session(who, via=(source.caller.agent, *source.caller.via))
