@@ -137,6 +137,11 @@ Three things keep a change from being made twice:
   refused, and a call that failed or never reported back comes back as an error, because nobody
   knows whether it happened. If the model asks for a different change at that place than it
   did the first time, the call is refused: a rerun may repeat the first run, never add to it.
+  This holds when the first worker's pod died and another took over its lease. Each answer the
+  journal gives in place of the tool is a security event (`write_not_repeated`), and a write
+  whose outcome nobody knows is a high-severity one (`write_outcome_unknown`); a person has to
+  check the system of record for those. The tool's result is not stored, so a replayed call
+  says that the change was made, not what the tool returned.
 - If the model fails after a write tool has run, the turn is committed with a fixed answer
   (`blocked_by: "partial"`) and a resend returns that answer.
 
@@ -191,7 +196,8 @@ like any other. The tool is given only what the grant proves.
 applied to a cluster. Three things it does not do: the call is plain HTTP inside the cluster; a
 grant can be used again until it expires (five minutes) by whoever holds it; and calls in one
 pod share its `/tmp`, so tenants that must not share a hostile tool need a Deployment each.
-Every call and every refused grant is logged, without arguments.
+Every call (an INFO line; the runner turns INFO on when the pod starts it, `LOG_LEVEL` changes
+it) and every refused grant is logged, without arguments.
 
 ## What the kit leaves out
 

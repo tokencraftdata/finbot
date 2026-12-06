@@ -147,8 +147,10 @@ Limits: the call is plain HTTP inside the cluster, a grant can be reused until i
 - **A write runs once.** Each write tool call is journaled before it runs, under its place in
   the message. If the message is run again, the tool is not called a second time, whatever its
   first outcome, and a rerun that asks for a different change at that place is refused. This
-  covers reruns of one message. It does not make the tool itself idempotent: a new message that
-  asks for the same change makes it again.
+  covers reruns of one message, including one taken over from a pod that died. It does not make
+  the tool itself idempotent: a new message that asks for the same change makes it again. Each
+  answer from the journal is a security event; a write whose outcome is unknown is a
+  high-severity one and needs a person to check the system of record.
 - **Fail closed.** If revocation cannot be checked, the caller is treated as revoked. An approver
   that errors has not approved.
 - **Same error for "not yours" and "does not exist".** Another tenant's session returns 404, so
@@ -165,6 +167,8 @@ Limits: the call is plain HTTP inside the cluster, a grant can be reused until i
 | Keys rotated by hand | KMS keys, manual rotation of signing keys | Scheduled rotation, keeping the previous public key for the grant lifetime (the verifier already supports it) |
 | One process for all agents | Agents share a process and an event stream | An agent per deployment with its own workload identity |
 | Plain HTTP inside the cluster | Load balancer to pod, and agent pod to tool pod | Mutual TLS between pods |
+| A replayed write has no result | The journal stores no tool results, so a rerun says a change was made but not what it returned (a new record's id, say) | Store the screened result with the journal entry, sealed like session state |
+| Unknown writes are flagged, not resolved | An event is raised; nothing asks the system of record what happened | A reconcile step for agent sessions, as the support bot has for its own actions |
 | Calls in one tool pod are not separated | Every call runs as the pod's one user and shares its `/tmp`, so a hostile tool can carry data from one tenant's call to another's | A Deployment of the tool per tenant today; a fresh pod or microVM per call later |
 
 ## 7. Questions and short answers

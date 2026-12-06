@@ -55,15 +55,17 @@ spec:
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
-          livenessProbe:                          # a tool that hangs every worker gets the pod restarted
-            httpGet: {path: /healthz, port: http}
+          # Is the server still there? A TCP check, not /healthz: when every thread is busy with a
+          # tool call, an HTTP probe waits its turn and would get a healthy pod restarted.
+          livenessProbe:
+            tcpSocket: {port: http}
             periodSeconds: 20
             failureThreshold: 3
           resources:
             requests: {cpu: 100m, memory: 512Mi}
             # 2 workers x 2 threads = 4 tool processes at once, each allowed 512 MB (ToolRunner
             # memory_mb), plus the runner itself. Change these three numbers together.
-            limits: {cpu: "1", memory: 2560Mi}
+            limits: {cpu: "2", memory: 2560Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
