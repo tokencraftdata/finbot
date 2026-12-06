@@ -139,10 +139,14 @@ class Revocations:
         def edit(doc: dict | None) -> dict:
             doc = doc or {"jti": {}, "subjects": {}}
             change(doc)
-            # An entry is dropped only once no token it covers can still pass check_lifetime:
-            # after its expiry, or the longest lifetime after a subject revocation, plus the leeway.
-            doc["jti"] = {j: exp for j, exp in doc["jti"].items() if exp + LEEWAY_S > now}
-            doc["subjects"] = {k: t for k, t in doc["subjects"].items() if t + self.max_ttl_s + LEEWAY_S > now}
+            # An entry is dropped only once no token it covers can still pass check_lifetime.
+            # A token is accepted until exp + leeway inclusive, so an entry is kept that long.
+            # A token revoked with its user at t may claim an issue time up to t + leeway
+            # (check() counts that as "before"), live max_ttl from there, and be accepted for
+            # one more leeway: t + max_ttl + twice the leeway.
+            doc["jti"] = {j: exp for j, exp in doc["jti"].items() if exp + LEEWAY_S >= now}
+            doc["subjects"] = {k: t for k, t in doc["subjects"].items()
+                               if t + self.max_ttl_s + 2 * LEEWAY_S >= now}
             return doc
         self._cached = (now, self.store.update_control(self.KEY, edit))
 
@@ -155,8 +159,9 @@ class Revocations:
         issued per identity provider, so one tenant's admin must not be able to cancel a token
         of another tenant by naming its id."""
         now = self.clock()
-        if not math.isfinite(expires_at) or not now < expires_at <= now + self.max_ttl_s:
-            expires_at = now + self.max_ttl_s
+        latest = now + self.max_ttl_s + LEEWAY_S       # issued up to the leeway ahead of our clock
+        if not math.isfinite(expires_at) or not now < expires_at <= latest:
+            expires_at = latest
         key = self._token_key(tenant_id, jti) if tenant_id else jti
         self._update(lambda doc: doc["jti"].__setitem__(key, expires_at))
         return expires_at
@@ -175,8 +180,10 @@ class Revocations:
     def _subject_key(tenant_id: str, subject: str) -> str:
         return f"{tenant_id}/{subject}"       # a tenant id cannot contain "/"
 
-    def check(self, claims: dict) -> None:
-        doc = self._load()
+    def check(self, claims: dict, fresh: bool = False) -> None:
+        """Raise AuthError if these claims are revoked. `fresh` reads the list from the store
+        instead of this process's copy, which can be `cache_s` old."""
+        doc = self._load(fresh)
         sub, tenant = claims.get("sub"), claims.get("tenant_id")
         jti = claims.get("jti")
         # the bare id is how entries were written before they were scoped to a tenant

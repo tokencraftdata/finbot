@@ -76,6 +76,11 @@ class TurnCancelled(Exception):
     """The user (or an operator) cancelled this turn. Raised at the next heartbeat."""
 
 
+class TurnRevoked(Exception):
+    """The caller's access ended while the turn was running. Raised before the next model
+    call, tool call or commit; the reason is the one stored with the reply."""
+
+
 def cancel_key(session_id: str, msg_id: str) -> str:
     return f"cancel:{session_id}:{msg_id}"
 
@@ -113,8 +118,13 @@ class Worker:
         self.store.create(cs.session.session_id, tenant_id, dump_session(cs))
         return cs.session.session_id
 
-    def handle(self, session_id: str, msg_id: str, text: str, principal: dict | None = None) -> dict:
-        return self._alone(session_id, lambda: self._handle(session_id, msg_id, text, principal))
+    def handle(self, session_id: str, msg_id: str, text: str, principal: dict | None = None,
+               allowed: Callable[[], str] | None = None) -> dict:
+        """`allowed` says whether the caller may still run this turn: "" if so, else the reason.
+        It is asked before every model call, every tool call and the commit, so access that
+        ends while the turn runs stops it: the session is left as it was and the reply is
+        the fixed "sign in again". If it raises, the turn stops uncommitted."""
+        return self._alone(session_id, lambda: self._handle(session_id, msg_id, text, principal, allowed))
 
     def refuse(self, session_id: str, msg_id: str, text: str, reason: str,
                answer: str = replies.SIGN_IN_AGAIN) -> dict:
@@ -151,7 +161,8 @@ class Worker:
             with self._in_flight_lock:
                 self._in_flight.discard(session_id)
 
-    def _handle(self, session_id: str, msg_id: str, text: str, principal: dict | None = None) -> dict:
+    def _handle(self, session_id: str, msg_id: str, text: str, principal: dict | None = None,
+                allowed: Callable[[], str] | None = None) -> dict:
         self.store.claim(session_id, self.id, self.lease_s)          # LeaseHeld if another live owner
         version, state = self.store.load(session_id)
         prior = self.store.begin_turn(session_id, msg_id, self.id, text)
@@ -172,6 +183,11 @@ class Worker:
             cs.session.scopes = principal.get("scopes")
         key = cancel_key(session_id, msg_id)
 
+        def still_allowed():
+            reason = allowed() if allowed is not None else ""
+            if reason:
+                raise TurnRevoked(reason)
+
         def heartbeat():
             # Renew the lease before each model call so a long but healthy turn keeps
             # ownership. If another worker took over, claim() raises and the turn stops early
@@ -179,7 +195,8 @@ class Worker:
             self.store.claim(session_id, self.id, self.lease_s)
             if self.store.read_control(key):
                 raise TurnCancelled(msg_id)
-        cs.heartbeat = heartbeat
+            still_allowed()
+        cs.heartbeat, cs.still_allowed = heartbeat, still_allowed
         cs.msg_id = msg_id
         if self.action_checker is not None and self.store.unknown_actions(session_id):
             # A previous worker started an external action and died before recording the outcome.
@@ -190,16 +207,19 @@ class Worker:
                 raise TurnCancelled(msg_id)
             turn = self.bot.ask(cs, text)                             # a crash here commits nothing
             heartbeat()  # also observe cancellation during the final model call or output checks
-        except TurnCancelled:
+        except (TurnCancelled, TurnRevoked) as stop:
             # Commit the state as it was before the turn, with a fixed answer, so a resend of
-            # the same msg_id returns "cancelled" instead of running the turn again.
-            # Risk raised during the cancelled turn is kept: cancelling must not wash it out.
+            # the same msg_id returns that answer instead of running the turn again. Nothing
+            # the turn read or wrote is kept. Risk raised during the turn is: stopping it must
+            # not wash that out.
             before["memory"]["risk"] = max(before["memory"].get("risk", 0.0), cs.memory.risk)
-            meta = _fixed_meta("cancelled", "cancelled")
+            if isinstance(stop, TurnRevoked):
+                answer, meta = replies.SIGN_IN_AGAIN, _fixed_meta("identity", str(stop))
+            else:
+                answer, meta = replies.CANCELLED, _fixed_meta("cancelled", "cancelled")
             self.store.claim(session_id, self.id, self.lease_s)
-            new_version = self.store.commit_turn(session_id, msg_id, self.id, version, before,
-                                                 replies.CANCELLED, meta)
-            return {"answer": replies.CANCELLED, **meta, "version": new_version, "deduplicated": False}
+            new_version = self.store.commit_turn(session_id, msg_id, self.id, version, before, answer, meta)
+            return {"answer": answer, **meta, "version": new_version, "deduplicated": False}
         if turn.blocked_by == "unavailable":
             # Dependency outage: leave the turn uncommitted so the client can resend
             # the same msg_id later and get a real answer (not a cached apology).

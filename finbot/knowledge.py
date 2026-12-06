@@ -33,6 +33,7 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from urllib.parse import quote
 
 from .pii import mask_pii
 
@@ -59,9 +60,15 @@ def acl_of(owner: str, access: list[str] | None) -> str:
     return hashlib.sha256(json.dumps([owner, sorted(set(access or []))]).encode()).hexdigest()[:16]
 
 
-def owned_id(owner: str, doc_id: str) -> str:
-    """Ids are per owner: two tenants may both have a page "refunds". Shared pages keep the bare id."""
-    return doc_id if owner in ("", SHARED) else f"{owner}/{doc_id}"
+def chunk_id(owner: str, doc_id: object, version: object, n: int) -> str:
+    """One chunk's id: <page id>:v<version>:<n> for a shared page, with "<owner>/" in front for
+    any other. The page id and version are percent-encoded, so an id holds a "/" only after an
+    owner and a ":" only between its parts. Two different chunks then never share an id: not
+    a shared page named "m_100/fees" and tenant m_100's page "fees", nor page "a:v1" at
+    version 2 and page "a" at version "1:v2". An owner is a tenant id and holds neither
+    character. Ids of shared pages with plain names are what they always were."""
+    local = f"{quote(str(doc_id), safe='')}:v{quote(str(version), safe='')}:{n}"
+    return local if owner == SHARED else f"{owner}/{local}"
 
 
 def require_tenant_aware(kb) -> None:
@@ -154,7 +161,7 @@ def chunk_page(page: dict, max_words: int = 220, overlap: int = 40) -> list[Chun
         for i in range(0, len(words), step):
             window = words[i : i + max_words]
             chunks.append(Chunk(
-                id=f"{owned_id(owner, str(page['page_id']))}:v{page['version']}:{len(chunks)}",
+                id=chunk_id(owner, page["page_id"], page["version"], len(chunks)),
                 text=" ".join(window), title=page["title"], section=section,
                 source_url=page["url"], page_id=page["page_id"], version=page["version"],
                 updated=page["updated"], space=page.get("space", ""),

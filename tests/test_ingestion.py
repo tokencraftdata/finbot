@@ -148,6 +148,29 @@ class Owners(Stored):
         self.assertEqual(self.texts("chargeback fee", "m_100"), ["Chargeback fee is 15 dollars."])
         self.assertEqual(self.texts("chargeback fee", "m_200"), ["Chargeback fee is 40 dollars."])
 
+    def test_a_shared_page_cannot_take_the_id_of_a_tenants_page(self):
+        fee = "<p>Chargeback fee is {} dollars.</p>"
+        mine, shared = owned("m_100", "fees", 1, fee.format(15)), page("m_100/fees", 1, fee.format(99))
+        for order in ((("m_100", mine), ("*", shared)), (("*", shared), ("m_100", mine))):
+            with self.subTest(first=order[0][0]):
+                self.store = LocalVectorStore()
+                self.kb = VectorKnowledge(self.store, self.emb)
+                for owner, doc in order:
+                    self.ingest(owner, [doc])
+                self.assertEqual(len(self.store.records), 2)                          # neither overwrote the other
+                self.assertEqual(list(self.store.doc_index("m_100")), ["fees"])
+                self.assertEqual(list(self.store.doc_index("*")), ["m_100/fees"])
+                self.assertEqual(self.ingest("*", [], full_sync=True).deleted_docs, 1)   # the shared one goes
+                self.assertEqual(self.texts("chargeback fee", "m_100"), ["Chargeback fee is 15 dollars."])
+
+    def test_no_page_id_or_version_can_be_spelled_to_look_like_another_chunk(self):
+        from finbot.knowledge import chunk_id
+        ids = [chunk_id(owner, doc, version, 0) for owner, doc, version in (
+            ("*", "fees", 1), ("m_100", "fees", 1), ("*", "m_100/fees", 1),
+            ("*", "a:v1", 2), ("*", "a", "1:v2"), ("m_100", "a/b", 1), ("m_100", "a", "b:v1"), ("m_100", "a%2Fb", 1))]
+        self.assertEqual(len(set(ids)), len(ids), ids)
+        self.assertEqual(chunk_id("*", "101", 3, 0), "101:v3:0")                      # plain shared ids are as before
+
     def test_a_shared_page_is_found_by_every_tenant(self):
         self.ingest("*", [page("p1", 1, "<p>Refunds settle in 5 days.</p>")])
         for tenant in ("m_100", "m_200", ""):
@@ -210,6 +233,32 @@ class AccessChanges(Stored):
         self.store.upsert = upsert
         self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["admins"])])
         self.assertTrue(self.texts("velocity threshold", "m_100", ["admins"]))
+
+    def test_whatever_fails_after_access_changed_the_old_group_cannot_read_it(self):
+        class Down(HashingEmbedder):
+            def embed_documents(self, texts):
+                raise TimeoutError("embedding model timed out")
+
+        class Broken(HeadingChunker):
+            def chunk(self, doc):
+                raise RuntimeError("chunker failed")
+        for name, parts in (("embedding", (HeadingChunker(), Down())), ("chunking", (Broken(), self.emb))):
+            with self.subTest(fails=name):
+                self.store, cache = LocalVectorStore(), MemoryCache()
+                self.kb = CachedKnowledge(VectorKnowledge(self.store, self.emb), cache)
+                self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+                self.assertTrue(self.texts("velocity threshold", "m_100"))               # and the cache is warm
+                rep = IngestionPipeline(ListSource([owned("m_100", "risk", 1, self.BODY, ["admins"])]), *parts,
+                                        self.store, tenant_id="m_100").run()
+                self.assertEqual((rep.failed[0][0], rep.still_readable), ("risk", []))
+                self.assertEqual(self.texts("velocity threshold", "m_100"), [])
+                self.assertEqual(self.store.records, {})
+
+    def test_if_the_old_chunks_cannot_be_deleted_the_report_says_the_page_is_still_readable(self):
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        self.store.delete_ids = lambda ids: (_ for _ in ()).throw(TimeoutError("store down"))
+        rep = self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["admins"])])
+        self.assertEqual((rep.failed[0][0], rep.still_readable, rep.access_changed), ("risk", ["risk"], 0))
 
     def test_an_access_list_emptied_at_the_source_pulls_the_page(self):
         self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])

@@ -11,8 +11,10 @@
       3. chunk (strategy; optionally Claude-contextualised)
       4. embed in batches (Bedrock; retries + breaker)
       5. upsert new chunk ids, THEN delete the doc's old ids (no window with zero chunks)
-         If who may read it changed, the old chunks are deleted FIRST: a failure half way
-         then leaves the page missing, never readable by a group that lost access.
+         If who may read it changed, the old chunks are deleted as soon as that is known,
+         before screening, chunking or embedding: whatever fails afterwards, the page is
+         missing, never readable by a group that lost access. If that deletion itself
+         fails, the page is listed under `still_readable` for an operator.
     full_sync=True: docs that vanished from the source are deleted from the index.
 
 Access is not part of a document's version: a source can change who may read a page
@@ -44,6 +46,7 @@ class IngestReport:
     deleted_docs: int = 0
     masked_pii: int = 0
     access_changed: int = 0                           # re-indexed because who may read it changed
+    still_readable: list = field(default_factory=list)   # doc ids whose old access could not be removed
     seconds: float = 0.0
 
 
@@ -60,6 +63,17 @@ class IngestionPipeline:
         if INJECTION.search(_clean(doc["html"])):
             return "prompt_injection_pattern"
         return None
+
+    def _pull(self, have: dict, doc_id: str, rep: IngestReport) -> None:
+        """Remove a document's indexed chunks because they must no longer be read. If the store
+        refuses, say so in the report: the page is still readable as it was."""
+        if not have:
+            return
+        try:
+            self.store.delete_ids(have["ids"])
+        except Exception:
+            rep.still_readable.append(doc_id)
+            raise
 
     def to_record(self, doc: dict, c: Chunk, vector: list[float]) -> dict:
         return {"id": c.id, "doc_id": doc["page_id"], "tenant_id": self.tenant_id,
@@ -83,18 +97,22 @@ class IngestionPipeline:
                 if not access:
                     # Nobody is named, and nobody is not everybody. Pull what was indexed too:
                     # the page may have been readable until now.
-                    if have:
-                        self.store.delete_ids(have["ids"])
+                    self._pull(have, doc_id, rep)
                     raise ValueError('no access list: name the groups that may read it, or "*"')
                 acl = acl_of(owner, access)
                 if have.get("version") == str(doc["version"]) and have.get("acl") == acl:
                     rep.skipped_unchanged += 1
                     continue
+                if have and have.get("acl") != acl:
+                    # Access changed: the old chunks go now. Nothing below (a model call to
+                    # write context, an embedding call, the write) may keep them readable.
+                    self._pull(have, doc_id, rep)
+                    rep.access_changed += 1
+                    have = {}
                 reason = self.screen(doc)
                 if reason:
                     rep.quarantined.append((doc_id, reason))
-                    if doc_id in existing:      # a previously clean doc turned bad: pull it
-                        self.store.delete_ids(existing[doc_id]["ids"])
+                    self._pull(have, doc_id, rep)    # a previously clean doc turned bad
                     continue
                 # Mask the whole document BEFORE chunking: a card number split across a chunk
                 # boundary or an overlap would otherwise survive in both halves.
@@ -112,10 +130,6 @@ class IngestionPipeline:
                     vecs = self.embedder.embed_documents(
                         [f"{c.title} > {c.section}\n{c.context}\n{c.text}".strip() for c in batch])
                     records += [self.to_record(doc, c, v) for c, v in zip(batch, vecs, strict=True)]
-                if have and have.get("acl") != acl:
-                    self.store.delete_ids(have["ids"])       # access changed: old chunks go first
-                    rep.access_changed += 1
-                    have = {}
                 self.store.upsert(records)
                 stale = set(have.get("ids", [])) - {r["id"] for r in records}
                 if stale:

@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from finbot.agent_identity import allows, effective_scopes  # noqa: E402
 from finbot.http_api import App  # noqa: E402
 from finbot.security import (  # noqa: E402
+    LEEWAY_S,
     MAX_TOKEN_TTL_S,
     NO_SCOPES,
     AuthError,
@@ -21,6 +22,7 @@ from finbot.security import (  # noqa: E402
     Principal,
     Revocations,
     b64url_encode,
+    check_lifetime,
     hs256_sign,
 )
 from finbot.service import BadRequest  # noqa: E402
@@ -124,9 +126,34 @@ class Revocation(unittest.TestCase):
         self.addCleanup(r.store.close)
         for exp in (0, self.clock() - 1, float("nan"), float("inf"), self.clock() + 10 ** 9):
             with self.subTest(exp=exp):
-                self.assertAlmostEqual(r.revoke_token(f"j-{exp}", exp), self.clock() + r.max_ttl_s)
+                self.assertAlmostEqual(r.revoke_token(f"j-{exp}", exp), self.clock() + r.max_ttl_s + LEEWAY_S)
                 with self.assertRaises(AuthError):
                     r.check({"jti": f"j-{exp}", "sub": "u", "tenant_id": "t"})
+
+    def test_a_revocation_outlasts_a_token_issued_at_the_edge_of_the_leeway(self):
+        # Issued 30 s ahead of our clock (accepted), living the longest allowed, accepted for
+        # 30 s past its end: the revocation was dropped one minute before the token stopped working.
+        for how in ("token", "user"):
+            with self.subTest(revoked=how):
+                r = Revocations(SessionStore(clock=self.clock), self.clock)
+                self.addCleanup(r.store.close)
+                t = self.clock()
+                claims = {"jti": "edge-0001", "sub": "u9", "tenant_id": "m_100", "iat": t + LEEWAY_S,
+                          "exp": t + LEEWAY_S + MAX_TOKEN_TTL_S}
+                check_lifetime(claims, t)                                  # a token we accept
+                if how == "token":
+                    r.revoke_token("edge-0001", claims["exp"], "m_100")
+                else:
+                    r.revoke_subject("u9", "m_100")
+                self.clock.t = claims["exp"] + LEEWAY_S                    # the last second it is accepted
+                check_lifetime(claims, self.clock())
+                r.revoke_token("another", 0)                               # any write prunes the list
+                with self.assertRaises(AuthError):
+                    r.check(claims, fresh=True)
+                self.clock.t += 1
+                with self.assertRaises(AuthError):
+                    check_lifetime(claims, self.clock())                   # now the token itself is refused
+                self.clock.t = t
 
     def test_expires_at_must_be_a_finite_number(self):
         for bad in ("soon", True, -1):

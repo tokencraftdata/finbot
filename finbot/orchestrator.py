@@ -199,6 +199,8 @@ class ChatSession:
     pending_focus_notice: str | None = None   # set by the focus stage, shown to the model in the same turn
     # Transient per-turn controls, never persisted (dump_session ignores them):
     heartbeat: Callable[[], object] | None = field(default=None, repr=False, compare=False)  # renews the lease
+    # Raises if the caller may no longer run this turn (runtime.py). Called before every tool.
+    still_allowed: Callable[[], object] | None = field(default=None, repr=False, compare=False)
     deadline: float | None = field(default=None, repr=False, compare=False)
     nonce: str | None = field(default=None, repr=False, compare=False)
     msg_id: str | None = field(default=None, repr=False, compare=False)   # the client's id, for audit reconciliation
@@ -622,6 +624,8 @@ class Chatbot:
             for b in resp.content:
                 if b.type != "tool_use":
                     continue
+                if cs.still_allowed:      # access can end while the model was writing this call
+                    cs.still_allowed()
                 with self.telemetry.span(f"execute_tool {b.name}", gen_ai__operation__name="execute_tool",
                                          gen_ai__tool__name=b.name) as sp:
                     turn = current_turn()

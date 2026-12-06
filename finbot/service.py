@@ -39,9 +39,9 @@ class ChatService:
         self.worker, self.verifier, self.control = worker, verifier, control
         # inline: run the turn here; queue: enqueue it for a worker and wait for the commit (dispatch.py)
         from .dispatch import InlineDispatcher
-        self.dispatch = dispatcher or InlineDispatcher(worker)
         self.authz = authorizer or Authorizer()
         self.limiter, self.revocations, self.audit_path = limiter, revocations, audit_path
+        self.dispatch = dispatcher or InlineDispatcher(worker, revocations)
 
     def principal(self, token: str) -> Principal:
         return self.verifier.verify(token)  # AuthError -> 401

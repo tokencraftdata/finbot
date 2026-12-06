@@ -180,7 +180,7 @@ class AccessWhenItRuns(Queued):
     def test_when_the_revocation_list_cannot_be_read_the_request_waits(self):
         self.queue_one()
         check = self.workers.revocations.check
-        self.workers.revocations.check = lambda claims: (_ for _ in ()).throw(TimeoutError("store down"))
+        self.workers.revocations.check = lambda claims, fresh=False: (_ for _ in ()).throw(TimeoutError())
         self.consumer.poll_once()
         self.assertEqual((self.worker_calls.calls, self.consumer.stats.retried, self.queue.dlq), (0, 1, []))
         self.assertIsNone(self.store.reply(self.sid, "msg-0001"))    # not answered, and not lost
@@ -193,6 +193,97 @@ class AccessWhenItRuns(Queued):
         self.queue_one()
         self.workers.revocations.revoke_token(self.principal.token_id, tenant_id="m_200")
         self.consumer.poll_once()
+        self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
+
+
+class AccessWhileItRuns(Queued):
+    """A turn can run for a while. Access that ends after it started stops it at the next model
+    call, tool call or commit: nothing more is read, and the answer is not released."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_workers = False
+        self.principal = self.api.verifier.verify(self.token)
+        self.tools = []
+        box = self.workers.toolbox
+        runner = box._runner
+        self.in_tool = None
+
+        def recording(session):
+            run = runner(session)
+
+            def call(name, args):
+                self.tools.append(name)
+                if self.in_tool:
+                    self.in_tool()
+                return run(name, args)
+            return call
+        box._runner = recording
+        self.engine = self.workers.chatbot.engine()
+        self.create, self.in_model = self.engine.create, None
+
+        def create(*a, **k):
+            resp = self.create(*a, **k)
+            if self.in_model:
+                self.in_model(resp)
+            return resp
+        self.engine.create = create
+
+    def revoke(self, *_):
+        self.in_model = self.in_tool = None
+        self.workers.revocations.revoke_token(self.principal.token_id, tenant_id="m_100")
+
+    def run_one(self):
+        self.api.service.send(self.token, self.sid, "msg-0001", f"why did {DECLINED} fail?")
+        self.consumer.poll_once()
+        return self.store.reply(self.sid, "msg-0001")
+
+    def refused(self, r, reason="revoked"):
+        self.assertEqual((r["answer"], r["blocked_by"], r["reasons"]), (replies.SIGN_IN_AGAIN, "identity", [reason]))
+        self.assertEqual(self.store.load(self.sid)[1]["history"], [])       # nothing the turn read is kept
+        self.assertEqual((self.queue.items, self.queue.dlq), ([], []))
+
+    def test_it_normally_reads_records(self):
+        self.assertIn("declined", self.run_one()["answer"])
+        self.assertIn("get_transaction", self.tools)
+
+    def test_revoked_while_the_model_writes_its_first_reply_no_tool_runs(self):
+        self.in_model = self.revoke
+        self.refused(self.run_one())
+        self.assertEqual(self.tools, [])
+
+    def test_revoked_during_one_tool_call_no_further_tool_runs(self):
+        self.in_tool = self.revoke
+        self.refused(self.run_one())
+        self.assertEqual(len(self.tools), 1)
+
+    def test_revoked_while_the_answer_is_written_it_is_not_released(self):
+        self.in_model = lambda resp: resp.stop_reason != "tool_use" and self.revoke()
+        self.refused(self.run_one())
+
+    def test_a_group_removed_while_it_runs_stops_it(self):
+        now = {"role": "customer", "groups": [], "scopes": None}
+        self.consumer.current_access = lambda tenant, subject: now
+        self.token = self.api.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer",
+                                              "groups": ["vip"]})
+        self.sid = self.api.service.start(self.token)
+        now["groups"] = ["vip"]
+        self.in_model = lambda resp: now.update(groups=[])
+        self.refused(self.run_one(), "access_reduced")
+        self.assertEqual(self.tools, [])
+
+    def test_when_access_cannot_be_checked_mid_turn_nothing_is_committed_and_it_is_retried(self):
+        check = self.workers.revocations.check
+
+        def down(resp):
+            self.in_model = None
+            self.workers.revocations.check = lambda claims, fresh=False: (_ for _ in ()).throw(TimeoutError())
+        self.in_model = down
+        self.assertIsNone(self.run_one())
+        self.assertEqual((self.tools, self.consumer.stats.retried, self.queue.dlq), ([], 1, []))
+        self.workers.revocations.check = check
+        self.clock.t += 60
+        self.consumer.poll_once()                                    # the lease was given back
         self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
 
 
@@ -209,7 +300,7 @@ class Directory(Queued):
                                               "groups": ["risk", "tier2"]})
         self.sid = self.api.service.start(self.token)
         self.ran = []
-        self.consumer.worker.handle = lambda sid, msg, text, principal=None: (
+        self.consumer.worker.handle = lambda sid, msg, text, principal=None, allowed=None: (
             self.ran.append(principal), {"answer": "ok", "blocked_by": None})[1]
 
     def test_a_removed_group_and_a_narrowed_scope_are_not_used(self):
@@ -233,13 +324,24 @@ class Directory(Queued):
 
 
 class InlineMode(unittest.TestCase):
+    def test_a_token_revoked_while_the_turn_runs_stops_it(self):
+        c = container(Clock())
+        self.addCleanup(c.close)
+        token = c.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"})
+        sid = c.service.start(token)
+        engine, jti = c.chatbot.engine(), c.verifier.verify(token).token_id
+        create = engine.create
+        engine.create = lambda *a, **k: (create(*a, **k), c.revocations.revoke_token(jti, tenant_id="m_100"))[0]
+        r = c.service.send(token, sid, "msg-0001", f"why did {DECLINED} fail?")
+        self.assertEqual((r["answer"], r["blocked_by"], r["tools"]), (replies.SIGN_IN_AGAIN, "identity", []))
+
     def test_the_turn_runs_with_the_access_in_the_token(self):
         c = container(Clock())
         self.addCleanup(c.close)
         seen = []
         handle = c.worker.handle
-        c.worker.handle = lambda sid, msg, text, principal=None: (seen.append(principal), handle(sid, msg, text,
-                                                                                                principal))[1]
+        c.worker.handle = lambda sid, msg, text, principal=None, allowed=None: (
+            seen.append(principal), handle(sid, msg, text, principal, allowed))[1]
         token = c.verifier.issue({"sub": "u1", "tenant_id": "m_100", "role": "customer"})
         c.service.send(token, c.service.start(token), "msg-0001", f"why did {DECLINED} fail?")
         self.assertEqual(seen, [{"role": "customer", "groups": [], "scopes": None}])

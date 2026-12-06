@@ -115,15 +115,23 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   delivery, and a directory where one is connected (`QueueConsumer(current_access=...)`). A
   request whose caller's access ended is not run: it gets a fixed reply, stored like a turn, so
   the client stops waiting. If the check cannot be made the message waits on the queue.
+  The same check runs while the turn does, inline or queued: before each model call, each
+  tool call and the commit, against the stored revocation list, not a cached copy. Access
+  that ends mid-turn stops it; the session is left as it was.
 - Knowledge is searched per tenant. A page names its owner (`tenant_id`, or `"*"` for pages
   shared with every tenant) and its readers (`access`, or `"*"`); a page with neither is read by
   nobody. Every backend filters both inside its query, and one that would ignore the tenant is
   refused at start-up. Ids, sync and deletion are per owner.
 - A change of who may read a page is applied even when its text and version are the same: the
-  old chunks are deleted first, then the page is indexed again. Search results are cached under
+  old chunks are deleted as soon as the change is seen, before chunking or embedding, then
+  the page is indexed again. If that deletion fails the report lists the page as
+  `still_readable`. Chunk ids encode owner, page id and version so that none can be spelled
+  to match another's. Search results are cached under
   the tenant and a fingerprint of the index, and not at all for a backend that has none.
   `reconcile_index` reports `access_differs`.
-- A tenant's admin revokes a token id within that tenant only.
+- A tenant's admin revokes a token id within that tenant only. Revocations are kept through
+  the whole window a token can be accepted in: the leeway before issue, the lifetime, and the
+  leeway after expiry.
 - Threat model (`docs/threat-model.md`).
 
 ### Changed
