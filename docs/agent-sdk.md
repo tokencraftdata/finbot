@@ -212,9 +212,25 @@ like any other. The tool is given only what the grant proves.
 | its own OS user | the session store, the model, the agents' settings |
 
 `deploy/k8s/tool-runner.yaml` is the pod, its service and its network policies. It has not been
-applied to a cluster. Three things it does not do: the call is plain HTTP inside the cluster; a
-grant can be used again until it expires (five minutes) by whoever holds it; and calls in one
-pod share its `/tmp`, so tenants that must not share a hostile tool need a Deployment each.
+applied to a cluster.
+
+Calls in one pod run as the pod's one OS user, so the runner keeps them apart itself:
+
+- **One tenant set per pod.** `FINBOT_TOOL_TENANTS` names the tenants a pod serves, and a grant
+  for any other is refused with 403 even though it is valid. A Deployment per tenant is then a
+  rule the runner enforces, not a routing convention. `"*"` serves every tenant and has to be
+  written out: it says the tool is trusted not to mix them.
+- **Nothing a call writes outlives it.** With `FINBOT_TOOL_SCRATCH` (and `FINBOT_TOOL_SWEEP` for
+  the other folders the pod can write to, `/dev/shm`), each call works in a new folder, and when
+  it ends that folder and anything it left beside it are removed (`sandbox.Scratch`). The
+  pod's root file system is read-only, so those folders are everywhere it can write.
+
+What it still does not do: the call is plain HTTP inside the cluster; a grant can be used again
+until it expires (five minutes) by whoever holds it; two calls running at the same moment in
+one pod can see each other's files; and a tool process can read another process of its user
+where the kernel allows it. The last two stay inside the tenants the pod serves. One call at a
+time (`--workers 1 --threads 1`) closes the first; a pod or microVM per call closes both.
+
 Every call (an INFO line; the runner turns INFO on when the pod starts it, `LOG_LEVEL` changes
 it) and every refused grant is logged, without arguments.
 

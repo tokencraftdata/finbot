@@ -23,9 +23,18 @@ id; arguments and results are not.
 
 Not covered: the call travels as plain HTTP inside the cluster, and a grant can be used again
 until it expires (five minutes), by whoever holds it. Both ends are the platform's own pods.
-The pod does not separate one call from the next: every call runs as the pod's one user and
-shares its /tmp, so a hostile tool can carry data from one call to another. Tenants that must
-not share such a tool each need their own Deployment of it.
+
+Calls in one pod. Every call runs as the pod's one OS user, so the pod keeps them apart in two
+ways. A pod serves only the tenants it is started for (FINBOT_TOOL_TENANTS): a grant for any
+other tenant is refused, so a Deployment per tenant is enforced by the runner and not left to
+routing. And a call's files do not outlive it (FINBOT_TOOL_SCRATCH, sandbox.Scratch): its
+working folder, and anything it left in the folders the pod can write to, are removed when it
+ends.
+
+Still not separated: two calls running at the same moment in one pod can see each other's
+files, and a tool process can read the memory of another process of its user where the kernel
+lets it. Both stay inside the tenants the pod serves. A tool that must not carry anything
+between two people of one tenant needs a pod, or a microVM, per call.
 """
 from __future__ import annotations
 
@@ -44,7 +53,7 @@ from urllib.parse import urlsplit
 from .agent_identity import GrantDenied, GrantIssuer
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _token
 from .keys import PublicKeyVerifier
-from .sandbox import MAX_REPLY_BYTES, SandboxError, sandboxed, write_key, writing
+from .sandbox import MAX_REPLY_BYTES, SandboxError, Scratch, sandboxed, write_key, writing
 from .security import AuthError
 
 log = logging.getLogger("finbot.tools")
@@ -59,10 +68,15 @@ class ToolRunner:
 
     def __init__(self, tools: dict[str, tuple[str, str]], grants: GrantIssuer, agent: str, *,
                  audience: str | None = None, root: str | None = None, timeout_s: float = 5.0,
-                 memory_mb: int = 512):
+                 memory_mb: int = 512, tenants: Iterable[str] | None = None, scratch: Scratch | None = None):
+        """`tenants`: the only tenants this runner serves (None: any, for a tool that is trusted
+        with all of them). `scratch`: where calls work, emptied after each one."""
         if not tools:
             raise ValueError("a tool runner needs at least one tool")
-        kw: dict[str, Any] = {"timeout_s": timeout_s, "memory_mb": memory_mb}
+        self.tenants = None if tenants is None else frozenset(tenants)
+        if self.tenants is not None and not self.tenants:
+            raise ValueError("a tool runner bound to tenants needs at least one")
+        kw: dict[str, Any] = {"timeout_s": timeout_s, "memory_mb": memory_mb, "scratch": scratch}
         if root is not None:
             kw["root"] = root
         self.tools: dict[str, tuple[Callable[[Any, dict], dict], str]] = {}
@@ -113,6 +127,8 @@ class ToolRunner:
                                needed=scope, actor=self.agent, audience=self.audience, exact=True)
         if g.subject != who["subject"]:
             raise GrantDenied("grant is for another person")
+        if self.tenants is not None and g.tenant_id not in self.tenants:
+            raise GrantDenied("this pod does not serve that tenant")     # a good grant, sent to the wrong pod
         proven = {"tenant_id": g.tenant_id, "subject": g.subject, "session_id": g.session_id,
                   "agent": g.actor, "scopes": sorted(g.scopes)}
         # For a write: the platform's key for this call, the same on every attempt. It is not
@@ -183,6 +199,12 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
         FINBOT_TOOL_ROOT           folder the tool modules are imported from
         FINBOT_GRANT_PUBLIC_DER    the grant key's public half (base64 DER, from kms get-public-key)
         FINBOT_GRANT_KID           its key id, as the agent's grants name it
+        FINBOT_TOOL_TENANTS        the tenants this pod serves, comma separated. "*" serves all
+                                   of them, and says the tool is trusted not to mix them up
+        FINBOT_TOOL_SCRATCH        optional: an empty folder of the pod's own where calls work;
+                                   it is emptied after every call
+        FINBOT_TOOL_SWEEP          optional, with FINBOT_TOOL_SCRATCH: other folders the pod's
+                                   user can write to (/dev/shm), comma separated, emptied too
         LOG_LEVEL                  optional, default INFO: each call is one INFO line
 
     There is no shared-secret mode: a pod that could check a grant with a secret could also make one."""
@@ -190,7 +212,7 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
     if env is None:            # the pod's own start: without this the per-call INFO lines are dropped
         logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     missing = [k for k in ("FINBOT_TOOLS", "FINBOT_TOOL_AGENT", "FINBOT_TOOL_ROOT", "FINBOT_GRANT_PUBLIC_DER",
-                           "FINBOT_GRANT_KID") if not e.get(k)]
+                           "FINBOT_GRANT_KID", "FINBOT_TOOL_TENANTS") if not e.get(k)]
     if missing:
         raise ValueError(f"tool runner needs {', '.join(missing)}")
     tools: dict[str, tuple[str, str]] = {}
@@ -201,4 +223,12 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
             raise ValueError("FINBOT_TOOLS entries are name=package.module:function@resource:read")
         tools[name] = (target, scope)
     verifier = PublicKeyVerifier(base64.b64decode(e["FINBOT_GRANT_PUBLIC_DER"]), e["FINBOT_GRANT_KID"])
-    return ToolRunner(tools, GrantIssuer(signer=verifier), e["FINBOT_TOOL_AGENT"], root=e["FINBOT_TOOL_ROOT"])
+    named = {t.strip() for t in e["FINBOT_TOOL_TENANTS"].split(",") if t.strip()}
+    if not named or ("*" in named and len(named) > 1):
+        raise ValueError('FINBOT_TOOL_TENANTS is a list of tenants, or "*" alone')
+    sweep = tuple(d.strip() for d in e.get("FINBOT_TOOL_SWEEP", "").split(",") if d.strip())
+    if sweep and not e.get("FINBOT_TOOL_SCRATCH"):
+        raise ValueError("FINBOT_TOOL_SWEEP needs FINBOT_TOOL_SCRATCH")
+    scratch = Scratch(e["FINBOT_TOOL_SCRATCH"], sweep) if e.get("FINBOT_TOOL_SCRATCH") else None
+    return ToolRunner(tools, GrantIssuer(signer=verifier), e["FINBOT_TOOL_AGENT"], root=e["FINBOT_TOOL_ROOT"],
+                      tenants=None if named == {"*"} else named, scratch=scratch)

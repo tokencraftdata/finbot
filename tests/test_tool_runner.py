@@ -5,7 +5,9 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -23,7 +25,7 @@ from test_agentkit import Script, calls, text  # noqa: E402
 
 from finbot.agent_identity import GrantIssuer  # noqa: E402
 from finbot.agentkit import AgentSpec, Platform, Tool  # noqa: E402
-from finbot.sandbox import writing  # noqa: E402
+from finbot.sandbox import Scratch, writing  # noqa: E402
 from finbot.security import Principal  # noqa: E402
 from finbot.tool_runner import ToolRunner, from_env, remote  # noqa: E402
 
@@ -123,6 +125,38 @@ class ToolPod(unittest.TestCase):
             agent.ask(session, "and again?", ANA)
         self.assertEqual([json.loads(body)["key"] for body, _ in self.sent], ["", "5e6f"])
 
+    def test_a_pod_serves_only_the_tenants_it_was_started_for(self):
+        beta = ToolRunner(TOOLS, self.pod_grants, "triage", root=HERE, tenants={"sec_beta"})
+        with self.assertLogs("finbot.tools", "WARNING") as seen:
+            code, reply = self.post(self.WHO, self.grant(), runner=beta)      # a good grant, the wrong pod
+        self.assertEqual((code, "data" in reply), (403, False))
+        self.assertIn("does not serve that tenant", "\n".join(seen.output))
+        alpha = ToolRunner(TOOLS, self.pod_grants, "triage", root=HERE, tenants={"sec_alpha", "sec_gamma"})
+        self.assertEqual(self.post(self.WHO, self.grant(), runner=alpha)[0], 200)
+        with self.assertRaises(ValueError):
+            ToolRunner(TOOLS, self.pod_grants, "triage", root=HERE, tenants=set())
+
+    def test_what_a_call_leaves_behind_is_gone_before_the_next_call(self):
+        root, shm = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(lambda: [shutil.rmtree(d, ignore_errors=True) for d in (root, shm)])
+        pod = ToolRunner({"leave": ("sandbox_tools:leave", "intel:read"), "find": ("sandbox_tools:find", "intel:read")},
+                         self.pod_grants, "triage", root=HERE, scratch=Scratch(root, (shm,)))
+
+        def call(tool, who, grant):
+            body = json.dumps({"caller": who, "args": {"folders": [root, shm]}}).encode()
+            code, raw = self.wire(body, grant, path=f"/v1/tools/{tool}", runner=pod)
+            self.assertEqual(code, 200)
+            return json.loads(raw)["data"]
+        left = call("leave", self.WHO, self.grant())
+        self.assertEqual(len(left["left"]), 4)                            # it wrote everywhere it tried
+        self.assertTrue(left["tmpdir"].startswith(os.path.realpath(root)) or left["tmpdir"].startswith(root))
+        other = {**self.WHO, "tenant_id": "sec_beta", "session_id": "sec_beta.s-9"}
+        seen = call("find", other, self.grant(tenant_id="sec_beta", session_id="sec_beta.s-9"))
+        self.assertEqual(seen, {"seen": []})
+        self.assertEqual(os.listdir(shm), [Scratch.MARK])
+        self.assertEqual(sorted(os.listdir(root)), [Scratch.MARK, f"w-{os.getpid()}"])
+        self.assertEqual(os.listdir(os.path.join(root, f"w-{os.getpid()}")), [])
+
     def test_no_grant_or_a_wrong_one_runs_nothing(self):
         forged = GrantIssuer(key=b"k" * 32, kid=self.kid)             # someone who can reach the pod, not KMS
         cases = {"no grant": "", "not a grant": "abc", "forged": self.grant(forged),
@@ -199,8 +233,18 @@ class ToolPod(unittest.TestCase):
     def test_the_pod_starts_from_its_settings_with_a_public_key_only(self):
         env = {"FINBOT_TOOLS": "lookup=sandbox_tools:lookup@intel:read", "FINBOT_TOOL_AGENT": "triage",
                "FINBOT_TOOL_ROOT": HERE, "FINBOT_GRANT_PUBLIC_DER": base64.b64encode(self.der).decode(),
-               "FINBOT_GRANT_KID": self.kid}
+               "FINBOT_GRANT_KID": self.kid, "FINBOT_TOOL_TENANTS": "sec_alpha, sec_gamma"}
         self.assertEqual(self.post(self.WHO, self.grant(), runner=from_env(env))[0], 200)
+        self.assertEqual(from_env(env).tenants, {"sec_alpha", "sec_gamma"})
+        self.assertIsNone(from_env({**env, "FINBOT_TOOL_TENANTS": "*"}).tenants)   # said out loud, not by default
+        scratch = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, scratch, True)
+        self.assertEqual(self.post(self.WHO, self.grant(), runner=from_env({**env, "FINBOT_TOOL_SCRATCH": scratch}))[0],
+                         200)
+        for bad in ({"FINBOT_TOOL_TENANTS": "sec_alpha,*"}, {"FINBOT_TOOL_TENANTS": " , "},
+                    {"FINBOT_TOOL_SWEEP": scratch}, {"FINBOT_TOOL_SCRATCH": os.path.join(scratch, "missing")}):
+            with self.assertRaises(ValueError):
+                from_env({**env, **bad})
         for missing in env:
             with self.assertRaises(ValueError):
                 from_env({k: v for k, v in env.items() if k != missing})
@@ -210,6 +254,40 @@ class ToolPod(unittest.TestCase):
         with mock.patch.dict(os.environ, env), mock.patch("logging.basicConfig") as configured:
             from_env()
         configured.assert_called_once_with(level="INFO")
+
+
+class ScratchFolders(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_a_folder_something_else_uses_is_refused_because_it_would_be_emptied(self):
+        with open(os.path.join(self.root, "someone-elses.txt"), "w") as f:
+            f.write("keep me")
+        for root, also in ((self.root, ()), (tempfile.mkdtemp(dir=self.root), (self.root,))):
+            with self.assertRaises(ValueError):
+                Scratch(root, also)
+        self.assertTrue(os.path.exists(os.path.join(self.root, "someone-elses.txt")))
+        with self.assertRaises(ValueError):
+            Scratch(os.path.join(self.root, "missing"))
+
+    def test_a_runner_that_starts_again_takes_its_folder_back_and_clears_a_dead_workers(self):
+        first = Scratch(self.root)
+        with first.folder():
+            pass
+        os.makedirs(os.path.join(self.root, "w-999999999", "tool-left"))      # a worker that was killed mid-call
+        again = Scratch(self.root)                                         # marked: accepted though not empty
+        with again.folder():
+            pass
+        self.assertEqual(sorted(os.listdir(self.root)), [Scratch.MARK, f"w-{os.getpid()}"])
+
+    def test_a_call_that_is_still_running_keeps_its_folder(self):
+        scratch = Scratch(self.root)
+        with scratch.folder() as slow:
+            with scratch.folder() as quick:
+                self.assertNotEqual(slow, quick)
+            self.assertEqual((os.path.isdir(slow), os.path.exists(quick)), (True, False))
+        self.assertEqual(os.listdir(os.path.dirname(slow)), [])
 
 
 class Client(unittest.TestCase):
@@ -235,6 +313,11 @@ class Manifest(unittest.TestCase):
             self.assertIn(line, pod)
         self.assertIn("matchExpressions: [{key: app, operator: NotIn, values: [finbot-tool]}]", net)
         self.assertIn("name: default-deny", net)
+        # one tenant set per Deployment, and nothing a call writes outlives it
+        for line in ("{name: FINBOT_TOOL_TENANTS, value: REPLACE_ME}", "{name: FINBOT_TOOL_SCRATCH, value: /tmp}",
+                     "{name: FINBOT_TOOL_SWEEP, value: /dev/shm}"):
+            self.assertIn(line, pod)
+        self.assertEqual(re.findall(r"mountPath: (\S+)\}", pod), ["/tmp"])  # the only writable mount is swept
         self.assertIn("kind: PodDisruptionBudget", pod)
         self.assertIn("livenessProbe:\n            tcpSocket:", pod)    # a busy pod must not look dead
         # room for every tool process the pod can run at once: workers x threads x the runner's default

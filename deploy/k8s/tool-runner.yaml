@@ -8,10 +8,14 @@
 # the public key and can never make one. Build the image FROM the finbot image with the tool
 # modules added under /tools. Use one Deployment per set of tools that may share a pod.
 #
-# What this pod does NOT separate: one call from the next. Every call runs as the pod's one user
-# and /tmp lasts as long as the pod, so a hostile tool can leave a file in one call and read it in
-# another, for another tenant. If tenants must not share a hostile tool, give each tenant (or each
-# group that may mix) its own Deployment of it.
+# Calls in one pod run as the pod's one user. Two settings keep them apart:
+#   - FINBOT_TOOL_TENANTS: the runner refuses a grant for any tenant not listed. Give each tenant
+#     (or each group that may mix) its own Deployment of a tool that is not trusted.
+#   - FINBOT_TOOL_SCRATCH and FINBOT_TOOL_SWEEP: the folders this pod can write to (the root
+#     file system is read-only, so that is /tmp and /dev/shm). Each call works in a new folder
+#     and everything it leaves in them is removed when it ends.
+# Not separated: calls running at the same moment, and what a process can read of another
+# process of its user. Set --workers 1 --threads 1 to run one call at a time.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -49,6 +53,9 @@ spec:
             - {name: FINBOT_TOOLS, value: "lookup=vendor_tools.intel:lookup@intel:read"}
             - {name: FINBOT_TOOL_AGENT, value: triage}
             - {name: FINBOT_TOOL_ROOT, value: /tools}
+            - {name: FINBOT_TOOL_TENANTS, value: REPLACE_ME}   # the tenants this Deployment serves
+            - {name: FINBOT_TOOL_SCRATCH, value: /tmp}
+            - {name: FINBOT_TOOL_SWEEP, value: /dev/shm}
             # aws kms get-public-key --key-id <FINBOT_GRANT_KMS_KEY_ID> --query PublicKey --output text
             - {name: FINBOT_GRANT_PUBLIC_DER, value: REPLACE_ME}
             - {name: FINBOT_GRANT_KID, value: REPLACE_ME}      # the key id after "key/"
@@ -71,7 +78,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           volumeMounts:
-            - {name: tmp, mountPath: /tmp}        # working folders; shared by every call, see the top
+            - {name: tmp, mountPath: /tmp}        # working folders; emptied after every call
       volumes:
         - name: tmp
           emptyDir: {medium: Memory, sizeLimit: 64Mi}

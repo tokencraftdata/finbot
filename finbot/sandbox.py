@@ -3,9 +3,11 @@
 A tool written by another team is code the agent should not have to trust. Wrapped with
 `sandboxed("package.module:function")`, the function runs in a child Python process that gets:
 
-    no inherited environment   credentials, tokens and settings are not handed to it
+    no inherited environment   credentials, tokens and settings are not handed to it (it is
+                               told one thing: TMPDIR, its working folder)
     no shared memory           the conversation, other sessions and keys are not in its process
-    an empty working folder    removed afterwards
+    an empty working folder    removed afterwards; with a `Scratch`, so is anything the call
+                               left elsewhere in the folders the tool's user can write to
     a time limit               the process group is killed when it passes
     resource limits            CPU seconds, address space (where the OS enforces it), open
                                files, no new processes, and no file larger than the reply cap
@@ -27,10 +29,13 @@ import contextlib
 import contextvars
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from typing import Any
@@ -64,11 +69,92 @@ def writing(key: str) -> Iterator[None]:
         _WRITE_KEY.reset(token)
 
 
+class Scratch:
+    """Working folders for tool calls, under folders this runner owns, with nothing kept.
+
+    A tool process may write wherever its OS user may. In a pod whose root file system is
+    read-only that is a short list of mounts, and those are what `root` and `also` name. Each
+    call gets a new folder under `root`; when the call ends, that folder goes, and so does
+    everything else in `root` and in every `also` folder that is not the working folder of a
+    call still running. A file one call leaves behind is therefore gone before the next call
+    starts, unless the two overlap.
+
+    Every folder named here is emptied again and again, so each must be the runner's alone:
+    one that is not empty and was not marked by an earlier runner is refused."""
+    MARK = ".finbot-scratch"
+    WORKER = re.compile(r"^w-(\d+)$")
+
+    def __init__(self, root: str, also: tuple[str, ...] = ()):
+        self.root, self.also = os.path.abspath(root), tuple(os.path.abspath(d) for d in also)
+        for d in (self.root, *self.also):
+            if not os.path.isdir(d):
+                raise ValueError(f"scratch folder {d} does not exist")
+            held = set(os.listdir(d))
+            if held and self.MARK not in held and not all(self.WORKER.match(n) for n in held):
+                raise ValueError(f"scratch folder {d} is in use by something else; it would be emptied")
+            with open(os.path.join(d, self.MARK), "w"):
+                pass
+        self._live: set[str] = set()
+        self._lock = threading.Lock()
+
+    def _mine(self) -> str:
+        """This process's own folder: a server may fork workers after the Scratch is made."""
+        mine = os.path.join(self.root, f"w-{os.getpid()}")
+        os.makedirs(mine, mode=0o700, exist_ok=True)
+        return mine
+
+    @contextlib.contextmanager
+    def folder(self) -> Iterator[str]:
+        work = tempfile.mkdtemp(prefix="tool-", dir=self._mine())
+        with self._lock:
+            self._live.add(work)
+        try:
+            yield work
+        finally:
+            with self._lock:
+                self._live.discard(work)
+                live = set(self._live)
+            self._sweep(live)
+
+    def _sweep(self, live: set[str]) -> None:
+        mine = self._mine()
+        for name in os.listdir(mine):
+            if os.path.join(mine, name) not in live:
+                _remove(os.path.join(mine, name))
+        for d in (self.root, *self.also):
+            for name in os.listdir(d):
+                other = self.WORKER.match(name) if d == self.root else None
+                if name == self.MARK or (other and _alive(int(other.group(1)))):
+                    continue                       # another worker's calls, which it sweeps itself
+                _remove(os.path.join(d, name))
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _remove(path: str) -> None:
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass                                       # gone already, or not ours to remove
+
+
 def sandboxed(target: str, *, timeout_s: float = 5.0, memory_mb: int = 512, cpu_s: int = 5,
-              root: str = ROOT) -> Callable[[Any, dict], dict]:
+              root: str = ROOT, scratch: Scratch | None = None) -> Callable[[Any, dict], dict]:
     """A handler for finbot.agentkit.Tool that runs `target` ("package.module:function") in a
     child process. The function takes (caller: dict, args: dict) and returns the result envelope.
-    `root` is the folder the module is imported from; nothing else is put on the import path."""
+    `root` is the folder the module is imported from; nothing else is put on the import path.
+    With `scratch`, the call's working folder is made there and what the call leaves is removed."""
     module, _, func = target.partition(":")
     if not module or not func or not all(p.isidentifier() for p in [*module.split("."), func]):
         raise ValueError(f"target must be 'package.module:function', got {target!r}")
@@ -82,13 +168,14 @@ def sandboxed(target: str, *, timeout_s: float = 5.0, memory_mb: int = 512, cpu_
         if write_key():                            # a journaled write: the child cannot call write_key()
             who["write_key"] = write_key()
         request = json.dumps({"caller": _plain(who), "args": args})
-        with tempfile.TemporaryDirectory(prefix="tool-") as work:
+        with (scratch.folder() if scratch else tempfile.TemporaryDirectory(prefix="tool-")) as work:
             out_path = os.path.join(work, "reply.json")
             with open(out_path, "wb") as out:
                 proc = subprocess.Popen(  # noqa: S603 - fixed argv; target was validated above
                     [sys.executable, "-I", "-S", os.path.abspath(__file__), root, module, func,
                      str(memory_mb), str(cpu_s), str(MAX_REPLY_BYTES)],
-                    stdin=subprocess.PIPE, stdout=out, stderr=subprocess.DEVNULL, cwd=work, env={},
+                    stdin=subprocess.PIPE, stdout=out, stderr=subprocess.DEVNULL, cwd=work,
+                    env={"TMPDIR": work},          # where a temp file goes unless the tool says otherwise
                     start_new_session=True, close_fds=True)
                 try:
                     proc.communicate(request.encode(), timeout=timeout_s)
