@@ -1,4 +1,4 @@
-"""Draw the whole architecture as an Excalidraw file: docs/diagrams/finbot-architecture.excalidraw.
+"""Draw the whole architecture as an Excalidraw file: docs/diagrams/finbot-service.excalidraw.
 
     python docs/diagrams/make_excalidraw.py [preview.svg]
 
@@ -167,7 +167,7 @@ def architecture() -> Drawing:
 
 def main() -> None:
     d = architecture()
-    with open(os.path.join(HERE, "finbot-architecture.excalidraw"), "w") as f:
+    with open(os.path.join(HERE, "finbot-service.excalidraw"), "w") as f:
         f.write(d.excalidraw() + "\n")
     if len(sys.argv) > 1:
         with open(sys.argv[1], "w") as f:
