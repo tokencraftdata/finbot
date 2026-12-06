@@ -56,11 +56,13 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   The lease is renewed before each model call, and a turn whose write tool already ran is
   committed even if the model then fails, so a resend does not repeat the change.
 - One agent can ask another while it works (`Platform.link`): the question runs as the same
-  person under the target's roles, the chain is in the grant, a chain cannot loop, and the answer
-  is screened as tool data.
+  person under the target's roles with read scopes only, the chain is in the grant, a chain
+  cannot loop, and the answer is screened as tool data.
 - Tool sandbox (`finbot/sandbox.py`): a tool can run in its own process with no inherited
   environment, a time limit and resource limits. It does not block the network; the memory limit
   holds on Linux only.
+- Fixed in the agent kit: a failed turn was not undone when old turns had been dropped to make
+  room in the same request.
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
 - Threat model (`docs/threat-model.md`).
 

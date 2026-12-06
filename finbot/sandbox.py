@@ -3,8 +3,8 @@
 A tool written by another team is code the agent should not have to trust. Wrapped with
 `sandboxed("package.module:function")`, the function runs in a child Python process that gets:
 
-    no inherited environment   no credentials, tokens or settings from the agent's process
-    no shared memory           it cannot read the conversation, other sessions or signing keys
+    no inherited environment   credentials, tokens and settings are not handed to it
+    no shared memory           the conversation, other sessions and keys are not in its process
     an empty working folder    removed afterwards
     a time limit               the process group is killed when it passes
     resource limits            CPU seconds, address space (where the OS enforces it), open
@@ -14,9 +14,12 @@ A tool written by another team is code the agent should not have to trust. Wrapp
 Whatever goes wrong (timeout, crash, bad reply, too much output) is raised here, and the agent
 kit turns any exception from a handler into an "error" result with no internals in it.
 
-What this does not do: it does not block the network or hide the file system for reading. Those
-need the container or the cluster (a pod of its own with its own role and no route out), which
-is the deployment step described in docs/agent-sdk.md.
+What this does not do: it does not block the network or hide the file system for reading, and
+the child runs as the same OS user as the agent. A tool that sets out to attack can therefore
+still read what that user can read, including files the agent uses and, on Linux, the agent
+process's environment under /proc. It stops accidents and careless code; it is not a boundary
+against hostile code. That needs the container or the cluster (a pod of its own with its own
+role and no route out), which is the deployment step described in docs/agent-sdk.md.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_REPLY_BYTES = 1_000_000
+HIDDEN = {"token_id", "token_scopes"}        # about the caller's token, not something a tool needs
 
 
 class SandboxError(RuntimeError):
@@ -52,6 +56,7 @@ def sandboxed(target: str, *, timeout_s: float = 5.0, memory_mb: int = 512, cpu_
 
     def handler(caller: Any, args: dict) -> dict:
         who = caller if isinstance(caller, dict) else asdict(caller)
+        who = {k: v for k, v in who.items() if k not in HIDDEN}
         request = json.dumps({"caller": _plain(who), "args": args})
         with tempfile.TemporaryDirectory(prefix="tool-") as work:
             out_path = os.path.join(work, "reply.json")
@@ -69,6 +74,7 @@ def sandboxed(target: str, *, timeout_s: float = 5.0, memory_mb: int = 512, cpu_
                 except BaseException:
                     _kill(proc)
                     raise
+                _kill(proc)                        # anything it left running in its process group
             if proc.returncode != 0:
                 raise SandboxError("crashed" if proc.returncode < 0 else "failed")
             with open(out_path, "rb") as f:

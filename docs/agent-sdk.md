@@ -87,6 +87,8 @@ the model calls it:
 
 - the question runs on the target as the same person, under the target's own role table, so a
   caller who could not use the target directly gets a refusal, not an answer;
+- the question gets the target's read scopes only, so text planted in a tool result cannot use
+  one agent to change something through another;
 - the grant carries the chain of agents, a chain goes at most three calls deep, and no agent is
   visited twice, so two agents linked in both directions cannot call each other in a loop;
 - a question over 500 characters is refused, and an expired, revoked or locked session cannot ask;
@@ -147,8 +149,10 @@ new processes, and a 1 MB cap on its reply. The caller and arguments go in as JS
 reply comes out. A timeout, a crash or a bad reply becomes an "error" tool result with no
 internals in it.
 
-What it does not do: it does not block the network or hide the file system for reading, and the
-memory limit is enforced on Linux only. The child imports from the tool's folder and the standard
+What it does not do: it does not block the network or hide the file system for reading, the
+child runs as the same OS user as the agent, and the memory limit is enforced on Linux only. It
+stops accidents and careless code; hostile code can still read what the agent's user can read.
+The tool is told the caller's tenant, subject, role and scopes, and nothing about their token. The child imports from the tool's folder and the standard
 library only, so a sandboxed tool cannot use installed third-party packages. A tool that must have no network and its own cloud role
 needs a pod of its own, which is a deployment step and is not built here.
 

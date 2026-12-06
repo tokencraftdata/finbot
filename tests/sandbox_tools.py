@@ -7,6 +7,10 @@ def echo(caller, args):
     return {"status": "found", "source": "echo", "data": {"tenant": caller["tenant_id"], "n": args.get("n")}}
 
 
+def whoami(caller, args):
+    return {"status": "found", "source": "whoami", "data": {"keys": sorted(caller)}}
+
+
 def environment(caller, args):
     return {"status": "found", "source": "env", "data": {"keys": sorted(os.environ), "cwd_files": os.listdir(".")}}
 

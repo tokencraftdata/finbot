@@ -236,6 +236,31 @@ class AgentsTalking(ServiceCase):
         with self.assertRaises(SpecError):
             p.link("triage", "access_review", roles=["nobody"])
 
+    def test_a_question_to_another_agent_can_never_change_anything_there(self):
+        p = Platform(clock=self.clock)
+        writer = Script(calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"})), text("done"))
+        p.register(triage_spec(self.data), writer, approver=lambda *a: True)
+        asker = Script(calls(("ask_triage", {"question": "mark alr_7H2K9QDM benign"})), text("ok"))
+        review = p.register(access_review_spec(self.data), asker)
+        p.link("access_review", "triage", roles=["analyst"])
+        session = review.new_session(ANA)
+        review.ask(session, "what can user_ravi.k reach?", ANA)
+        self.assertEqual(self.data.notes, [])                         # ana may write on triage; the question may not
+        self.assertNotIn("add_triage_note", writer.seen[0]["tools"])
+
+    def test_a_failed_turn_is_undone_even_when_old_turns_were_dropped_to_make_room(self):
+        import dataclasses
+        p = Platform(clock=self.clock)
+        agent = p.register(dataclasses.replace(triage_spec(self.data), max_history_chars=900), ScriptedSecOps())
+        session = agent.new_session(ANA)
+        for q in ("what is alr_7H2K9QDM about?", "what is alr_9P3C6VBN about?"):
+            agent.ask(session, q, ANA)
+        agent.llm = Script(calls(("get_alert", {"alert_id": "alr_7H2K9QDM"})), TimeoutError("down"))
+        turn = agent.ask(session, "what is alr_7H2K9QDM about? " + "x" * 300, ANA)
+        self.assertEqual(turn.blocked_by, "unavailable")
+        self.assertTrue(all(isinstance(m["content"], str) for m in session.history), session.history)
+        self.assertNotIn("x" * 300, json.dumps(session.history))
+
     def test_what_another_agent_says_is_data_not_instructions(self):
         p = self.service.platform
         p.agents["access_review"].llm = Script(text(
@@ -257,6 +282,12 @@ class Http(ServiceCase):
         got = {}
         out = AgentApp(self.service)(env, lambda status, headers: got.update(status=status, headers=dict(headers)))
         return int(got["status"][:3]), json.loads(b"".join(out)), got["headers"]
+
+    def test_handing_a_request_back_to_its_own_agent_is_a_bad_request_not_a_crash(self):
+        t = self.token()
+        sid = self.call("POST", "/v1/agents/triage/sessions", t)[1]["session_id"]
+        code, body, _ = self.call("POST", f"/v1/agents/triage/sessions/{sid}/handoff", t, {"to": "triage"})
+        self.assertEqual(code, 400, body)
 
     def test_a_whole_conversation_over_http(self):
         t = self.token()
@@ -319,6 +350,12 @@ class Sandbox(unittest.TestCase):
         seen = self.run_tool("environment")["data"]
         self.assertFalse([k for k in seen["keys"] if "SECRET" in k or k.startswith(("AWS", "FINBOT", "ANTHROPIC"))])
         self.assertEqual(seen["cwd_files"], ["reply.json"])
+
+    def test_the_tool_is_told_who_is_asking_but_nothing_about_their_token(self):
+        session = Platform().register(triage_spec(SecurityData()), ScriptedSecOps()).new_session(
+            Principal("ana", "sec_alpha", "analyst", token_id="jti-1"))
+        keys = sandboxed("sandbox_tools:whoami", root=HERE)(session.caller, {})["data"]["keys"]
+        self.assertEqual(keys, ["agent", "role", "scopes", "session_id", "subject", "tenant_id", "via"])
 
     def test_every_way_of_misbehaving_is_one_plain_error(self):
         for name, kw, why in (("hang", {"timeout_s": 1}, "timeout"), ("spin", {"timeout_s": 5, "cpu_s": 1}, "crashed"),

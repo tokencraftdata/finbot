@@ -327,17 +327,17 @@ class Agent:
 
         tools = self.visible_tools(caller)
         nonce = ToolResultScreen.new_nonce()
-        before = len(session.history)
         self._trim(session)
+        before = len(session.history)                  # after trimming: this is where the turn starts
         session.history.append({"role": "user", "content": text})
         turn = AgentTurn("")
         try:
             return self._loop(session, turn, tools, nonce, who, before_step)
         except _Interrupted as stop:
-            del session.history[min(before, len(session.history)):]
+            del session.history[before:]
             raise stop.__cause__ from None  # type: ignore[misc]
         except Exception as e:  # noqa: BLE001 - the model or a dependency failed: undo the turn
-            del session.history[min(before, len(session.history)):]
+            del session.history[before:]
             if turn.changed:
                 # A change was already made. Undoing the turn would let a resend make it again, so
                 # the turn is kept, with a fixed answer in place of the one that was never written.
@@ -538,7 +538,8 @@ class Platform:
         """Let agent `source` ask agent `target` a question while it works, for callers in `roles`.
         The source gets a tool `ask_<target>` under the scope `<target>:read`. The question runs on
         the target as the same person, under the target's own role table, with the chain of agents
-        in the grant; the reply comes back as tool data, screened like any other. A chain cannot
+        in the grant, and with the target's read scopes only: a question never changes anything on
+        the target. The reply comes back as tool data, screened like any other. A chain cannot
         revisit an agent, so two linked agents cannot call each other in a loop."""
         src, dst = self.agents[source], self.agents[target]
         if source == target:
@@ -550,7 +551,12 @@ class Platform:
                     or len(args["question"]) > max_question_chars):
                 return {"status": "refused", "source": target}
             who = caller.principal()
-            turn = dst.ask(dst.new_session(who, via=(caller.agent, *caller.via)), args["question"], who)
+            asked = dst.new_session(who, via=(caller.agent, *caller.via))
+            # A question is a read. Whatever the person may change on the target, an agent asking
+            # on their behalf may not: text in a tool result could otherwise steer a change there.
+            asked.caller = dataclasses.replace(asked.caller, scopes=frozenset(
+                s for s in asked.caller.scopes if s.endswith(":read")))
+            turn = dst.ask(asked, args["question"], who)
             if turn.blocked_by in ("no_access", "identity", "locked"):
                 return {"status": "refused", "source": target}
             if turn.blocked_by:

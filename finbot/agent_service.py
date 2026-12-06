@@ -29,7 +29,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .agentkit import Agent, AgentSession, Platform
+from .agentkit import Agent, AgentSession, Platform, SpecError
 from .crypto import session_tenant
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _str, _token
 from .ratelimit import RateLimited
@@ -152,6 +152,8 @@ class AgentService:
         _, source = self._open(agent, session_id, who)
         try:
             new = self.platform.hand_off(source, target.spec.name, who)     # PermissionError -> 403
+        except SpecError:
+            raise BadRequest("a request cannot be handed to an agent it has already passed through") from None
         finally:
             self.store.release(session_id, self.worker_id)
         return {"session_id": self._create(new), "agent": target.spec.name}
@@ -172,7 +174,7 @@ class AgentApp:
             code, payload, extra = e.code, {"error": e.message}, e.headers
         except AuthError:
             code, payload, extra = 401, {"error": "unauthorized"}, [("WWW-Authenticate", 'Bearer realm="finbot"')]
-        except NotFound:
+        except (NotFound, SessionExpired):
             code, payload = 404, {"error": "not found"}
         except (Forbidden, PermissionError):
             code, payload = 403, {"error": "forbidden"}
