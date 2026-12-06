@@ -85,8 +85,8 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   waiting on a ticket no longer counts toward the session's refusal limit.
 - `docs/agent-platform-security.md`: the security of the agent platform in one document.
 - Diagram of the agents as a service (`docs/diagrams/finbot-agents.png`).
-- The whole architecture as an editable Excalidraw file (`docs/diagrams/finbot-architecture.excalidraw`,
-  drawn by `docs/diagrams/make_excalidraw.py`; `finbot-architecture.png` is a plain rendering of it).
+- The whole architecture as an editable Excalidraw file (`docs/diagrams/finbot-service.excalidraw`,
+  drawn by `docs/diagrams/make_excalidraw.py`; `finbot-service.png` is a plain rendering of it).
   It marks what is built but not deployed, and that the paper's answer check does not cover agents yet.
 - Threat model (`docs/threat-model.md`).
 
