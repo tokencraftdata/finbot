@@ -66,6 +66,24 @@ class Base(unittest.TestCase):
 
 
 class Specs(unittest.TestCase):
+    def test_a_schema_the_validator_cannot_enforce_is_refused_when_the_tool_is_registered(self):
+        ok = {"type": "object", "additionalProperties": False, "required": ["q"], "properties": {
+            "q": {"type": "string", "maxLength": 40}, "live": {"type": "boolean"},
+            "opts": {"type": "object", "properties": {"limit": {"type": "integer", "maximum": 5}}},
+            "ids": {"type": "array", "maxItems": 3, "items": {"type": "string", "pattern": "^[a-z]+$"}}}}
+        self.spec([self.tool(input_schema=ok)])
+        for bad in ({"q": {"type": "string", "format": "email"}}, {"q": {"oneOf": [{"type": "string"}]}},
+                    {"q": {"type": "strnig"}}, {"q": {}}, {"q": {"type": "array"}},
+                    {"q": {"type": "string", "pattern": "("}},
+                    {"q": {"type": "object", "additionalProperties": True}},
+                    {"q": {"type": "object", "properties": {"n": {"type": "integer", "multipleOf": 2}}}},
+                    {"q": {"type": "array", "items": {"type": "string", "const": "x"}}}):
+            with self.assertRaises(SpecError, msg=bad):
+                self.spec([self.tool(input_schema={"type": "object", "additionalProperties": False,
+                                                   "properties": bad})])
+        with self.assertRaises(SpecError):
+            self.spec([self.tool(input_schema={**ok, "required": ["missing"]})])
+
     def tool(self, **kw):
         base = {"name": "get_thing", "description": "d", "input_schema": OBJ, "scope": "things:read",
                 "handler": lambda who, args: {"status": "not_found"}}
@@ -162,6 +180,34 @@ class TenantBoundary(Base):
 
 
 class ToolCalls(Base):
+    def test_arguments_are_checked_against_the_whole_schema_before_the_handler_runs(self):
+        from finbot.security_gateway import _check_args
+        schema = {"type": "object", "additionalProperties": False, "required": ["flag"], "properties": {
+            "flag": {"type": "boolean"}, "note": {"type": "string", "maxLength": 10, "minLength": 2},
+            "ratio": {"type": "number", "minimum": 0, "maximum": 1},
+            "opts": {"type": "object", "required": ["limit"],
+                     "properties": {"limit": {"type": "integer", "maximum": 5}}},
+            "ids": {"type": "array", "maxItems": 2, "items": {"type": "string", "pattern": "^a+$"}}}}
+        good = {"flag": False, "note": "fine", "ratio": 0.5, "opts": {"limit": 5}, "ids": ["a", "aa"]}
+        self.assertEqual(_check_args(schema, good), [])
+        for change, why in (({"flag": "false"}, "bad_type:flag"), ({"flag": 0}, "bad_type:flag"),
+                            ({"note": "x" * 11}, "too_long:note"), ({"note": "x"}, "too_short:note"),
+                            ({"ratio": 2}, "out_of_range:ratio"), ({"ratio": float("nan")}, "bad_type:ratio"),
+                            ({"ratio": True}, "bad_type:ratio"),
+                            ({"opts": {"limit": 10 ** 9}}, "out_of_range:opts.limit"),
+                            ({"opts": {"limit": 1, "extra": 1}}, "unexpected_argument:opts.extra"),
+                            ({"opts": {}}, "missing_argument:opts.limit"), ({"opts": []}, "bad_type:opts"),
+                            ({"ids": ["a", "b"]}, "bad_pattern:ids[1]"), ({"ids": ["a", 1]}, "bad_type:ids[1]"),
+                            ({"ids": ["a"] * 3}, "too_many:ids"), ({"ids": "a"}, "bad_type:ids")):
+            self.assertEqual(_check_args(schema, {**good, **change}), [why], change)
+        ran = []
+        tool = Tool("set_thing", "d", schema, "things:read", lambda who, args: ran.append(args) or {"status": "found"})
+        agent = Platform(events=self.events, clock=self.clock).register(
+            AgentSpec("demo", "Do the thing.", (tool,), {"analyst": frozenset({"things:read"})}),
+            Script(calls(("set_thing", {**good, "flag": "false", "opts": {"limit": 99}})), text("done")))
+        turn = agent.ask(agent.new_session(ANA), "set the thing", ANA)
+        self.assertEqual((ran, turn.tools_called), ([], [{"name": "set_thing", "status": "refused"}]))
+
     def test_arguments_outside_the_schema_never_reach_the_handler(self):
         ran = []
         spec = AgentSpec("demo", "x", (Tool("get_thing", "d", {**OBJ, "properties": {
@@ -245,6 +291,23 @@ class ToolCalls(Base):
 
 
 class InputAndOutput(Base):
+    def test_a_pasted_credential_never_reaches_the_model_or_the_history(self):
+        import base64
+        part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+        token = f"{part({'alg': 'HS256', 'typ': 'JWT'})}.{part({'sub': 'x', 'exp': 1})}.{'A' * 43}"
+        body = "MIIE" + "QUFB" * 7                 # made up here, so no key-shaped literal is in the repo
+        key = f"-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----"
+        model = Script(text("I cannot use that."))
+        agent = self.triage(model)
+        s = agent.new_session(ANA)
+        agent.ask(s, f"my token is Bearer {token} and my key is {key}, what is alr_7H2K9QDM about?", ANA)
+        kept = json.dumps([model.seen, s.history, s.dump()])
+        for pasted in (token, body):
+            self.assertNotIn(pasted, kept)
+        self.assertIn("[REDACTED]", json.dumps(model.seen))
+        found = [e["reasons"] for e in self.events.events if e["class"] == "dlp"]
+        self.assertEqual(found, [["bearer_token", "private_key"]])     # what, never the value
+
     def test_bad_input_is_refused_before_the_model_is_called(self):
         model = Script(text("hi"))
         agent = self.triage(model)
@@ -290,6 +353,61 @@ class InputAndOutput(Base):
 
 
 class Identity(Base):
+    def test_a_turn_does_not_outlast_the_token_it_came_with(self):
+        """The model is slow and the token runs out: no tool runs and nothing is answered."""
+        for when in ("before_the_tool", "before_the_answer"):
+            with self.subTest(when=when):
+                data, clock = SecurityData(), self.clock
+                who = dataclasses.replace(ANA, expires_at=clock() + 900)
+                note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+
+                class Slow:
+                    asked = 0
+
+                    def create(self, system, messages, tools):
+                        Slow.asked += 1
+                        if (when == "before_the_tool") == (Slow.asked == 1):
+                            clock.t += 1000
+                        return note if Slow.asked == 1 else text("Recorded.")
+                agent = Platform(events=self.events, clock=clock).register(
+                    triage_spec(data), Slow(), approver=lambda *a: True)
+                s = agent.new_session(who)
+                turn = agent.ask(s, "mark alr_7H2K9QDM benign", who)
+                self.assertEqual((turn.blocked_by, turn.reasons), ("identity", ["token_expired"]))
+                self.assertEqual(len(data.notes), 0 if when == "before_the_tool" else 1)
+                self.assertNotIn("alr_7H2K9QDM", json.dumps(s.history[1:]))      # only the fixed reply is kept
+                self.assertEqual(agent.ask(s, "and now?", who).reasons, ["token_expired"])
+
+    def test_a_token_within_the_allowed_clock_difference_still_works(self):
+        who = dataclasses.replace(ANA, expires_at=self.clock() - 10)
+        agent = self.triage()
+        self.assertIsNone(agent.ask(agent.new_session(who), "what is alr_7H2K9QDM about?", who).blocked_by)
+
+    def test_a_grant_ends_no_later_than_the_callers_token(self):
+        grants, seen = GrantIssuer(clock=self.clock), []
+        real = grants.mint
+        grants.mint = lambda *a, **k: seen.append(k.get("not_after")) or real(*a, **k)
+        who = dataclasses.replace(ANA, expires_at=self.clock() + 60)
+        agent = Platform(events=self.events, clock=self.clock, grants=grants).register(
+            triage_spec(self.data), ScriptedSecOps())
+        agent.ask(agent.new_session(who), "what is alr_7H2K9QDM about?", who)
+        self.assertEqual(set(seen), {who.expires_at + 30})
+        token = real("ana", "sec_alpha", "s1", ["alerts:read"], not_after=self.clock() + 90)
+        self.assertEqual(json.loads(__import__("base64").urlsafe_b64decode(
+            token.split(".")[1] + "==").decode())["exp"], int(self.clock()) + 90)
+
+    def test_the_tokens_end_goes_with_a_question_to_another_agent_and_through_storage(self):
+        who = dataclasses.replace(ANA, expires_at=self.clock() + 900)
+        agent = self.triage()
+        s = agent.new_session(who)
+        agent.ask(s, "what is alr_7H2K9QDM about?", who)
+        self.assertEqual(s.caller.principal().expires_at, who.expires_at)
+        again = type(s).load(json.loads(json.dumps(s.dump())))
+        self.assertEqual(again.caller.token_expires, who.expires_at)
+        old = s.dump()
+        del old["caller"]["token_expires"]                     # a session stored before this field existed
+        self.assertEqual(type(s).load(old).caller.token_expires, 0.0)
+
     def test_a_session_belongs_to_the_person_role_and_tenant_that_opened_it(self):
         agent = self.triage()
         s = agent.new_session(ANA)

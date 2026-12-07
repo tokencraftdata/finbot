@@ -46,11 +46,10 @@ from typing import Any
 from . import agent_evidence, auditlog
 from .agent_identity import GrantDenied, GrantIssuer
 from .dlp import scan
-from .pii import mask_pii
 from .ports import LLMClient
 from .sandbox import write_key, writing  # noqa: F401 - part of the kit: a write tool reads its key here
-from .security import Principal
-from .security_gateway import SecurityEvents, _check_args
+from .security import LEEWAY_S, Principal
+from .security_gateway import SecurityEvents, _check_args, schema_problems
 from .untrusted import SPOTLIGHT_RULE, USER_INPUT_CATEGORIES, ToolResultScreen, clean, leaks_prompt, screen_text
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
@@ -96,10 +95,11 @@ class Caller:
     via: tuple[str, ...] = ()          # agents this request passed through before this one
     token_scopes: tuple[str, ...] = () # what the caller's token carried, kept so that another agent
     token_id: str = ""                 # asked on their behalf sees the same person, no wider
+    token_expires: float = 0.0         # and for no longer: when that token ends (0: not known)
 
     def principal(self) -> Principal:
         return Principal(self.subject, self.tenant_id, self.role, scopes=self.token_scopes,
-                         token_id=self.token_id)
+                         token_id=self.token_id, expires_at=self.token_expires)
 
 
 @dataclass(frozen=True)
@@ -171,6 +171,7 @@ class AgentSpec:
             s = t.input_schema
             if s.get("type") != "object" or s.get("additionalProperties") is not False:
                 problems.append(f"tool {t.name}: input_schema must be an object with additionalProperties false")
+            problems += [f"tool {t.name}: {p}" for p in schema_problems(s)]
             if any(k in s.get("properties", {}) for k in ("tenant_id", "tenant", "subject", "role", "scopes")):
                 problems.append(f"tool {t.name}: identity comes from the Caller, not from an argument")
         declared = {t.scope for t in self.tools}
@@ -222,13 +223,15 @@ class AgentSession:
                 "turns": self.turns, "created": self.created, "last_used": self.last_used,
                 "caller": {"tenant_id": c.tenant_id, "subject": c.subject, "role": c.role,
                            "session_id": c.session_id, "scopes": sorted(c.scopes), "via": list(c.via),
-                           "token_scopes": list(c.token_scopes), "token_id": c.token_id}}
+                           "token_scopes": list(c.token_scopes), "token_id": c.token_id,
+                           "token_expires": c.token_expires}}
 
     @staticmethod
     def load(d: dict) -> AgentSession:
         c = d["caller"]
         caller = Caller(c["tenant_id"], c["subject"], c["role"], c["session_id"], d["agent"],
-                        frozenset(c["scopes"]), tuple(c["via"]), tuple(c["token_scopes"]), c["token_id"])
+                        frozenset(c["scopes"]), tuple(c["via"]), tuple(c["token_scopes"]), c["token_id"],
+                        float(c.get("token_expires", 0.0)))
         return AgentSession(caller, d["history"], d["denials"], d["turns"], d["created"], d["last_used"])
 
 
@@ -294,13 +297,14 @@ class Agent:
             raise ValueError("a session needs a named caller: no anonymous or shared identity")
         now = self.clock()
         return AgentSession(Caller(who.tenant_id, who.subject, who.role, f"{who.tenant_id}.{uuid.uuid4()}",
-                                   self.spec.name, scopes, tuple(via), tuple(who.scopes), who.token_id),
+                                   self.spec.name, scopes, tuple(via), tuple(who.scopes), who.token_id,
+                                   who.expires_at),
                             created=now, last_used=now)
 
     def identity_problem(self, session: AgentSession, who: Principal) -> str | None:
         """Why this caller may not continue this session, or None. The session was opened by one
         person with one role; the token presented now must still be that person, may not carry
-        more than the session was opened with, and must not have been revoked since."""
+        more than the session was opened with, and must not have ended or been revoked since."""
         c, now = session.caller, self.clock()
         if (who.tenant_id, who.subject) != (c.tenant_id, c.subject):
             return "another_caller"
@@ -310,15 +314,20 @@ class Agent:
             return "scopes_narrowed"           # the new token allows less: start a session under it
         if now - session.last_used > self.spec.idle_s or now - session.created > self.spec.lifetime_s:
             return "session_expired"
-        return "revoked" if self._is_revoked(who) else None
+        return self._ended(who) or None
 
-    def _is_revoked(self, who: Principal) -> bool:
+    def _ended(self, who: Principal) -> str:
+        """Why this caller's access is over now ("" if it is not): the token they came with has
+        run out, or it or they were revoked. Asked at the start of a turn and again before each
+        model round, each tool call and the answer, because a turn can outlast a token."""
+        if who.expires_at and self.clock() > who.expires_at + LEEWAY_S:
+            return "token_expired"
         if self.revoked is None:
-            return False
+            return ""
         try:
-            return bool(self.revoked(who))
+            return "revoked" if self.revoked(who) else ""
         except Exception:  # noqa: BLE001 - cannot tell: treat as revoked (fail closed)
-            return True
+            return "revoked"
 
     def visible_tools(self, caller: Caller) -> list[dict]:
         return [t.schema() for t in self.spec.tools if t.scope in caller.scopes]
@@ -343,7 +352,8 @@ class Agent:
             # What the caller's token carries NOW. A tool that passes the request to another agent
             # speaks for this person as they are in this request, not as they were when the session
             # was opened: a token narrowed since then is narrow there too.
-            session.caller = dataclasses.replace(caller, token_scopes=tuple(who.scopes), token_id=who.token_id)
+            session.caller = dataclasses.replace(caller, token_scopes=tuple(who.scopes), token_id=who.token_id,
+                                                 token_expires=who.expires_at)
             turn = self._ask(session, user_text, who, before_step, once)
             session.last_used = self.clock()
         session.turns += 1
@@ -366,7 +376,12 @@ class Agent:
             return AgentTurn(REFUSED_INPUT, "input", ["empty"])
         if len(user_text) > self.spec.max_input_chars:
             return AgentTurn(REFUSED_INPUT, "input", ["too_long"])
-        text, _ = mask_pii(clean(user_text))
+        # Card data, bank details and credentials (a pasted token or private key) are masked
+        # before the model, the history or a tool sees the text.
+        text, found = scan(clean(user_text))
+        secrets = sorted(k.split(":", 1)[1] for k in found.as_dict() if k.startswith("secret:"))
+        if secrets:
+            self._event(caller, "dlp", "medium", "mask", secrets)
         flagged = screen_text(text, USER_INPUT_CATEGORIES)
         if flagged:
             self._event(caller, "prompt_attack", "medium", "block", flagged)
@@ -412,14 +427,15 @@ class Agent:
             if draft_at is not None:
                 del session.history[draft_at:draft_at + 2]
 
-        def revoked_now() -> AgentTurn:
-            """Access ended during the turn. Nothing read so far is kept or returned: the turn's
-            own messages are replaced by the question and a fixed reply."""
-            self._event(caller, "authz", "high", "deny", ["revoked"])
+        def ended_now(why: str) -> AgentTurn:
+            """Access ended during the turn (`why`: revoked, or the token ran out). Nothing read
+            so far is kept or returned: the turn's own messages are replaced by the question and
+            a fixed reply."""
+            self._event(caller, "authz", "high", "deny", [why])
             del session.history[start:]
             session.history += [{"role": "user", "content": turn.asked},
                                 {"role": "assistant", "content": SIGN_IN_AGAIN}]
-            turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", ["revoked"]
+            turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", [why]
             return turn
 
         for _ in range(self.spec.max_steps):
@@ -430,10 +446,10 @@ class Agent:
             calls = [b for b in blocks if _block(b, "type") == "tool_use"]
             if not calls:
                 answer = "".join(_block(b, "text", "") or "" for b in blocks if _block(b, "type") == "text").strip()
-                if self._is_revoked(who):
+                if why := self._ended(who):
                     # Nothing is released to a caller whose access ended while the answer was
                     # written: not this turn's records, and not what earlier turns left in the session.
-                    return revoked_now()
+                    return ended_now(why)
                 unsupported = self._unsupported(turn, answer)
                 if unsupported and draft_at is None and turn.steps < self.spec.max_steps:
                     # One guided repair. The draft and this note are removed again below: neither
@@ -452,14 +468,15 @@ class Agent:
             results = []
             # Access is checked again for each round of tool calls: a token or user revoked while
             # the model was thinking gets no further call, and a grant never outlives one round.
-            if self._is_revoked(who):
-                return revoked_now()
+            if why := self._ended(who):
+                return ended_now(why)
             grant = self.grants.mint(caller.subject, caller.tenant_id, caller.session_id, caller.scopes,
                                      actor=self.spec.name, audience=self.spec.audience, exact=True,
-                                     via=caller.via)
+                                     via=caller.via,
+                                     not_after=who.expires_at + LEEWAY_S if who.expires_at else 0)
             for n, c in enumerate(calls):
-                if n and self._is_revoked(who):      # revoked by, or during, an earlier call of this round
-                    return revoked_now()
+                if n and (why := self._ended(who)):  # ended by, or during, an earlier call of this round
+                    return ended_now(why)
                 if len(turn.tools_called) >= self.spec.max_calls:
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
                 else:

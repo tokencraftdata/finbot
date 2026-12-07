@@ -210,6 +210,20 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
     folder and sweeping are under one lock.
   Tests: `tests/test_agent_service.py`, `tests/test_store_contract.py`, `tests/test_tool_runner.py`.
 
+- From an outside review of the agent service. Three findings, each reproduced before it was
+  fixed:
+  - A credential pasted into a message (a bearer token, a private key) reached the model and
+    the stored conversation, because agent input was masked for card data only. Input now goes
+    through the full scan (`dlp.scan`) before the model, the history and the turn journal.
+  - Tool arguments were checked against part of the schema. Booleans, numbers, `maxLength`,
+    lists and nested objects are now enforced, and a schema with a keyword the validator does
+    not enforce is refused when the tool is registered.
+  - A turn could outlast its token: expiry was checked when the request arrived and not again.
+    It is now checked wherever revocation is (before each model round, each tool call and the
+    answer), a grant ends no later than the caller's token, and the token's end goes with a
+    question to another agent.
+  Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`.
+
 - From a review of PR 70. A turn stops when its authorization ends while it runs, not only
   when it is revoked: the token's end (plus the clock leeway) and the queued request's limit
   are checked before each model call, each tool call and the commit, for queued and inline
@@ -237,6 +251,12 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   `tests/test_dispatch.py`, `tests/test_deployment.py`.
 
 ### Upgrade notes
+- A kit tool whose `input_schema` uses a keyword the validator does not enforce (`format`,
+  `oneOf`, `anyOf`, `const`, `multipleOf`, ...), a property with no `type`, an array with no
+  `items`, or a nested object that allows extra properties now fails at registration with
+  `SpecError`. Arguments that passed before only because a constraint was skipped are refused.
+- An agent turn that runs past its token's end now stops with `blocked_by: identity`,
+  `reasons: ["token_expired"]`.
 - The id of a write's journal record, which is also its idempotency key (`write_key()`), is now
   derived from the call and not from its position in the message. A message that was cut off
   under the old scheme and is run again after the upgrade has its writes refused
