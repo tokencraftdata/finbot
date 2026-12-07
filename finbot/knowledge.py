@@ -175,9 +175,9 @@ def chunk_page(page: dict, max_words: int = 220, overlap: int = 40) -> list[Chun
 # ---------------------------------------------------------------- embeddings
 
 def titan_embedder(region: str, model_id: str) -> Callable[[str], list[float]]:
-    import boto3  # lazy: optional dependency
+    from . import aws  # lazy: boto3 is optional
 
-    client = boto3.client("bedrock-runtime", region_name=region)
+    client = aws.client("bedrock-runtime", region, read_s=10, attempts=3)
 
     def embed(text: str) -> list[float]:
         resp = client.invoke_model(modelId=model_id, body=json.dumps(

@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from finbot.faults import CrashingLLM  # noqa: E402
 from finbot.llm import FakeLLM  # noqa: E402
 from finbot.models import ModelOrchestrator, ModelTarget  # noqa: E402
-from finbot.queue import InMemoryQueue, Message, QueueConsumer, SqsQueue  # noqa: E402
+from finbot.queue import InMemoryQueue, Message, QueueConsumer, SqsQueue, dlq_dedup_id  # noqa: E402
 from finbot.store import SessionStore  # noqa: E402
 from finbot.worker_main import Runner, check_timeouts  # noqa: E402
 from tests.test_layers import DECLINED, Clock, container  # noqa: E402
@@ -102,8 +102,21 @@ class FifoDeadLetter(unittest.TestCase):
 
         q = SqsQueue.__new__(SqsQueue)
         q.sqs, q.url, q.dlq_url, q.visibility_s = Sqs(), "main.fifo", "dlq.fifo", 150
-        q.dead_letter(Message({"session_id": "s1", "msg_id": "m1"}, 6, "h"), "poison")
-        self.assertEqual((sent[0]["MessageGroupId"], sent[0]["MessageDeduplicationId"]), ("s1", "dlq-m1"))
+        q.dead_letter(Message({"tenant_id": "t1", "session_id": "s1", "msg_id": "m1"}, 6, "h"), "poison")
+        self.assertEqual(sent[0]["MessageGroupId"], "s1")
+        self.assertRegex(sent[0]["MessageDeduplicationId"], r"^dlq-[0-9a-f]{60}$")
+
+    def test_one_tenants_dead_letter_is_not_a_repeat_of_anothers(self):
+        ids = {dlq_dedup_id(Message({"tenant_id": t, "session_id": s, "msg_id": "m1"}, 6, "h"))
+               for t, s in (("t1", "s1"), ("t2", "s1"), ("t1", "s2"))}
+        self.assertEqual(len(ids), 3)                       # same msg_id, three different letters
+        again = dlq_dedup_id(Message({"tenant_id": "t1", "session_id": "s1", "msg_id": "m1"}, 7, "other"))
+        self.assertIn(again, ids)                           # the same letter twice is still one
+
+    def test_a_body_without_ids_is_told_apart_by_its_handle(self):
+        a, b = (dlq_dedup_id(Message({"session_id": "s1"}, 6, h)) for h in ("h1", "h2"))
+        self.assertNotEqual(a, b)
+        self.assertLessEqual(len(a), 128)                   # the SQS limit
 
 
 class DeploymentConfiguration(unittest.TestCase):

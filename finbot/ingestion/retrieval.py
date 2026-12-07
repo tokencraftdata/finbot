@@ -84,9 +84,9 @@ class BedrockKnowledgeBase:
     .metadata.json sidecar. Retrieve filters on both; an object without them matches nothing."""
 
     def __init__(self, kb_id: str, region: str, min_score: float = 0.4):
-        import boto3  # lazy
-        self.rt = boto3.client("bedrock-agent-runtime", region_name=region)
-        self.agent = boto3.client("bedrock-agent", region_name=region)
+        from ..aws import client  # lazy: boto3 is optional
+        self.rt = client("bedrock-agent-runtime", region)
+        self.agent = client("bedrock-agent", region)
         self.kb_id, self.min_score = kb_id, min_score
 
     @staticmethod

@@ -21,10 +21,8 @@ from ..resilience import CircuitBreaker, retry_call
 
 class BedrockEmbedder:
     def __init__(self, model_id: str = "amazon.titan-embed-text-v2:0", region: str = "us-east-1", dims: int = 1024):
-        import boto3  # lazy
-        from botocore.config import Config
-        self.client = boto3.client("bedrock-runtime", region_name=region,
-                                   config=Config(retries={"mode": "adaptive", "max_attempts": 4}))
+        from ..aws import client  # lazy: boto3 is optional
+        self.client = client("bedrock-runtime", region, read_s=10, attempts=5, mode="adaptive")
         self.model_id, self.dims = model_id, dims
         self.name = f"bedrock:{model_id}:{dims}"
         self.breaker = CircuitBreaker(f"embed:{model_id}")

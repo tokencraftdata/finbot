@@ -118,7 +118,8 @@ def consumer_factory(worker: Any, revocations: Any, max_receives: int,
         log.warning("no directory connected (FINBOT_DIRECTORY): a group removed or an account disabled "
                     "takes effect only when the person is revoked or their token ends")
     return lambda source: QueueConsumer(source, worker, max_receives, require_principal=True,
-                                        revocations=revocations, current_access=directory)
+                                        revocations=revocations, current_access=directory,
+                                        keep_results=0)
 
 
 def main() -> None:  # pragma: no cover - wiring only; Runner and consumer_factory are tested

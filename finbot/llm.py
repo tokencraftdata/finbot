@@ -62,8 +62,8 @@ class ConverseLLM:
 
     def __init__(self, model: str, region: str = "", client=None, max_tokens: int = 4096):
         if client is None:
-            import boto3  # lazy
-            client = boto3.client("bedrock-runtime", region_name=region or "us-east-1")
+            from . import aws  # lazy: boto3 is optional
+            client = aws.client("bedrock-runtime", region or "us-east-1")
         self.client, self.model, self.max_tokens = client, model, max_tokens
 
     @staticmethod

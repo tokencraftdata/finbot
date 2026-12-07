@@ -333,8 +333,8 @@ class S3Jwks:
 
     @staticmethod
     def _s3_loader(bucket: str, key: str) -> Callable[[], dict]:
-        import boto3
-        s3 = boto3.client("s3")
+        from .aws import client
+        s3 = client("s3")
         return lambda: json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read(65536))
 
     def _refresh(self) -> None:
