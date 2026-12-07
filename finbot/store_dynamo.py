@@ -374,6 +374,16 @@ class DynamoSessionStore:
                     self._put_action({**a, "status": "unknown", "updated": now})
         return m["version"]
 
+    def renew(self, session_id, worker, lease_s, version):
+        m = self._meta(session_id)
+        if m.get("owner") != worker or m["version"] != version:
+            raise StaleWrite(f"lease lost (owner={m.get('owner')}, version={m['version']})")
+        try:
+            self.t.put({**m, "lease_until": self.clock() + lease_s},
+                       ("#o = :me AND #v = :v", {"#o": "owner", "#v": "version"}, {":me": worker, ":v": version}))
+        except ConditionFailed:
+            raise StaleWrite(f"lease lost renewing {session_id}") from None
+
     def release(self, session_id, worker):
         m = self._meta(session_id)
         try:
@@ -583,6 +593,11 @@ class DynamoSessionStore:
             return None
         return {"op_id": op_id, "session_id": a["pk"][2:], "msg_id": a["msg_id"], "kind": a["kind"],
                 "params": json.loads(a["params"]), "status": a["status"]}
+
+    def actions_of(self, session_id, msg_id):
+        return [{"op_id": a["op_id"], "session_id": session_id, "msg_id": msg_id, "kind": a["kind"],
+                 "params": json.loads(a["params"]), "status": a["status"]}
+                for a in self.t.query(f"S#{session_id}", "A#") if a["msg_id"] == msg_id]
 
     def unknown_actions(self, session_id):
         return [{"op_id": a["op_id"], "kind": a["kind"], "params": json.loads(a["params"]), "msg_id": a["msg_id"]}

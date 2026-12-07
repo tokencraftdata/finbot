@@ -89,6 +89,34 @@ class StoreContract:
         self.assertEqual(out[0]["status"], "succeeded")
         self.assertEqual(self.s.unknown_actions("s1"), [])
 
+    def test_renewing_never_takes_a_lease_back(self):
+        version = self.s.claim("s1", "A", 30)
+        self.s.renew("s1", "A", 30, version)
+        self.clock.t += 31
+        self.s.renew("s1", "A", 30, version)              # late, but nobody else has had it
+        with self.assertRaises(StaleWrite):
+            self.s.renew("s1", "A", 30, version + 1)      # not the session this run loaded
+        self.clock.t += 31
+        self.s.claim("s1", "B", 30)
+        with self.assertRaises(StaleWrite):
+            self.s.renew("s1", "A", 30, version)          # B has it
+        self.s.release("s1", "B")
+        with self.assertRaises(StaleWrite):
+            self.s.renew("s1", "A", 30, version)          # B had it: A is not let back in
+        with self.assertRaises(StaleWrite):
+            self.s.begin_action("op9", "s1", "m1", "refund", {}, "A")
+        self.assertEqual(self.s.claim("s1", "C", 30), version)        # a new run still can
+
+    def test_the_actions_of_one_message_are_listed(self):
+        self.s.claim("s1", "A", 30)
+        self.s.begin_action("op1", "s1", "m1", "refund", {"call": "x"})
+        self.s.begin_action("op2", "s1", "m2", "refund", {"call": "y"})
+        self.s.finish_action("op1", "succeeded", {})
+        self.assertEqual(self.s.actions_of("s1", "m1"), [{"op_id": "op1", "session_id": "s1", "msg_id": "m1",
+                                                          "kind": "refund", "params": {"call": "x"},
+                                                          "status": "succeeded"}])
+        self.assertEqual(self.s.actions_of("s1", "m3"), [])
+
     def test_only_the_run_that_holds_the_lease_writes_the_journal(self):
         first = ("op1", "s1", "m1", "refund", {"call": "c1"})
         with self.assertRaises(StaleWrite):                # nobody holds the session

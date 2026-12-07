@@ -122,7 +122,7 @@ class StoredSessions(ServiceCase):
             return real.create(*a)
         taken: list = []
         model.create = stolen
-        with self.assertRaises(LeaseHeld):
+        with self.assertRaises(StaleWrite):
             svc.send(t, "triage", sid, "msg-0002", "what is alr_9P3C6VBN about?")
         self.assertEqual(self.store.load(sid)[1]["turns"], 1)         # nothing of that turn was stored
         self.store.claim(sid, "w9", 60)                               # and w9's lease was left alone
@@ -255,13 +255,13 @@ class StoredSessions(ServiceCase):
         again = service().send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
         self.assertEqual((self.data.notes, again["tools"]), ([], [{"name": "add_triage_note", "status": "error"}]))
 
-    def rerun(self, first_call, second_call, handler=None, killed=False):
+    def rerun(self, first_call, *second_calls, handler=None, killed=False):
         """One message run twice: the first run makes its call and loses the commit; a second
         worker runs the message again. Returns the second run's result. `killed`: the first
         worker's pod dies, so it never releases the session and the second takes over the lease."""
-        def service(worker, call):
+        def service(worker, *asks):
             p = self.replayed = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
-            agent = p.register(triage_spec(self.data), Script(call, text("ok")), approver=lambda *a: True)
+            agent = p.register(triage_spec(self.data), Script(*asks, text("ok")), approver=lambda *a: True)
             if handler:
                 agent.tools["add_triage_note"] = dataclasses.replace(agent.tools["add_triage_note"], handler=handler)
             return AgentService(p, self.store, self.verifier, worker_id=worker)
@@ -279,7 +279,7 @@ class StoredSessions(ServiceCase):
         if killed:
             self.clock.t += first.lease_s + 1
             t = self.token()
-        return service("w2", second_call).send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
+        return service("w2", *second_calls).send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM")
 
     def journal_events(self):
         return [(e["class"], e["severity"], e["reasons"]) for e in self.replayed.events.events
@@ -332,6 +332,61 @@ class StoredSessions(ServiceCase):
         self.assertEqual([n["verdict"] for n in self.data.notes], ["true_positive"])
         self.assertEqual(again["tools"], [{"name": "add_triage_note", "status": "refused"}])
         self.assertEqual(self.journal_events(), [("write_not_repeated", "medium", ["different_call"])])
+
+    def test_a_rerun_that_asks_in_another_order_does_not_make_the_change_again(self):
+        """The first run's call is found wherever the rerun asks for it: after a different
+        call, after one with arguments the tool refuses, or in the same round as another."""
+        made = ("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "true_positive"})
+        other = ("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"})
+        invalid = ("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": 7})
+        for second in ((calls(other), calls(made)), (calls(invalid), calls(made)), (calls(other, made),)):
+            with self.subTest(second=second):
+                self.data.notes.clear()
+                again = self.rerun(calls(made), *second)
+                self.assertEqual([n["verdict"] for n in self.data.notes], ["true_positive"])
+                self.assertEqual([c["status"] for c in again["tools"]], ["refused", "found"])
+                self.assertIn(("write_not_repeated", "low", ["already_done"]), self.journal_events())
+
+    def test_a_rerun_goes_on_once_it_has_repeated_what_was_asked_before(self):
+        made = ("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "true_positive"})
+        more = ("add_triage_note", {"alert_id": "alr_9P3C6VBN", "verdict": "benign"})
+        again = self.rerun(calls(made), calls(made), calls(more))             # the first run stopped half way
+        self.assertEqual([n["verdict"] for n in self.data.notes], ["true_positive", "benign"])
+        self.assertEqual([c["status"] for c in again["tools"]], ["found", "found"])
+
+    def test_the_same_call_asked_twice_in_one_message_is_two_changes_and_a_rerun_makes_neither(self):
+        made = ("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"})
+        again = self.rerun(calls(made, made), calls(made, made))
+        self.assertEqual((len(self.data.notes), [c["status"] for c in again["tools"]]), (2, ["found", "found"]))
+
+    def test_a_run_that_lost_the_session_is_not_let_back_in_after_the_other_run_finished(self):
+        """Its model call outlives the lease; another run answers a second message and releases
+        the session. The first run then asks for a change: nothing is made or journaled."""
+        made = ("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "true_positive"})
+        t, test, box = self.token(), self, {}
+
+        def service(worker, model):
+            p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+            p.register(triage_spec(self.data), model, approver=lambda *a: True)
+            return AgentService(p, self.store, self.verifier, worker_id=worker)
+
+        class Slow:
+            asked = 0
+
+            def create(self, system, messages, tools):
+                Slow.asked += 1
+                if Slow.asked > 1:
+                    return text("Recorded.")
+                test.clock.t += 61
+                box["other"] = service("w2", Script(text("Nothing to change."))).send(
+                    t, "triage", box["sid"], "msg-0002", "what is alr_7H2K9QDM about?")
+                return calls(made)
+        first = service("w1", Slow())
+        box["sid"] = sid = first.start(t, "triage")
+        with self.assertRaises(StaleWrite):
+            first.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM true positive")
+        self.assertIsNone(box["other"]["blocked_by"])
+        self.assertEqual((self.data.notes, self.store.actions_of(sid, "msg-0001")), ([], []))
 
     def test_a_rerun_that_asks_for_a_different_tool_changes_nothing(self):
         closed = []
