@@ -200,7 +200,16 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   the source goes the same way. The worker process connects a directory through
   `FINBOT_DIRECTORY` and says at start when none is connected.
 
+- Evidence binding for kit agents. A claim is held to the record it is about inside a sentence
+  too, so two records named together cannot trade values, and what is said of several at once
+  must be true of each; a sentence that refers back ("It is ...") is held to the record it refers
+  to. The evidence is one current copy of each keyed record: an identifier, date, amount, link,
+  number or value word that a record no longer holds supports nothing, and the fallback states
+  each record once, as it stands. Tests: `tests/test_agent_evidence.py`.
+
 ### Upgrade notes
+- A kit agent's answer that lists values after several records ("alr_1 and alr_2: 47 and 99
+  events") is now rewritten or replaced by the records: state each value next to its record.
 - `scripts/ingest.py` exits non-zero when access could not be removed from a page and no hold
   was placed. Run it with `--holds store`; the job then needs read and write access to the
   session store's control values. With the vector knowledge provider, searches read the holds

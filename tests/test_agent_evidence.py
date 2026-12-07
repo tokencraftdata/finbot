@@ -81,7 +81,7 @@ class Check(unittest.TestCase):
                          ["unsupported_number:99", "unsupported_value:severity=low"])
         self.assertEqual(check("alr_A123 is high severity with 47 events. alr_B456 is low with 99.",
                                log=self.two(), vocabulary=WORDS), [])
-        self.assertEqual(check("alr_A123 is high and alr_B456 is low: 47 and 99 events.", log=self.two(),
+        self.assertEqual(check("alr_A123 is high with 47 events and alr_B456 is low with 99.", log=self.two(),
                                vocabulary=WORDS), [])                  # one sentence about both
         self.assertEqual(check(swapped, log=self.two(key=""), vocabulary=WORDS), [])   # no key, no binding
 
@@ -114,6 +114,87 @@ class Check(unittest.TestCase):
             "status": "not_found", "source": "alerts", "data": None}, key="alert_id")
         self.assertIn("unsupported_reference:alr_a123", check(stale, log=gone, vocabulary=WORDS))
         self.assertNotIn("high", agent_evidence.state_records(read("high") + read("low")))
+
+    def both(self, answer):
+        return check(answer, log=self.two(), vocabulary=WORDS)
+
+    def test_two_records_in_one_sentence_cannot_trade_values(self):
+        self.assertEqual(self.both("alr_A123 is low with 99 events and alr_B456 is high with 47."),
+                         ["unsupported_number:99", "unsupported_number:47", "unsupported_value:severity=high",
+                          "unsupported_value:severity=low"])
+        self.assertEqual(self.both("alr_A123 is high, alr_B456 is high."), ["unsupported_value:severity=high"])
+        self.assertEqual(self.both("alr_A123 has 47 events; alr_B456 has 47 too."), ["unsupported_number:47"])
+
+    def test_what_is_said_of_several_records_together_must_be_true_of_each(self):
+        rows = [{"alert_id": "alr_A123", "severity": "high", "status": "open"},
+                {"alert_id": "alr_B456", "severity": "low", "status": "open"}]
+        log = agent_evidence.entry("list_alerts", {}, {"status": "found", "source": "alerts", "data": rows},
+                                   key="alert_id")
+        self.assertEqual(check("alr_A123 and alr_B456 are both open.", log=log, vocabulary=WORDS), [])
+        self.assertEqual(check("alr_A123 and alr_B456 are both high.", log=log, vocabulary=WORDS),
+                         ["unsupported_value:severity=high"])
+        self.assertEqual(check("There are 2 alerts: alr_A123 and alr_B456.", log=log, vocabulary=WORDS), [])
+
+    def test_a_value_stated_before_the_record_it_describes_is_held_to_that_record(self):
+        self.assertEqual(self.both("The high one is alr_A123."), [])
+        self.assertEqual(self.both("The low one, with 99 events, is alr_A123."),
+                         ["unsupported_number:99", "unsupported_value:severity=low"])
+
+    def test_a_sentence_that_refers_back_is_held_to_the_record_it_refers_to(self):
+        self.assertEqual(self.both("I read alr_A123. It is low severity with 99 events."),
+                         ["unsupported_number:99", "unsupported_value:severity=low"])
+        self.assertEqual(self.both("I read alr_A123. It is high severity with 47 events."), [])
+        self.assertEqual(self.both("I read alr_A123. It is high. Its count is 99."), ["unsupported_number:99"])
+        # the nearest record named, when the sentence before named two
+        self.assertEqual(self.both("alr_A123 is high and alr_B456 is low. The latter has 47 events."),
+                         ["unsupported_number:47"])
+        self.assertEqual(self.both("I read alr_A123 and alr_B456. They are both high."),
+                         ["unsupported_value:severity=high"])
+        self.assertEqual(self.both("It is low."), [])              # nothing to refer back to: any record read
+
+    def test_a_record_named_as_a_detail_of_another_does_not_change_the_subject(self):
+        log = agent_evidence.entry("get_alert", {}, {"status": "found", "source": "a", "data": {
+            "alert_id": "alr_A123", "severity": "high", "principal": "user_ravi.k", "minutes": 12}}, key="alert_id")
+        log += agent_evidence.entry("get_identity", {}, {"status": "found", "source": "b", "data": {
+            "principal": "user_ravi.k", "risk": "low"}}, key="principal")
+        self.assertEqual(check("alr_A123 (high) for user_ravi.k: two sign-ins 12 minutes apart.", log=log,
+                               vocabulary=WORDS), [])
+        self.assertEqual(check("user_ravi.k has 12 minutes.", log=log, vocabulary=WORDS), ["unsupported_number:12"])
+
+    def test_what_a_record_said_before_is_evidence_for_nothing(self):
+        def read(tool, args, **fields):
+            return agent_evidence.entry(tool, args, {"status": "found", "source": "alerts", "data": {
+                "alert_id": "alr_A123", **fields}}, key="alert_id")
+        then = read("get_alert", {"alert_id": "alr_A123"}, owner="user_old1", due="2026-11-20", loss=4000,
+                    status="open", note_url="https://old.example/a")
+        now = read("list_alerts", {"q": 1}, owner="user_new2", due="2026-12-05", loss=250, status="closed",
+                   note_url="https://new.example/b")
+        stale = "alr_A123 is owned by user_old1, due 2026-11-20, with a loss of $4,000. See https://old.example/a"
+        said = check(stale, log=then + now, vocabulary=WORDS)
+        for reason in ("unsupported_reference:user_old1", "ungrounded_date:2026-11-20", "ungrounded_amount:4000",
+                       "unsupported_link:https://old.example/a"):
+            self.assertIn(reason, said)
+        self.assertEqual(check("alr_A123 is owned by user_new2, due 2026-12-05, with a loss of $250. It is closed.",
+                               log=then + now, vocabulary=WORDS), [])
+        # another tool returns fewer fields: the ones it does not return still stand
+        partial = read("list_alerts", {"q": 1}, status="closed")
+        self.assertEqual(check("alr_A123 is closed and owned by user_old1.", log=then + partial, vocabulary=WORDS), [])
+        # the same tool reads the record again without a field: the field is gone
+        again = read("list_alerts", {"q": 2}, status="closed")
+        self.assertEqual(check("alr_A123 is owned by user_new2.", log=then + now + again, vocabulary=WORDS),
+                         ["unsupported_reference:user_new2"])
+
+    def test_the_fallback_states_each_record_once_as_it_stands_now(self):
+        def read(tool, args, **fields):
+            return agent_evidence.entry(tool, args, {"status": "found", "source": "alerts", "data": [
+                {"alert_id": "alr_A123", **fields}, {"alert_id": "alr_B456", "status": "open"}]}, key="alert_id")
+        stated = agent_evidence.state_records(read("list_open", {}, status="open", owner="user_old1")
+                                              + read("list_all", {}, status="closed"))
+        self.assertEqual(stated.count("alr_A123"), 1)
+        self.assertEqual(stated.count("alr_B456"), 1)
+        self.assertIn("status: closed", stated)
+        self.assertIn("owner: user_old1", stated)                     # a field the later tool did not return
+        self.assertNotIn("alr_A123; status: open", stated)
 
     def test_small_and_written_out_numbers_are_facts_too(self):
         self.assertEqual(check("There were 9 failed sign-ins."), ["unsupported_number:9"])
