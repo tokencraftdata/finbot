@@ -34,6 +34,7 @@ the kit: it is specific to answering customers about financial records.
 """
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import json
 import re
@@ -264,6 +265,36 @@ def _chars(history: list) -> int:
     return len(json.dumps(history, default=str))
 
 
+@dataclass
+class RequestBudget:
+    """What one request may use in all, however many agents it passes through. Each agent has
+    its own limits per turn (AgentSpec.max_steps, max_calls); without this, a request that asks
+    another agent, which asks a third, gets every one of those budgets on top of each other.
+    The first agent a request reaches makes the budget; an agent asked on the way draws on it."""
+    steps: int                                   # model calls left
+    calls: int                                   # tool calls left
+    ends: float                                  # when the request must be over
+    hold: Callable[[], None] | None = None       # the first agent's `before_step`, kept by them all
+
+    def step(self, now: float) -> str:
+        """Take one model call: "" if there is one, else why not."""
+        if now > self.ends:
+            return "request_deadline"
+        if self.steps < 1:
+            return "request_steps"
+        self.steps -= 1
+        return ""
+
+    def call(self, now: float) -> bool:
+        if now > self.ends or self.calls < 1:
+            return False
+        self.calls -= 1
+        return True
+
+
+_REQUEST: contextvars.ContextVar[RequestBudget | None] = contextvars.ContextVar("finbot_request", default=None)
+
+
 class Agent:
     """Runs one AgentSpec. `approver(caller, tool, args)` decides write calls: only `True` lets
     one run. Anything else holds it, and a string is given back as a reference (a ticket id) the
@@ -273,8 +304,11 @@ class Agent:
     def __init__(self, spec: AgentSpec, llm: LLMClient, *, grants: GrantIssuer | None = None,
                  events: SecurityEvents | None = None, screen: ToolResultScreen | None = None,
                  approver: Callable[[Caller, str, dict], bool | str] | None = None, audit_path: str | None = None,
-                 revoked: Callable[[Principal], bool] | None = None, clock: Callable[[], float] = time.time):
-        """`revoked(principal)` is asked at the start of every turn, before every tool call and
+                 revoked: Callable[[Principal], bool] | None = None, clock: Callable[[], float] = time.time,
+                 request_steps: int = 12, request_calls: int = 24, request_s: float = 300):
+        """`request_steps`, `request_calls`, `request_s`: model calls, tool calls and seconds
+        for one whole request that starts at this agent, shared with every agent it asks.
+        `revoked(principal)` is asked at the start of every turn, before every tool call and
         before any answer is returned
         and is yours to supply (for example a lookup of the token id and the user in the
         revocation list the API uses); if it cannot answer, the call is refused."""
@@ -283,6 +317,9 @@ class Agent:
         self.events = events or SecurityEvents(audit_path, clock=clock)
         self.screen = screen or ToolResultScreen()
         self.approver, self.audit_path, self.revoked = approver, audit_path, revoked
+        if min(request_steps, request_calls, request_s) < 1:
+            raise SpecError("request limits must be at least 1")
+        self.request = (request_steps, request_calls, request_s)
         self.tools = {t.name: t for t in spec.tools}
         self.system = f"{spec.instructions.strip()}\n\nRules:\n{RULES}"
 
@@ -354,7 +391,16 @@ class Agent:
             # was opened: a token narrowed since then is narrow there too.
             session.caller = dataclasses.replace(caller, token_scopes=tuple(who.scopes), token_id=who.token_id,
                                                  token_expires=who.expires_at)
-            turn = self._ask(session, user_text, who, before_step, once)
+            budget = _REQUEST.get()
+            started = None
+            if budget is None:                         # this agent is where the request came in
+                steps, calls, seconds = self.request
+                started = _REQUEST.set(RequestBudget(steps, calls, t0 + seconds, before_step))
+            try:
+                turn = self._ask(session, user_text, who, before_step, once)
+            finally:
+                if started is not None:
+                    _REQUEST.reset(started)
             session.last_used = self.clock()
         session.turns += 1
         auditlog.write(self.audit_path, "agent_turn", {
@@ -413,6 +459,9 @@ class Agent:
               who: Principal, before_step: Callable[[], None] | None = None,
               once: Once | None = None) -> AgentTurn:
         caller, writes = session.caller, 0
+        request = _REQUEST.get() or RequestBudget(self.request[0], self.request[1], self.clock() + self.request[2])
+        if before_step is None:                        # asked by another agent: keep the first one's hold
+            before_step = request.hold
         start = len(session.history) - 1               # this turn's question
         draft_at: int | None = None                    # where a refused draft sits in the history
 
@@ -438,7 +487,11 @@ class Agent:
             turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", [why]
             return turn
 
+        over = "max_steps"
         for _ in range(self.spec.max_steps):
+            if why := request.step(self.clock()):      # the whole request's budget, not only this agent's
+                over = why
+                break
             hold()
             turn.steps += 1
             resp = self.llm.create(self.system, session.history, tools)
@@ -477,14 +530,17 @@ class Agent:
             for n, c in enumerate(calls):
                 if n and (why := self._ended(who)):  # ended by, or during, an earlier call of this round
                     return ended_now(why)
-                if len(turn.tools_called) >= self.spec.max_calls:
+                if len(turn.tools_called) >= self.spec.max_calls or not request.call(self.clock()):
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
                 else:
                     name = str(_block(c, "name", ""))
                     if name in self.tools and self.tools[name].writes:
                         hold()                       # still ours, right before a change
                         writes += 1
-                    env = self._call(session, grant, name, _block(c, "input", None), once, writes)
+                    env = self._call(session, grant, name, _block(c, "input", None), once, writes,
+                                     lambda: self._ended(who))
+                    if why := self._ended(who):      # it ended while the tool, or its approval, ran
+                        return ended_now(why)
                     tool = self.tools.get(name)
                     carried: Any = env.pop("_evidence", None)
                     turn.evidence += agent_evidence.entry(name, _block(c, "input", None), env, carried,
@@ -504,7 +560,9 @@ class Agent:
                 session.history.append({"role": "assistant", "content": LOCKED})
                 return turn
         drop_draft()
-        turn.answer, turn.blocked_by, turn.reasons = OVER_BUDGET, "budget", ["max_steps"]
+        if over != "max_steps":
+            self._event(caller, "request_budget", "medium", "block", [over])
+        turn.answer, turn.blocked_by, turn.reasons = OVER_BUDGET, "budget", [over]
         session.history.append({"role": "assistant", "content": OVER_BUDGET})
         return turn
 
@@ -543,7 +601,7 @@ class Agent:
     # ------------------------------------------------------------------ one tool call
 
     def _call(self, session: AgentSession, grant: str, name: str, args: Any, once: Once | None = None,
-              n: int = 0) -> dict:
+              n: int = 0, ended: Callable[[], str] | None = None) -> dict:
         """Run one tool call for this session, or refuse it. Never raises; never returns content
         the screens have not seen."""
         caller, tool = session.caller, self.tools.get(name)
@@ -589,6 +647,11 @@ class Agent:
             # answers from an earlier run needs no second approval.
             if tool.writes and (refusal := approve()) is not None:
                 return refusal
+            # An approval can take as long as a person takes. If the caller's access ended while
+            # it was waited for, the change is not made (the turn then ends, see _loop).
+            if tool.writes and ended is not None and ended():
+                held.append({"status": "refused", "source": "platform", "data": None, "note": "not permitted"})
+                return held[0]
             # A handler that sends the call elsewhere (finbot/tool_runner.py) takes the grant too,
             # so the far side can check it for itself.
             if getattr(tool.handler, "wants_grant", False):
@@ -712,7 +775,10 @@ class Platform:
             # on their behalf may not: text in a tool result could otherwise steer a change there.
             asked.caller = dataclasses.replace(asked.caller, scopes=frozenset(
                 s for s in asked.caller.scopes if s.endswith(":read")))
-            turn = dst.ask(asked, args["question"], who)
+            try:
+                turn = dst.ask(asked, args["question"], who)
+            except Exception as e:                 # the first agent's hold on the session was lost
+                raise Interrupted from e
             if turn.blocked_by in ("no_access", "identity", "locked"):
                 return {"status": "refused", "source": target}
             if turn.blocked_by:

@@ -324,6 +324,25 @@ class Withheld(Stored):
         rep = self.taken_away(half)
         self.assertEqual((rep.withheld, self.texts("velocity threshold", "m_100")), (["risk"], []))
 
+    def test_a_run_can_wait_for_searches_to_catch_up_and_then_lifts_the_hold(self):
+        answers, slept = [True, True, False], []       # the index refreshes while the job waits
+        self.store.lingering = lambda ids, acl: answers.pop(0)
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        rep = IngestionPipeline(ListSource([owned("m_100", "risk", 1, self.BODY, ["admins"])]), HeadingChunker(),
+                                self.emb, self.store, tenant_id="m_100", holds=self.holds, confirm_s=30,
+                                sleep=slept.append).run()
+        self.assertEqual((rep.withheld, self.holds.held("m_100"), slept), ([], {}, [3.0, 3.0]))
+        self.assertTrue(self.texts("velocity threshold", "m_100", ["admins"]))
+
+    def test_the_wait_has_an_end(self):
+        slept = []
+        self.store.lingering = lambda ids, acl: True
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        rep = IngestionPipeline(ListSource([owned("m_100", "risk", 1, self.BODY, ["admins"])]), HeadingChunker(),
+                                self.emb, self.store, tenant_id="m_100", holds=self.holds, confirm_s=10,
+                                sleep=slept.append).run()
+        self.assertEqual((rep.withheld, sum(slept)), (["risk"], 10.0))
+
     def test_the_next_run_finishes_the_removal_and_the_new_readers_get_the_page(self):
         self.taken_away(self.refuses)
         self.store.delete_ids = self.delete
@@ -420,6 +439,11 @@ class OpenSearchDeletes(unittest.TestCase):
         self.assertEqual(self.searches[0]["query"], {"bool": {"filter": [
             {"ids": {"values": ["a", "b"]}}, {"term": {"acl": "acl-1"}}]}})
         self.assertFalse(self.store(found=0)[0].lingering(["a"], "acl-1"))
+
+    def test_a_chunk_indexed_without_an_access_list_is_looked_for_by_id_alone(self):
+        s, _ = self.store(found=1)
+        self.assertTrue(s.lingering(["a"], None))                           # no {"term": {"acl": None}}: it raises
+        self.assertEqual(self.searches[0]["query"], {"bool": {"filter": [{"ids": {"values": ["a"]}}]}})
 
 
 class Adapters(unittest.TestCase):

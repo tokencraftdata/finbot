@@ -72,7 +72,7 @@ Gaps are listed at the end, not hidden in the tables.
 | Wrong answer presented as fact | The model invents a status or a refund | Every stated fact must match a tool result; otherwise the record is stated by code or the turn goes to a person | `scripts/release_check.py` (eval, stress) |
 | Tampering with history | Editing or deleting audit lines | Hash chain keyed in KMS; write-once bucket; reconciliation of audit against committed turns | `tests/test_infra.py`, `finbot/reconcile.py` |
 | Repudiation | "I never asked for that" | Each turn and each refusal is recorded with subject, tenant, session, agent and decision | `tests/test_agentkit.py` |
-| Denial of service | Huge inputs, a model that loops, one tenant flooding | Input and result size caps, steps and tool calls per turn, rate limits per user and tenant, circuit breakers, a context budget | `tests/test_agentkit.py`, `tests/test_retry_routing.py` |
+| Denial of service | Huge inputs, a model that loops, one tenant flooding | Input and result size caps, steps and tool calls per turn, one budget and deadline per request across every agent it passes through, rate limits per user and tenant, a cap on one tenant's running turns, circuit breakers, a context budget | `tests/test_agentkit.py`, `tests/test_retry_routing.py` |
 | Stolen credentials | Keys read from a pod | No static keys: pod roles through IAM; signing keys stay in KMS; pods have no internet route | `tests/test_infra.py` |
 | Supply chain | A changed action or image | Actions pinned by commit; image signed and verified by identity before deploy; a tag must be on `main` | `.github/workflows/release.yml` |
 
@@ -85,7 +85,7 @@ These are open, each with its reason in `docs/security.md` (section 6) or `docs/
 - A queue message is not signed; whoever can send to the queue can run text in a session with that session's own access.
 - Sealed values are not bound to a message or a version, so a table writer can replay an older one.
 - Signing and audit keys are rotated by hand.
-- The tool sandbox (`finbot/sandbox.py`) is not a boundary against hostile tool code; a tool that is not trusted belongs in a tool pod (`finbot/tool_runner.py`). The call to a tool pod is plain HTTP inside the cluster, and a grant can be reused until it expires. A tool pod serves only the tenants it is started for and removes what each call wrote, but calls running at the same moment in one pod are not separated from each other, and a tool runs as the runner's own user: it can leave a file in another worker's folder until that worker's next call ends, and can stop a pod from restarting by removing the scratch folder's marker and killing its worker.
+- The tool sandbox (`finbot/sandbox.py`) is not a boundary against hostile tool code; a tool that is not trusted belongs in a tool pod (`finbot/tool_runner.py`). The call to a tool pod is plain HTTP inside the cluster, and a grant can be reused until it expires. A tool pod serves only the tenants it is started for and removes what each call wrote, and the shipped pod runs one call at a time; but a tool runs as the runner's own user: it can stop a pod from restarting by removing the scratch folder's marker and killing its worker.
 - The kit agents have been run with a scripted stand-in model only.
 - One request that always times out can open the model circuit for everyone.
 - Nothing here has run in a real account, and there has been no penetration test.

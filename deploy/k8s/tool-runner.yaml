@@ -14,8 +14,9 @@
 #   - FINBOT_TOOL_SCRATCH and FINBOT_TOOL_SWEEP: the folders this pod can write to (the root
 #     file system is read-only, so that is /tmp and /dev/shm). Each call works in a new folder
 #     and everything it leaves in them is removed when it ends.
-# Not separated: calls running at the same moment, and what a process can read of another
-# process of its user. Set --workers 1 --threads 1 to run one call at a time.
+#   - FINBOT_TOOL_ONE_AT_A_TIME=1 with one worker process: the pod runs one call at a time, so
+#     no two calls have files or a process at the same moment. A call that waits 10 s gets 503.
+# Still not separated: a tool process runs as the runner's own user and can read or signal it.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -47,7 +48,7 @@ spec:
         - name: tool
           image: REGISTRY/finbot-tool:VERSION
           command: ["gunicorn", "finbot.tool_runner:from_env()", "--bind", "0.0.0.0:8080",
-                    "--workers", "2", "--threads", "2", "--worker-tmp-dir", "/tmp"]
+                    "--workers", "1", "--threads", "4", "--worker-tmp-dir", "/tmp"]
           ports: [{containerPort: 8080, name: http}]
           env:
             - {name: FINBOT_TOOLS, value: "lookup=vendor_tools.intel:lookup@intel:read"}
@@ -56,6 +57,9 @@ spec:
             - {name: FINBOT_TOOL_TENANTS, value: REPLACE_ME}   # the tenants this Deployment serves
             - {name: FINBOT_TOOL_SCRATCH, value: /tmp}
             - {name: FINBOT_TOOL_SWEEP, value: /dev/shm}
+            # One call at a time in this pod: no two calls share files or run side by side.
+            # It needs --workers 1 (the lock is per process). For more throughput, add replicas.
+            - {name: FINBOT_TOOL_ONE_AT_A_TIME, value: "1"}
             # aws kms get-public-key --key-id <FINBOT_GRANT_KMS_KEY_ID> --query PublicKey --output text
             - {name: FINBOT_GRANT_PUBLIC_DER, value: REPLACE_ME}
             - {name: FINBOT_GRANT_KID, value: REPLACE_ME}      # the key id after "key/"
@@ -70,8 +74,9 @@ spec:
             failureThreshold: 3
           resources:
             requests: {cpu: 100m, memory: 512Mi}
-            # 2 workers x 2 threads = 4 tool processes at once, each allowed 512 MB (ToolRunner
-            # memory_mb), plus the runner itself. Change these three numbers together.
+            # 1 worker x 4 threads: requests wait their turn on threads, one tool process runs at
+            # a time, allowed 512 MB (ToolRunner memory_mb). The limit also covers running
+            # without FINBOT_TOOL_ONE_AT_A_TIME (4 at once). Change these numbers together.
             limits: {cpu: "2", memory: 2560Mi}
           securityContext:
             allowPrivilegeEscalation: false

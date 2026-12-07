@@ -173,7 +173,7 @@ Limits: the call is plain HTTP inside the cluster, a grant can be reused until i
 | A replayed write has no result | The journal stores no tool results, so a rerun says a change was made but not what it returned (a new record's id, say) | Store the screened result with the journal entry, sealed like session state |
 | Unknown writes are settled only where the tool can ask | A tool with `Tool.outcome` asks the system that makes the change, by the write's key; a tool without one leaves the write unknown, listed by `AgentService.unknown_writes()` for a person | An `outcome` for every write tool, and a job that works through the list |
 | The write key is only as good as the system that takes it | The platform hands every write a stable key, and stops its own reruns; a change is made twice only if the lease is lost mid-call and the downstream system ignores the key | Require write tools to pass the key on; test each against its system of record |
-| Calls at the same moment in one tool pod are not separated | A pod serves only its own tenants and a call's files are removed when it ends, but two overlapping calls run as one user: they can see each other's files, and one process can read another's memory where the kernel allows | One call at a time per pod today; a fresh pod or microVM per call later |
+| A tool process runs as the tool runner's own user | The shipped pod runs one call at a time (`FINBOT_TOOL_ONE_AT_A_TIME`), serves only its own tenants and removes a call's files when it ends, so calls do not meet. The tool can still read or signal the runner process where the kernel allows | A fresh pod or microVM per call |
 
 ## 7. Questions and short answers
 

@@ -163,8 +163,10 @@ class OpenSearchVectorStore:
     def lingering(self, ids, acl) -> bool:
         """Whether a search can still find any of `ids` carrying `acl`. A delete shows in
         searches only after the index refreshes, so "deleted" is not yet "not found"."""
-        body = {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": [
-            {"ids": {"values": list(ids)}}, {"term": {"acl": acl}}]}}}
+        # A chunk indexed before access lists were recorded has no `acl` to match on: then any
+        # of the ids still being found counts.
+        match = [{"ids": {"values": list(ids)}}, *([{"term": {"acl": acl}}] if acl else [])]
+        body = {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": match}}}
         total = self.os.search(index=self.index, body=body)["hits"]["total"]
         return bool(total["value"] if isinstance(total, dict) else total)
 

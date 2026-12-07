@@ -528,12 +528,14 @@ class DynamoSessionStore:
     def _put_action(self, a: dict) -> None:
         self.t.put(a)
 
-    def _held(self, session_id: str, owner: str, now: float) -> tuple[dict, Cond]:
+    def _held(self, session_id: str, owner: str, now: float, live: bool = True) -> tuple[dict, Cond]:
         """The session's META item written back unchanged, on the condition that `owner` still
         holds the lease: put in a transaction, it fences the other writes in it."""
         m = self._meta(session_id)
-        if m.get("owner") != owner or (m.get("lease_until") or 0) < now:
+        if m.get("owner") != owner or (live and (m.get("lease_until") or 0) < now):
             raise StaleWrite(f"lease lost (owner={m.get('owner')})")
+        if not live:                 # still the owner, lease live or not (see SessionStore._fence)
+            return m, ("#o = :me AND #v = :v", {"#o": "owner", "#v": "version"}, {":me": owner, ":v": m["version"]})
         return m, ("#o = :me AND #l >= :now AND #v = :v", {"#o": "owner", "#l": "lease_until", "#v": "version"},
                    {":me": owner, ":now": now, ":v": m["version"]})
 
@@ -581,7 +583,7 @@ class DynamoSessionStore:
             return
         session_id = a["pk"][2:]
         try:
-            self.t.transact_put([self._held(session_id, owner, now),
+            self.t.transact_put([self._held(session_id, owner, now, live=False),
                                  (new, ("#s = :was", {"#s": "status"}, {":was": was}))])
         except ConditionFailed:
             raise StaleWrite(f"lease lost, or action no longer {was}") from None

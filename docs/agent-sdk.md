@@ -57,7 +57,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Tool results | Cut to the tool's field list, screened for planted instructions, masked for card and personal data, size-capped, wrapped in a per-turn delimiter. A miss or refusal carries no payload. A handler that raises becomes "error" with no internals |
 | Answer check | What the answer states must be in what the tools returned this turn: identifiers, numbers, dates, money, links and the spec's value words. One guided rewrite; after that code states the records, or says it cannot answer (see "The answer check") |
 | Answer | Masked; withheld if it repeats the instructions |
-| Limits | Model calls and tool calls per turn, input size, history size, refused calls per session |
+| Limits | Model calls and tool calls per turn, input size, history size, refused calls per session. One request also has a budget of its own, shared by every agent it passes through: 12 model calls, 24 tool calls and 300 seconds by default (`request_steps`, `request_calls`, `request_s` on `Platform.register`). An agent asked on the way draws on it, and keeps the first agent's hold on the session. The agent service runs at most 8 turns of one tenant at a time per process (`AgentService(tenant_turns=)`); the next gets 429 |
 | Audit | One `agent_turn` record per turn and one `security` event per refusal, in the same hash-chained log as the support bot. No question text, no data |
 
 ## Identity
@@ -235,12 +235,13 @@ Calls in one pod run as the pod's one OS user, so the runner keeps them apart it
   folder (its `TMPDIR`): a file put anywhere else is removed when any call in the pod ends.
 
 What it still does not do: the call is plain HTTP inside the cluster; a grant can be used again
-until it expires (five minutes) by whoever holds it; two calls running at the same moment in
-one pod can see each other's files, and a file put in another worker's folder lasts until that
-worker's next call ends; a tool that deletes the folder's marker and kills its worker can stop
-the pod from starting again until the pod is replaced; and a tool process can read another process of its user
-where the kernel allows it. The last two stay inside the tenants the pod serves. One call at a
-time (`--workers 1 --threads 1`) closes the first; a pod or microVM per call closes both.
+until it expires (five minutes) by whoever holds it; a tool that deletes the folder's marker and kills its worker can stop
+the pod from starting again until the pod is replaced; and a tool process runs as the runner's
+own user, so it can read or signal the runner where the kernel allows it. Both stay inside the
+tenants the pod serves. Calls do not overlap in the shipped pod: with
+`FINBOT_TOOL_ONE_AT_A_TIME=1` and one worker process, a pod runs one call at a time, and a call
+that has waited 10 seconds for its turn gets 503. Without that setting, two calls running at the
+same moment in one pod can see each other's files. A pod or microVM per call closes the rest.
 
 Every call (an INFO line; the runner turns INFO on when the pod starts it, `LOG_LEVEL` changes
 it) and every refused grant is logged, without arguments.

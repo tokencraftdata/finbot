@@ -287,10 +287,12 @@ class SessionStore:
 
     # ---------------------------------------------------------------- side effects
 
-    def _fence(self, db, session_id: str, owner: str, now: float) -> None:
-        """Inside a transaction: `owner` must hold the session's lease right now."""
+    def _fence(self, db, session_id: str, owner: str, now: float, live: bool = True) -> None:
+        """Inside a transaction: `owner` must hold the session's lease right now. `live=False`:
+        the lease may have run out, as long as nobody else has had the session since (a run
+        that is only late may still say how its own write ended)."""
         _t, _v, holder, lease_until, _s, _e = self._row(db, session_id)
-        if holder != owner or not lease_until or lease_until < now:
+        if holder != owner or not lease_until or (live and lease_until < now):
             raise StaleWrite(f"lease lost (owner={holder})")
 
     def begin_action(self, op_id: str, session_id: str, msg_id: str, kind: str, params: dict,
@@ -314,16 +316,18 @@ class SessionStore:
 
     def finish_action(self, op_id: str, status: str, result: dict, owner: str | None = None,
                       was: str = "pending") -> None:
-        """Record an action's outcome. With `owner`, only while that execution holds the lease
-        and the action is still in the state `was`: after a takeover the action is "unknown",
-        and a late word from the run that lost the session does not overwrite that."""
+        """Record an action's outcome. With `owner`, only if that execution is still the
+        session's owner and the action is still in the state `was`: after a takeover the action
+        is "unknown", and a late word from the run that lost the session does not overwrite
+        that. A lease that merely ran out while the tool worked, with no other run in between,
+        does not stop the run recording what its own write did."""
         now = self.clock()
         with self._tx() as db:
             if owner is not None:
                 r = db.execute("SELECT session_id, status FROM actions WHERE op_id=?", (op_id,)).fetchone()
                 if r is None:
                     raise KeyError(f"unknown action {op_id}")
-                self._fence(db, r[0], owner, now)
+                self._fence(db, r[0], owner, now, live=False)
                 if r[1] != was:
                     raise StaleWrite(f"action is {r[1]}, not {was}")
             db.execute("UPDATE actions SET status=?, result=?, updated=? WHERE op_id=?",

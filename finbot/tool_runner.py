@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import re
+import threading
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import asdict
@@ -68,9 +69,14 @@ class ToolRunner:
 
     def __init__(self, tools: dict[str, tuple[str, str]], grants: GrantIssuer, agent: str, *,
                  audience: str | None = None, root: str | None = None, timeout_s: float = 5.0,
-                 memory_mb: int = 512, tenants: Iterable[str] | None = None, scratch: Scratch | None = None):
+                 memory_mb: int = 512, tenants: Iterable[str] | None = None, scratch: Scratch | None = None,
+                 one_at_a_time: bool = False, wait_s: float = 10.0):
         """`tenants`: the only tenants this runner serves (None: any, for a tool that is trusted
-        with all of them). `scratch`: where calls work, emptied after each one."""
+        with all of them). `scratch`: where calls work, emptied after each one.
+        `one_at_a_time`: this process runs one call at a time, so two calls never have files or
+        a process running at the same moment; a call that has waited `wait_s` for its turn is
+        answered 503. Run one worker process per pod with it (see deploy/k8s/tool-runner.yaml):
+        the lock is this process's, and a second worker would have its own."""
         if not tools:
             raise ValueError("a tool runner needs at least one tool")
         self.tenants = None if tenants is None else frozenset(tenants)
@@ -85,6 +91,8 @@ class ToolRunner:
                 raise ValueError(f"tool {name!r} needs a plain name and a '<resource>:read|write' scope")
             self.tools[name] = (sandboxed(target, **kw), scope)
         self.grants, self.agent, self.audience = grants, agent, audience or f"{agent}-tools"
+        self._turn = threading.Lock() if one_at_a_time else None
+        self.wait_s = wait_s
 
     def __call__(self, environ: dict, start_response: Callable[..., Any]) -> Iterable[bytes]:
         rid = uuid.uuid4().hex
@@ -139,12 +147,17 @@ class ToolRunner:
         # One line per call: who, for whom, under which grant. Never the arguments or the result.
         log.info("tool call tool=%s tenant=%s session=%s agent=%s grant=%s", name, g.tenant_id, g.session_id,
                  g.actor, g.grant_id)
+        if self._turn is not None and not self._turn.acquire(timeout=self.wait_s):
+            raise HttpError(503, "busy", [("Retry-After", "1")])
         try:
             with writing(key):
                 return 200, handler(proven, args)
         except SandboxError as e:
             log.warning("tool failed tool=%s grant=%s: %s", name, g.grant_id, e)
             return 200, {"status": "error", "source": name, "data": None}
+        finally:
+            if self._turn is not None:
+                self._turn.release()
 
 
 def remote(url: str, *, timeout_s: float = 10.0, send: Send | None = None) -> Callable[..., dict]:
@@ -205,6 +218,8 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
                                    it is emptied after every call
         FINBOT_TOOL_SWEEP          optional, with FINBOT_TOOL_SCRATCH: other folders the pod's
                                    user can write to (/dev/shm), comma separated, emptied too
+        FINBOT_TOOL_ONE_AT_A_TIME  optional, "1": this process runs one call at a time (run one
+                                   worker process per pod with it); a call that waits 10 s is 503
         LOG_LEVEL                  optional, default INFO: each call is one INFO line
 
     There is no shared-secret mode: a pod that could check a grant with a secret could also make one."""
@@ -231,4 +246,5 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
         raise ValueError("FINBOT_TOOL_SWEEP needs FINBOT_TOOL_SCRATCH")
     scratch = Scratch(e["FINBOT_TOOL_SCRATCH"], sweep) if e.get("FINBOT_TOOL_SCRATCH") else None
     return ToolRunner(tools, GrantIssuer(signer=verifier), e["FINBOT_TOOL_AGENT"], root=e["FINBOT_TOOL_ROOT"],
-                      tenants=None if named == {"*"} else named, scratch=scratch)
+                      tenants=None if named == {"*"} else named, scratch=scratch,
+                      one_at_a_time=e.get("FINBOT_TOOL_ONE_AT_A_TIME") == "1")

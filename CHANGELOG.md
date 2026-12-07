@@ -224,6 +224,35 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
     question to another agent.
   Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`.
 
+- Limits that hold across agents and tenants.
+  - One request has one budget, shared by every agent it passes through: model calls, tool
+    calls and a deadline (`agentkit.RequestBudget`; `request_steps`, `request_calls`,
+    `request_s`). An agent asked on the way also keeps the first agent's hold on the session,
+    so a lost lease stops the whole request.
+  - The agent service runs a bounded number of one tenant's turns at a time in a process
+    (`AgentService(tenant_turns=8)`); the next gets 429.
+  - A tool pod can run one call at a time (`FINBOT_TOOL_ONE_AT_A_TIME=1`, on in the shipped
+    manifest with one worker process), so two calls in a pod never share files or run side by
+    side.
+  - A write is not made if the caller's token ran out, or they were revoked, while its approval
+    was waited for.
+  Tests: `tests/test_agentkit.py`, `tests/test_agent_service.py`, `tests/test_tool_runner.py`.
+
+- More from the review of write fencing and ingestion holds.
+  - A write tool that runs longer than the lease no longer ends as `unknown`: a run that is
+    only late, with no other run on the session since, may record how its own write ended.
+    Starting a write on a lease that ran out is still refused.
+  - A journal that cannot be written after the tool ran is reported as an unknown outcome
+    (`write_outcome_unknown`, `journal_failed`) and stops the turn. It was reported as "the tool
+    failed", which said the change was not made.
+  - An ingestion run can wait for searches to stop finding removed chunks before it lifts a
+    hold (`--confirm-wait`, 90 s in the cron jobs), so a store that shows deletes only after a
+    refresh does not leave every changed page withheld until the next run.
+  - A hold on chunks indexed before access lists were recorded is checked by id alone and can
+    now be lifted. `scripts/ingest.py` exits non-zero when a document failed, and names on
+    stderr the pages still withheld.
+  Tests: `tests/test_store_contract.py`, `tests/test_agent_service.py`, `tests/test_ingestion.py`.
+
 - From a review of PR 70. A turn stops when its authorization ends while it runs, not only
   when it is revoked: the token's end (plus the clock leeway) and the queued request's limit
   are checked before each model call, each tool call and the commit, for queued and inline
@@ -251,6 +280,13 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   `tests/test_dispatch.py`, `tests/test_deployment.py`.
 
 ### Upgrade notes
+- `deploy/k8s/tool-runner.yaml` now runs one gunicorn worker with `FINBOT_TOOL_ONE_AT_A_TIME=1`:
+  a pod serves one tool call at a time and answers 503 to one that waits 10 s. Add replicas for
+  throughput, or remove the setting for a tool you trust with overlapping calls.
+- An agent request that passes through other agents now stops at 12 model calls, 24 tool calls
+  or 300 seconds in all (`blocked_by: budget`, reasons `request_steps` or `request_deadline`).
+  Raise the limits on `Platform.register` if a deployment needs more.
+- `AgentService` answers 429 when one tenant already has 8 turns running in the process.
 - A kit tool whose `input_schema` uses a keyword the validator does not enforce (`format`,
   `oneOf`, `anyOf`, `const`, `multipleOf`, ...), a property with no `type`, an array with no
   `items`, or a nested object that allows extra properties now fails at registration with

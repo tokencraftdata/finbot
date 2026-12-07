@@ -31,6 +31,7 @@ caller from another tenant, or the right tenant but another person, is told it d
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -39,7 +40,7 @@ import logging
 import re
 import threading
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from .agentkit import Agent, AgentSession, Interrupted, Once, Platform, SpecError, writing
@@ -80,7 +81,10 @@ def _as_tenant(method: Callable[..., Any]) -> Callable[..., Any]:
 
 class AgentService:
     def __init__(self, platform: Platform, store: Any, verifier: Any, limiter: Any = None,
-                 worker_id: str = "", lease_s: float = 60):
+                 worker_id: str = "", lease_s: float = 60, tenant_turns: int = 8):
+        """`tenant_turns`: turns one tenant may have running in this process at once. The
+        limiter bounds how often a tenant asks; this bounds how much of the process its slow
+        turns can hold, so the others still get served. Past it: 429, try again."""
         self.platform, self.store, self.verifier, self.limiter = platform, store, verifier, limiter
         self.worker_id, self.lease_s = worker_id or f"a_{uuid.uuid4().hex[:8]}", lease_s
         # A lease is held by one run of one request, not by the worker: `_run_id` names it. Two
@@ -89,6 +93,10 @@ class AgentService:
         # request for a session this process is already serving, without a store call.
         self._busy: set[str] = set()
         self._busy_lock = threading.Lock()
+        if tenant_turns < 1:
+            raise ValueError("tenant_turns must be at least 1")
+        self.tenant_turns = tenant_turns
+        self._running: dict[str, int] = {}
 
     # ------------------------------------------------------------------ helpers
 
@@ -205,7 +213,20 @@ class AgentService:
         def journal(write: Callable[[], Any]) -> Any:
             try:
                 return write()
-            except (StaleWrite, LeaseHeld) as e:       # this run no longer owns the session
+            except (StaleWrite, LeaseHeld, SessionExpired) as e:   # this run no longer owns the session
+                raise Interrupted from e
+
+        def record(place: str, tool: str, outcome: str) -> None:
+            """Say how a call that has just been made ended. If the journal cannot be written,
+            the call was still made: that is an unknown outcome, said loudly, and the turn
+            stops. It is not "the tool failed"."""
+            try:
+                journal(lambda: self.store.finish_action(place, outcome, {}, run_id))
+            except Interrupted:
+                note("write_outcome_unknown", "high", tool, "journal_lost")
+                raise
+            except Exception as e:
+                note("write_outcome_unknown", "high", tool, "journal_failed")
                 raise Interrupted from e
 
         def make(place: str, tool: str, run: Callable[[], Any]) -> Any:
@@ -214,15 +235,15 @@ class AgentService:
                 with writing(place):
                     env = run()
             except Exception:
-                journal(lambda: self.store.finish_action(place, "unknown", {}, run_id))
                 note("write_outcome_unknown", "high", tool, "tool_raised")
+                record(place, tool, "unknown")
                 raise
             status = env.get("status") if isinstance(env, dict) else None
             # "refused" is the only status that says the handler changed nothing
             outcome = {"found": "succeeded", "refused": "failed"}.get(str(status), "unknown")
             # If the lease was lost while the tool ran, the action is already "unknown" and
             # stays so: the change may have been made, and this run may not say which.
-            journal(lambda: self.store.finish_action(place, outcome, {}, run_id))
+            record(place, tool, outcome)
             if outcome == "unknown":
                 note("write_outcome_unknown", "high", tool, f"status_{status}"[:40])
             return env
@@ -311,6 +332,26 @@ class AgentService:
             raise BadRequest("text must be a string")
         agent = self._agent(agent_name, who)
         text = scan(text)[0]                           # the journal holds no pasted credential either
+        with self._tenant_slot(who.tenant_id):
+            return self._send(agent, who, session_id, msg_id, text)
+
+    @contextlib.contextmanager
+    def _tenant_slot(self, tenant_id: str) -> Iterator[None]:
+        with self._busy_lock:
+            if self._running.get(tenant_id, 0) >= self.tenant_turns:
+                raise RateLimited("tenant_turns", 1)
+            self._running[tenant_id] = self._running.get(tenant_id, 0) + 1
+        try:
+            yield
+        finally:
+            with self._busy_lock:
+                left = self._running[tenant_id] - 1
+                if left:
+                    self._running[tenant_id] = left
+                else:
+                    del self._running[tenant_id]     # nothing is kept for a tenant that is idle
+
+    def _send(self, agent: Agent, who: Principal, session_id: str, msg_id: str, text: str) -> dict:
         version, session, run = self._open(agent, session_id, who)
         try:
             problem = agent.identity_problem(session, who)

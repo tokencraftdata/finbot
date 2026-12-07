@@ -83,6 +83,45 @@ class ToolPod(unittest.TestCase):
 
     WHO = {"tenant_id": "sec_alpha", "subject": "ana", "session_id": "sec_alpha.s-1"}
 
+    def test_one_call_at_a_time_makes_a_second_call_wait_its_turn(self):
+        running, most, lock = [0], [0], threading.Lock()
+        runner = ToolRunner(TOOLS, self.pod_grants, "triage", root=HERE, one_at_a_time=True, wait_s=5)
+        name = next(iter(runner.tools))
+        scope = runner.tools[name][1]
+
+        def slow(caller, args):
+            with lock:
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+            time.sleep(0.05)
+            with lock:
+                running[0] -= 1
+            return {"status": "found", "source": "x", "data": {}}
+        runner.tools[name] = (slow, scope)
+        codes = []
+        threads = [threading.Thread(target=lambda: codes.append(self.post(self.WHO, self.grant(), runner=runner)[0]))
+                   for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual((sorted(codes), most[0]), ([200] * 4, 1))
+
+    def test_a_call_that_cannot_get_its_turn_is_told_the_pod_is_busy(self):
+        runner = ToolRunner(TOOLS, self.pod_grants, "triage", root=HERE, one_at_a_time=True, wait_s=0.01)
+        runner._turn.acquire()                                       # another call is running
+        code, body = self.post(self.WHO, self.grant(), runner=runner)
+        self.assertEqual((code, body), (503, {"error": "busy"}))
+        runner._turn.release()
+        self.assertEqual(self.post(self.WHO, self.grant(), runner=runner)[0], 200)       # and it is free again
+
+    def test_the_setting_comes_from_the_environment(self):
+        env = {"FINBOT_TOOLS": "lookup=sandbox_tools:lookup@intel:read", "FINBOT_TOOL_AGENT": "triage",
+               "FINBOT_TOOL_ROOT": HERE, "FINBOT_GRANT_PUBLIC_DER": base64.b64encode(self.der).decode(),
+               "FINBOT_GRANT_KID": self.kid, "FINBOT_TOOL_TENANTS": "sec_alpha"}
+        self.assertIsNone(from_env(env)._turn)
+        self.assertIsNotNone(from_env({**env, "FINBOT_TOOL_ONE_AT_A_TIME": "1"})._turn)
+
     def test_every_call_and_every_refusal_leaves_a_line_without_the_arguments(self):
         who = self.WHO
         with self.assertLogs("finbot.tools", "INFO") as seen:
