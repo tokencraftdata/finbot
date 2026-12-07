@@ -85,7 +85,7 @@ These are open, each with its reason in `docs/security.md` (section 6) or `docs/
 - A queue message is not signed; whoever can send to the queue can run text in a session with that session's own access.
 - Sealed values are not bound to a message or a version, so a table writer can replay an older one.
 - Signing and audit keys are rotated by hand.
-- The tool sandbox (`finbot/sandbox.py`) is not a boundary against hostile tool code; a tool that is not trusted belongs in a tool pod (`finbot/tool_runner.py`). The call to a tool pod is plain HTTP inside the cluster, and a grant can be reused until it expires. Calls in one tool pod share its `/tmp`, so a hostile tool can carry data between tenants unless each has its own Deployment.
+- The tool sandbox (`finbot/sandbox.py`) is not a boundary against hostile tool code; a tool that is not trusted belongs in a tool pod (`finbot/tool_runner.py`). The call to a tool pod is plain HTTP inside the cluster, and a grant can be reused until it expires. A tool pod serves only the tenants it is started for and removes what each call wrote, but calls running at the same moment in one pod are not separated from each other.
 - The kit agents have been run with a scripted stand-in model only.
 - One request that always times out can open the model circuit for everyone.
 - Nothing here has run in a real account, and there has been no penetration test.

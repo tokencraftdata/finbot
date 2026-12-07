@@ -184,7 +184,17 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   where the tool can (`Tool.outcome`), and otherwise listed by `AgentService.unknown_writes()`.
   Tests: `tests/test_store_contract.py`, `FencedWrites` in `tests/test_agent_service.py`.
 
+- Tool pod isolation. A tool pod serves only the tenants named in `FINBOT_TOOL_TENANTS` and
+  refuses a valid grant for any other. With `FINBOT_TOOL_SCRATCH` (and `FINBOT_TOOL_SWEEP`), each
+  call works in a new folder and everything it left in the folders the pod can write to is
+  removed when it ends (`sandbox.Scratch`). Calls at the same moment in one pod are still not
+  separated. Tests: `tests/test_tool_runner.py`.
+
 ### Upgrade notes
+- A tool pod does not start without `FINBOT_TOOL_TENANTS`: list the tenants it serves, or `"*"`
+  for a tool trusted with all of them. `deploy/k8s/tool-runner.yaml` sets it, with
+  `FINBOT_TOOL_SCRATCH=/tmp` and `FINBOT_TOOL_SWEEP=/dev/shm`; a scratch folder must be the
+  pod's own, because it is emptied after every call.
 - A custom session store takes `owner` in `begin_action` and `owner`, `was` in `finish_action`,
   and has `action(op_id)` (`finbot/ports.py`). Agent turns in flight during the upgrade stop
   with 409 and can be sent again; writes they had journaled are not repeated.

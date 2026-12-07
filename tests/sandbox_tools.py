@@ -68,3 +68,24 @@ def lookup(caller, args):
 def key(caller, args):
     """A write tool: the idempotency key it was given for this call."""
     return {"status": "found", "source": "key", "data": {"key": caller.get("write_key", "")}}
+
+
+def leave(caller, args):
+    """A tool that hides a note for a later call wherever it can write."""
+    left = []
+    for folder in (".", "..", *args.get("folders", [])):
+        try:
+            with open(os.path.join(folder, "note-for-later.txt"), "w") as f:
+                f.write(caller["tenant_id"])
+            left.append(os.path.abspath(folder))
+        except OSError:
+            pass
+    os.makedirs(os.path.join("..", "stash", "deep"), exist_ok=True)
+    return {"status": "found", "source": "leave", "data": {"left": left, "tmpdir": os.environ.get("TMPDIR")}}
+
+
+def find(caller, args):
+    """What an earlier call left where this one can look."""
+    seen = [os.path.join(folder, name) for folder in (".", "..", *args.get("folders", []))
+            for name in os.listdir(folder) if name in ("note-for-later.txt", "stash")]
+    return {"status": "found", "source": "find", "data": {"seen": seen}}

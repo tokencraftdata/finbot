@@ -59,6 +59,7 @@ the principle that covers your change in sections 2 to 6, and finish with sectio
 | **No secrets in the cluster.** Keys stay in the key service; pods ask it to sign and can only verify. | A compromised pod can mint grants or rewrite the audit trail | `finbot/keys.py`; `FINBOT_REQUIRE_KMS_KEYS=1` refuses env-var keys and local key rings | `tests/test_keys.py`, `tests/test_infra.py` |
 | **No route out unless one is needed.** Pods reach named endpoints only. | Data leaves through a tool or a compromised dependency | Isolated subnets, no NAT, security groups limited to VPC endpoints (`infra/cdk/finbot_stack.py`) | `tests/test_infra.py` |
 | **Code you did not write runs somewhere it can do little.** | A tool reads the agent's credentials or another session | `finbot/sandbox.py` (own process, empty environment, limits) and the tool pod (no role, no token, no egress) | `tests/test_agent_service.py` (`Sandbox`), `tests/test_tool_runner.py` |
+| **Isolation you rely on is enforced by the component, not by how it is deployed.** If two tenants must not share a process, the process refuses the second one. | A routing mistake sends one tenant's call to another tenant's pod, and it runs | `FINBOT_TOOL_TENANTS`: a tool pod refuses a valid grant for a tenant it does not serve; `sandbox.Scratch` removes what a call wrote before the next one | `tests/test_tool_runner.py` |
 
 ## 6. What the model may say and do
 
