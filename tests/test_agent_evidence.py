@@ -50,7 +50,7 @@ class Check(unittest.TestCase):
         self.assertEqual(check("It was raised on 2026-11-20."), [])
         self.assertTrue(check("The loss is $4,000."))
         self.assertEqual(check("See https://status.example/incident."),
-                         ["unsupported_link:https://status.example/incident."])
+                         ["unsupported_link:https://status.example/incident"])
 
     def test_a_value_word_must_be_that_fields_value_in_a_record(self):
         self.assertEqual(check("This is critical and already closed.", vocabulary=WORDS),
@@ -470,6 +470,129 @@ class WhichRecord(unittest.TestCase):
         self.ok("The search returned 5 alerts.", again)
         self.blocked("The search returned 4 alerts.", again)
         self.blocked("The search returned 2 alerts.", again)      # the number of calls is not a count
+
+    def test_a_value_joined_to_its_field_by_a_hyphen_is_a_value(self):
+        self.blocked("alr_2 is a high-severity alert.")
+        self.ok("alr_2 is a low-severity alert.")
+
+    def test_a_value_before_the_field_of_the_next_record_stays_with_its_own_record(self):
+        self.blocked("alr_1 is low and the severity of alr_2 is low.")
+        self.blocked("alr_1 has 7 hosts and the hosts of alr_2 number 7.")
+        self.ok("alr_1 is high and the severity of alr_2 is low.")
+
+    def test_respectively_pairs_each_kind_of_value_and_never_loosens_the_rest(self):
+        self.blocked("alr_1 and alr_2 are both low, affecting 3 and 7 hosts respectively.")
+        self.blocked("alr_1 and alr_2 are both open, at low and high respectively.")
+        self.ok("Severities are high and low for alr_1 and alr_2 respectively.")
+        third = self.log + self.get("alr_3", severity="low", status="open", hosts=9)
+        self.blocked("alr_1, alr_2 and alr_3 are high and low respectively.", third)
+
+    def test_a_value_given_just_before_a_record_is_that_records(self):
+        self.blocked("You have one high alert (alr_1) and another high alert (alr_2).")
+        self.ok("You have one high alert (alr_1) and one low alert (alr_2).")
+        self.ok("High: alr_1; low: alr_2.")
+        self.ok("The high alert is alr_1 and the low alert is alr_2.")
+        self.blocked("The low alert is alr_1 and the high alert is alr_2.")
+
+    def test_something_said_of_a_compared_record_is_held_to_it(self):
+        self.blocked("alr_1 (high) vs alr_2 (high).")
+        self.blocked("alr_1 is high, compared with alr_2 at high.")
+        self.ok("alr_1 (high) vs alr_2 (low).")
+        self.ok("alr_1 is related to alr_2, which is low.")
+
+    def test_only_a_plain_not_makes_a_statement_a_denial(self):
+        self.blocked("alr_2 is without doubt high.")
+        self.blocked("alr_2 is none other than high.")
+        self.blocked("alr_2 was not acknowledged for 45 minutes.")
+
+    def test_both_reaches_back_over_the_lines_that_each_named_a_record(self):
+        self.blocked("- alr_1: high\n- alr_2: low\n\nBoth are closed.")
+        self.ok("- alr_1: high\n- alr_2: low\n\nNeither is critical.")
+        self.ok("alr_1 and alr_2 are open and closed respectively. alr_1 is high. It is open.")
+
+    def test_a_small_number_is_skipped_only_as_the_answers_own_numbering(self):
+        self.blocked("alr_2 is closed. 9 hosts are affected.")
+        self.blocked("alr_2 failed 9 checks.")
+        self.ok("alr_2 is closed. Do these 2 things:\n1. Check the hosts.\n2. Close it.")
+
+    def test_a_heading_that_is_only_a_record_covers_the_lines_under_it(self):
+        self.blocked("## alr_2\nRated high by the detector.")
+        self.blocked("alr_2:\nHigh.")
+        self.blocked("alr_1 is high, alr_2 also.")
+        self.blocked("alr_2 was triggered by Dr. Lee and is high.")
+
+    def test_a_word_shared_by_two_kinds_of_record_is_read_from_the_one_it_is_said_of(self):
+        words = {"severity": {"low", "high", "critical"}, "criticality": {"low", "high", "critical"}}
+        log = self.get("alr_9", severity="low", asset_id="ast_DB0001") + agent_evidence.entry(
+            "get_asset", {"asset_id": "ast_DB0001"}, {"status": "found", "source": "assets", "data": {
+                "asset_id": "ast_DB0001", "criticality": "critical"}}, key="asset_id")
+        self.blocked("alr_9 is a critical alert.", log, words)
+        self.blocked("alr_9 is critical.", log, words)
+        self.ok("alr_9 is low severity on a critical asset.", log, words)
+        self.ok("alr_9 on ast_DB0001 is low.", log, words)
+        self.ok("alr_9 is low, on an asset of critical criticality.", log, words)
+
+    def test_a_record_inside_another_record_is_a_record_of_its_own(self):
+        log = self.get("alr_1", **self.ONE, related=[{"alert_id": "alr_2", **self.TWO}])
+        self.blocked("alr_1 is low and closed with 7 hosts.", log)
+        self.blocked("alr_2 is high.", log)
+        self.ok("alr_1 is high and related to alr_2, which is low.", log)
+        self.assertEqual(agent_evidence.current(log).keyed["alr_1"]["related"], ["alr_2"])
+
+    def test_two_rows_of_one_record_in_a_result_are_both_kept(self):
+        rows = [{"alert_id": "alr_1", "host": "host_a1"}, {"alert_id": "alr_1", "host": "host_b2"}]
+        log = agent_evidence.entry("alert_hosts", {}, {"status": "found", "source": "alerts", "data": rows},
+                                   key="alert_id")
+        self.ok("alr_1 affects host_a1 and host_b2.", log)
+
+    def test_a_word_in_ordinary_use_or_said_of_what_may_happen_is_not_a_value(self):
+        self.ok("alr_2 is low. There is a high chance it is a false positive.")
+        self.ok("alr_2 is low.\nNext steps:\n- Escalate if it becomes high.")
+        self.ok("alr_2 is closed. I can open a ticket for it.")
+
+    def test_names_that_extend_each_other_and_short_keys(self):
+        log = self.get("web-1", severity="high") + self.get("web-1-db", severity="low")
+        self.ok("web-1-db is low.", log)
+        self.blocked("web-1-db is high.", log)
+        self.ok("Alert 1 has 2 retries and is high.", self.get(1, severity="high", retries=2))
+
+
+class Identifiers(unittest.TestCase):
+    LOG = agent_evidence.entry("get_alert", {}, {"status": "found", "source": "alerts", "data": {
+        "alert_id": "alr_1", "account": "svc_backup@corp.local", "peer": "alr_2", "risk_score": 80,
+        "owner": "m\u00fcller_1", "link": "https://x.example/a_1?b=2", "seen": "2026-11-20"}}, key="alert_id")
+
+    def test_units_ordinals_and_common_names_are_not_references(self):
+        self.assertEqual(check("For alr_1, enable 2FA and rotate the SHA256 keys within 24h.", log=self.LOG), [])
+
+    def test_joined_identifiers_are_checked_piece_by_piece(self):
+        self.assertEqual(check("alr_1/alr_2 are both in the queue. risk_score:80", log=self.LOG), [])
+        self.assertEqual(check("alr_1 involves svc_backup.", log=self.LOG), [])
+        self.assertEqual(check("alr_1/alr_9 are both in the queue.", log=self.LOG),
+                         ["unsupported_reference:alr_1/alr_9"])
+
+    def test_a_name_with_letters_outside_ascii_is_read(self):
+        self.assertEqual(check("alr_1 is owned by m\u00fcller_1.", log=self.LOG), [])
+
+    def test_a_link_is_the_whole_link_however_it_is_written(self):
+        self.assertEqual(check("See `https://x.example/a_1?b=2`.", log=self.LOG), [])
+        for bad in ("https://x.example/a_1", "HTTPS://evil.example/reset", "www.evil-login.example/reset"):
+            self.assertTrue(check(f"See {bad} for more.", log=self.LOG), bad)
+
+    def test_what_a_tool_returned_need_not_be_plain_json(self):
+        import datetime
+        import decimal
+        log = agent_evidence.entry("get", {}, {"status": "found", "source": "a", "data": {
+            "id": "x_1", "at": datetime.datetime(2026, 1, 1), "sum": decimal.Decimal("5.5")}}, key="id")
+        self.assertEqual(check("x_1 is fine.", log=log), [])
+
+    def test_an_answer_too_long_to_check_is_not_sent(self):
+        self.assertEqual(check("5 " * 5000, log=self.LOG), ["answer_too_long"])
+
+    def test_the_fallback_names_the_field_of_a_list_of_values(self):
+        log = agent_evidence.entry("get", {}, {"status": "found", "source": "s", "data": {
+            "id": "x1", "tags": ["a", "b"], "none": [], "amount": 5}})
+        self.assertEqual(agent_evidence.state_records(log), "- s: id: x1; tags: a, b; amount: 5")
 
 
 def agent_caller(case):

@@ -133,8 +133,12 @@ who has been revoked, gets 403 and nothing is written.
 
 Three things keep a change from being made twice:
 
-- The lease is renewed before each model call and again right before a write tool runs, so a
-  long turn keeps its session, and a turn that has lost its lease stops with 409.
+- The lease is renewed before each model call, right before a write tool runs, and again after
+  an approval was waited for, so a long turn keeps its session, and a turn whose session was
+  taken by another run stops with 409 and makes no write. A lease that only ran out, with no
+  other run on the session since, stops nothing: that run may still record its write and commit,
+  also when the session reached its expiry during the turn. There is no background heartbeat;
+  taking a session over is what ends a run.
 - The lease is held by one run of one request, so two requests never share it, in one process
   or two; a second request for a session that is running gets 409.
 - Every write tool call is journaled before it runs, under a hash of the call: the tool, its
@@ -321,7 +325,15 @@ How a statement is tied to a record:
 | "Unlike alr_1, alr_2 is low", "more severe than alr_2" | the compared record is not the subject, unless something is then said of it ("than alr_2, which is low") |
 | "alr_1 is not low" | blocked only if alr_1 is low |
 | A following sentence with it, they, both, "the alert", "which"; a bullet under the record; a line naming one of its fields ("Severity: high") | the records named last |
-| "high severity", "the severity of alr_1 is high", where "high" is a value of two fields | the field named beside the word |
+| "high severity", "high-severity", "the severity of alr_1 is high", where "high" is a value of two fields | the field named beside the word |
+| "one high alert (alr_1)", "High: alr_1", "the high alert is alr_1" | the record named just after the value |
+| "alr_1 is critical", where the alert has a severity and its asset a criticality | the record's own field; the asset's only for "on a critical asset" |
+| "a high chance", "open a ticket", "escalate if it becomes high" | not a statement about a record |
+
+A record inside another record (`{"alert_id": "alr_1", "related": [{"alert_id": "alr_2", ...}]}`) is
+a record of its own: the outer one keeps its identifier and none of its values. Two rows of one
+record in a result (a join) are both kept. "Both" and "they" reach back over the sentences or
+bullets that each named a record. A heading that is only a record's name covers the lines under it.
 
 A full stop after a shortened word ("sev. high", "approx. 3 hosts") does not end the sentence.
 
@@ -339,8 +351,9 @@ turn, so one of those from one record stated about another passes. Which record 
 about is read by the rules in the table; wording outside them ("the other one", "the second
 alert", a value given two lines after an unrelated sentence) is not understood, and such a
 sentence is checked against everything read. A tool that returns only part of a record on some
-calls drops the other fields from the evidence: give the partial read its own tool name. Written-out numbers up to twelve are not checked. Value words are matched as words, so "a high number of
-sign-ins" needs a record whose severity or criticality is high. Writing `check_answers=False` in a
+calls drops the other fields from the evidence: give the partial read its own tool name. Written-out numbers up to twelve are not checked. Value words are matched as words, so "alr_1 saw high traffic"
+needs a record whose severity or criticality is high; only a short list of ordinary uses ("a high
+chance", "open a ticket") is let through. Writing `check_answers=False` in a
 spec turns the check off; use it only for an agent whose answers state no facts.
 
 ## What the kit leaves out

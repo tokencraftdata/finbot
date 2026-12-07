@@ -283,6 +283,33 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
     length of a list after one of its rows was read again.
   Tests: `tests/test_agent_evidence.py` (`WhichRecord`).
 
+- A write stays single, and its record true, when time passes inside a turn (review of 0.4.0).
+  - The lease is checked again after an approval was waited for: a session another run took
+    meanwhile gets no write.
+  - A token that ends while a write runs leaves a turn that says a change was made and lists the
+    tool, so asking again after signing in is a choice, not an accident. It answered "sign in
+    again" and recorded no tool.
+  - The run that holds a session may record its write and commit after its lease, or the
+    session's expiry, ran out, as long as no other run took the session. A slow last model call
+    could never commit, on any resend; a write made just before expiry stayed "pending" for good.
+  - A write left "pending" by a run that stopped is listed with the unknown writes.
+  - A tool pod that did not run a call (401, 403, or 503 busy) is a refusal: the write is
+    recorded as not made. It was recorded as outcome unknown. The pod waits 3 s for its turn and
+    the client 15 s, so a call the agent gave up on cannot still run.
+  Tests: `tests/test_write_path.py`, `tests/test_tool_runner.py`.
+
+- Evidence binding, third pass (review of 0.4.0). Now blocked: "high-severity" (a hyphenated
+  value was not read at all); a value taken by "the severity of" the next record; "respectively"
+  with uneven counts; a value given before its record ("one high alert (alr_2)"); something said
+  of a compared record ("vs alr_2 (high)"); "without doubt high"; a small number at the start of
+  a sentence; a record's word answered by its asset's field; a record inside another record;
+  "Both are closed" after bullets; prose under a heading that is a record's name; a link that is
+  only the start of one in a record, or written `www.` or `HTTPS://`. No longer blocked: "2FA",
+  "24h", "alr_1/alr_2", part of an address in a record, a name with letters outside ASCII, a
+  link in backticks, "a high chance", "if it becomes high", "on a critical asset". A record
+  holding a date no longer raises, and an answer over 8,000 characters is not read or sent.
+  Tests: `tests/test_agent_evidence.py` (`WhichRecord`, `Identifiers`).
+
 - Queue hardening. A dead letter's deduplication id covers the tenant and session as well as
   the message id, as the main queue's already did, so one tenant's dead letter cannot be dropped
   as a repeat of another's. The worker process no longer keeps every result it has produced
@@ -293,6 +320,12 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   `tests/test_dispatch.py`, `tests/test_deployment.py`.
 
 ### Upgrade notes
+- Stores: `commit_turn` no longer requires a live lease, only that the run is still the session's
+  owner at the version it started from; `unknown_actions` also lists actions left "pending" on a
+  session no run holds. `ToolRunner` waits 3 s for its turn (was 10 s) and `tool_runner.remote`
+  waits 15 s (was 10 s) and returns a refusal for 401, 403 and 503 busy. The answer check's
+  `unsupported_link` reason no longer carries trailing punctuation, and it returns
+  `answer_too_long` for an answer over 8,000 characters.
 - `deploy/k8s/tool-runner.yaml` now runs one gunicorn worker with `FINBOT_TOOL_ONE_AT_A_TIME=1`:
   a pod serves one tool call at a time and answers 503 to one that waits 3 s. Add replicas for
   throughput, or remove the setting for a tool you trust with overlapping calls.
