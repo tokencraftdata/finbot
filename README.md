@@ -374,6 +374,10 @@ Replace `InMemoryTxns` / `InMemoryLogs` in `app.py` with adapters for your trans
 
 ## Enhancements, in priority order
 
+Developer tooling: the [learning code review agent](docs/review-agent/README.md) reviews
+committed changes and retrieves human-accepted lessons. Its [research plan](docs/review-agent/research_state.md)
+separates tested implementation behavior from the proposed evaluation of review quality.
+
 1. **Eval set before anything else.** Take 200 real, masked support questions and label the expected tool calls and answers. Score groundedness, not-found handling, topic-switch bleed and refusal rate. Run it on every prompt or model change.
 2. **Reranker.** Bedrock Cohere Rerank on the top 20 hybrid hits brings large precision gains on documentation questions.
 3. **Managed retrieval.** Move the JSON index to OpenSearch Serverless or Bedrock Knowledge Bases, keeping the chunker and metadata. For wiki sources, use the managed connectors of Bedrock Managed Knowledge Base (incremental sync, inclusion/exclusion filters) rather than custom crawlers.

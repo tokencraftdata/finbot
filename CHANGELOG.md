@@ -10,6 +10,10 @@ guarantee is called out under "Upgrade notes".
 Release candidate. Verified offline only (scripted model, synthetic data); not deployed.
 
 ### Added
+- Read-only developer review agent (`python -m finbot.review_agent`) with model-assisted
+  lesson proposals, human-accepted scoped memory, commit-aware retrieval and retirement,
+  inspected-source citation checks, and an initial research/evaluation plan. This is an
+  offline-tested prototype; live-model review quality has not been measured.
 - NAACL demo (synced from the public soovadeep/finbot-demo release 1.0.0, including Apurba's
   merged evaluation and paper revisions): the conversation carries the customer's question
   through confirmation; `finbot/requested_fields.py` requires single-record answers to cover each

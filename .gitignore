@@ -10,3 +10,4 @@ kb_vectors.json*
 .ruff_cache/
 # Private participant exports, fitted models and analysis; never commit study data.
 .study/
+.review-agent/

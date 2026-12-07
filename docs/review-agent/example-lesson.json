@@ -1,0 +1,9 @@
+{
+  "rule": "Alternate model response paths must preserve output verification.",
+  "condition": "A change adds or modifies a failover, refusal fallback, or repair return path.",
+  "exceptions": "A path may use equivalent verification; confirm that equivalence from code and tests.",
+  "review_action": "Trace every response to its verifier and inspect the boundary test with a faulty backup model.",
+  "paths": ["finbot/models.py", "finbot/orchestrator.py", "finbot/llm.py"],
+  "source": "https://github.com/tokencraftdata/finbot/blob/7db02530ce67e3fda05b54946fb687e23752a7bb/tests/test_boundaries.py",
+  "comment": "Hand-authored example distilled from GuardrailBoundary tests; not an actual reviewer comment."
+}
