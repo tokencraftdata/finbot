@@ -55,9 +55,14 @@ class IngestReport:
 
 
 class IngestionPipeline:
-    def __init__(self, source, chunker, embedder, store, batch_size: int = 32, *, tenant_id: str, holds=None):
+    def __init__(self, source, chunker, embedder, store, batch_size: int = 32, *, tenant_id: str, holds=None,
+                 confirm_s: float = 0, sleep=time.sleep):
         """`holds` (holds.Holds): where a page is marked "not to be found" while its old access
-        is being removed. Without it, a failed removal is reported and the page stays readable."""
+        is being removed. Without it, a failed removal is reported and the page stays readable.
+        `confirm_s`: how long to wait, after a removal, for searches to stop finding the chunks.
+        A store that shows a delete to searches only after a refresh needs some; with none, the
+        page stays withheld until the next run confirms it."""
+        self.confirm_s, self.sleep = confirm_s, sleep
         if not tenant_id:
             raise ValueError('an ingestion run needs an owner: a tenant id, or "*" for shared pages')
         self.source, self.chunker, self.embedder, self.store = source, chunker, embedder, store
@@ -90,8 +95,7 @@ class IngestionPipeline:
         unsure = rep.withheld if held else rep.still_readable
         try:
             self.store.delete_ids(have["ids"])
-            lingering = getattr(self.store, "lingering", None)
-            found = bool(lingering(have["ids"], have.get("acl"))) if lingering else False
+            found = self._still_found(have)
         except Exception:
             unsure.append(doc_id)
             raise
@@ -99,6 +103,19 @@ class IngestionPipeline:
             unsure.append(doc_id)
         elif held:
             self.holds.lift(self.tenant_id, doc_id)
+
+    def _still_found(self, have: dict) -> bool:
+        """Whether a search can still find the removed chunks, asked again for up to `confirm_s`."""
+        lingering = getattr(self.store, "lingering", None)
+        if lingering is None:
+            return False
+        waited, step = 0.0, min(5.0, max(1.0, self.confirm_s / 10))
+        while lingering(have["ids"], have.get("acl")):
+            if waited >= self.confirm_s:
+                return True
+            self.sleep(step)
+            waited += step
+        return False
 
     def _finish_holds(self, rep: IngestReport) -> None:
         """Holds an earlier run left: try the removal again, and lift what is now clean."""

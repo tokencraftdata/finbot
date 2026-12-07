@@ -353,6 +353,20 @@ class InputAndOutput(Base):
 
 
 class Identity(Base):
+    def test_a_change_approved_after_the_token_ran_out_is_not_made(self):
+        """The approver takes longer than the token lasts: the write does not run."""
+        data, clock = SecurityData(), self.clock
+        who = dataclasses.replace(ANA, expires_at=clock() + 900)
+
+        def slow_yes(caller, tool, args):
+            clock.t += 1000
+            return True
+        agent = Platform(events=self.events, clock=clock).register(triage_spec(data), Script(
+            calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"})), text("Recorded.")),
+            approver=slow_yes)
+        turn = agent.ask(agent.new_session(who), "mark alr_7H2K9QDM benign", who)
+        self.assertEqual((data.notes, turn.blocked_by, turn.reasons), ([], "identity", ["token_expired"]))
+
     def test_a_turn_does_not_outlast_the_token_it_came_with(self):
         """The model is slow and the token runs out: no tool runs and nothing is answered."""
         for when in ("before_the_tool", "before_the_answer"):
@@ -552,6 +566,62 @@ class Identity(Base):
 
 
 class AgentToAgent(Base):
+    def linked(self, first, second, **limits):
+        """Two agents, the first of which may ask the second; each with its own scripted model."""
+        p = Platform(events=self.events, clock=self.clock)
+        a = p.register(triage_spec(self.data), first, **limits)
+        b = p.register(access_review_spec(self.data), second)
+        p.link("triage", "access_review", roles=["analyst"])
+        return a, b
+
+    def test_agents_on_one_request_share_one_budget(self):
+        """Each agent may make 6 model calls a turn. Asked three times, the second agent would
+        add 3 x its own budget; the request as a whole stops at its own limit instead."""
+        ask = calls(("ask_access_review", {"question": "what can user_ravi.k reach?"}))
+        look = calls(("get_access", {"user_id": "user_ravi.k"}))
+        first, second = Script(ask, ask, ask, text("done")), Script(look, look, look, look, look, look)
+        a, _ = self.linked(first, second, request_steps=5)
+        turn = a.ask(a.new_session(ANA), "what can user_ravi.k reach?", ANA)
+        self.assertEqual(len(first.seen) + len(second.seen), 5)          # never more than the request's own
+        self.assertEqual((turn.blocked_by, turn.reasons), ("budget", ["request_steps"]))
+        self.assertIn("request_budget", self.classes())
+
+    def test_a_request_has_a_deadline_however_many_agents_it_passes_through(self):
+        clock = self.clock
+
+        class Slow(Script):
+            def create(self, system, messages, tools):
+                clock.t += 40
+                return super().create(system, messages, tools)
+        ask = calls(("ask_access_review", {"question": "what can user_ravi.k reach?"}))
+        first, second = Slow(ask, ask, ask, text("done")), Slow(text("They reach nothing."))
+        a, _ = self.linked(first, second, request_s=100)
+        turn = a.ask(a.new_session(ANA), "what can user_ravi.k reach?", ANA)
+        self.assertEqual((turn.blocked_by, turn.reasons), ("budget", ["request_deadline"]))
+        self.assertLessEqual(len(first.seen) + len(second.seen), 4)
+
+    def test_a_budget_is_not_carried_into_the_next_request(self):
+        a, _ = self.linked(Script(text("Nothing to report.")), Script(text("x")), request_steps=1)
+        s = a.new_session(ANA)
+        for _ in range(3):
+            self.assertIsNone(a.ask(s, "anything new?", ANA).blocked_by)
+
+    def test_the_first_agents_hold_on_the_session_is_kept_by_the_agent_it_asks(self):
+        """`before_step` (a service's lease) runs before the asked agent's model calls too, and
+        when it fails there the whole request stops: it is not turned into a tool error."""
+        held = []
+        ask = calls(("ask_access_review", {"question": "what can user_ravi.k reach?"}))
+        second = Script(text("They reach nothing."))
+        a, _ = self.linked(Script(ask, text("done")), second)
+
+        def hold():
+            held.append(len(second.seen))
+            if len(held) == 2:                     # the second hold is the asked agent's
+                raise RuntimeError("lease lost")
+        with self.assertRaises(RuntimeError):
+            a.ask(a.new_session(ANA), "what can user_ravi.k reach?", ANA, before_step=hold)
+        self.assertEqual((held, second.seen), ([0, 0], []))          # stopped before the asked agent's model
+
     def setUp(self):
         super().setUp()
         self.t = self.triage()

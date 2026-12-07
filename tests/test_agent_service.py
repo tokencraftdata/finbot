@@ -388,6 +388,39 @@ class StoredSessions(ServiceCase):
         self.assertIsNone(box["other"]["blocked_by"])
         self.assertEqual((self.data.notes, self.store.actions_of(sid, "msg-0001")), ([], []))
 
+    def test_a_write_tool_slower_than_the_lease_is_recorded_as_done(self):
+        clock = self.clock
+
+        def slow(caller, args):
+            clock.t += 90                                         # the lease is 60 s
+            return {"status": "found", "source": "alert_queue", "data": {"noted": True}}
+        p = Platform(events=SecurityEvents(keep=True, clock=clock), clock=clock)
+        agent = p.register(triage_spec(self.data), Script(
+            calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"})), text("ok")),
+            approver=lambda *a: True)
+        agent.tools["add_triage_note"] = dataclasses.replace(agent.tools["add_triage_note"], handler=slow)
+        svc, t = AgentService(p, self.store, self.verifier, worker_id="w1"), self.token()
+        sid = svc.start(t, "triage")
+        out = svc.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.assertEqual(out["tools"], [{"name": "add_triage_note", "status": "found"}])
+        self.assertEqual([a["status"] for a in self.store.actions_of(sid, "msg-0001")], ["succeeded"])
+        self.assertEqual(svc.unknown_writes(sid), [])
+
+    def test_a_journal_that_fails_after_the_tool_ran_is_an_unknown_outcome_not_a_tool_failure(self):
+        note = calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+        p = self.replayed = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+        p.register(triage_spec(self.data), Script(note, text("ok")), approver=lambda *a: True)
+        svc, t = AgentService(p, self.store, self.verifier, worker_id="w1"), self.token()
+        sid = svc.start(t, "triage")
+        real = self.store.finish_action
+        self.store.finish_action = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store unavailable"))
+        with self.assertRaises(RuntimeError):                     # the turn stops; it is not answered
+            svc.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.store.finish_action = real
+        self.assertEqual(len(self.data.notes), 1)                 # the change was made
+        self.assertEqual(self.journal_events(), [("write_outcome_unknown", "high", ["journal_failed"])])
+        self.assertEqual([a["status"] for a in self.store.actions_of(sid, "msg-0001")], ["pending"])
+
     def test_a_rerun_that_asks_for_a_different_tool_changes_nothing(self):
         closed = []
 
@@ -501,6 +534,43 @@ class WhatIsKept(ServiceCase):
         sid = svc.start(t, "triage")
         out = svc.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
         self.assertEqual((out["blocked_by"], out["reasons"], data.notes), ("identity", ["token_expired"], []))
+
+
+class TenantShare(ServiceCase):
+    """One tenant's slow turns do not take the whole process."""
+
+    def test_a_tenant_past_its_running_turns_is_told_to_wait_and_others_are_served(self):
+        from finbot.ratelimit import RateLimited
+        svc, inside, seen = None, [], {}
+
+        class Busy:
+            def create(self, system, messages, tools):
+                if not inside:                                   # while this turn runs, three more arrive
+                    inside.append(1)
+                    for name, token, sid in (("same", t2, sid2), ("other", t3, sid3)):
+                        try:
+                            seen[name] = svc.send(token, "triage", sid, "msg-0001", "anything new?")["blocked_by"]
+                        except RateLimited as e:
+                            seen[name] = (e.scope, e.retry_after_s)
+                return text("Nothing to report.")
+        p = Platform(events=SecurityEvents(keep=True, clock=self.clock), clock=self.clock)
+        p.register(triage_spec(self.data), Busy())
+        svc = AgentService(p, self.store, self.verifier, worker_id="w1", tenant_turns=1)
+        t1, t2, t3 = self.token(), self.token(sub="bo"), self.token(sub="cy", tenant="sec_beta")
+        sid1, sid2, sid3 = (svc.start(t, "triage") for t in (t1, t2, t3))
+        self.assertIsNone(svc.send(t1, "triage", sid1, "msg-0001", "anything new?")["blocked_by"])
+        self.assertEqual(seen, {"same": ("tenant_turns", 1), "other": None})
+        self.assertEqual(svc._running, {})                       # nothing is kept once they are done
+        self.assertIsNone(svc.send(t2, "triage", sid2, "msg-0002", "anything new?")["blocked_by"])
+
+    def test_the_slot_is_given_back_when_a_turn_fails(self):
+        svc = self.build()
+        svc.tenant_turns = 1
+        t = self.token()
+        for _ in range(3):
+            with self.assertRaises(Exception):                   # noqa: B017 - any failure: not found here
+                svc.send(t, "triage", "sec_alpha.missing", "msg-0001", "hello")
+        self.assertEqual(svc._running, {})
 
 
 class OneTurnAtATime(ServiceCase):

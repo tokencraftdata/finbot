@@ -57,7 +57,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Tool results | Cut to the tool's field list, screened for planted instructions, masked for card and personal data, size-capped, wrapped in a per-turn delimiter. A miss or refusal carries no payload. A handler that raises becomes "error" with no internals |
 | Answer check | What the answer states must be in what the tools returned this turn: identifiers, numbers, dates, money, links and the spec's value words. One guided rewrite; after that code states the records, or says it cannot answer (see "The answer check") |
 | Answer | Masked; withheld if it repeats the instructions |
-| Limits | Model calls and tool calls per turn, input size, history size, refused calls per session |
+| Limits | Model calls and tool calls per turn, input size, history size, refused calls per session. One request also has a budget of its own, shared by every agent it passes through: 12 model calls, 24 tool calls and 300 seconds by default (`request_steps`, `request_calls`, `request_s` on `Platform.register`). An agent asked on the way draws on it, and keeps the first agent's hold on the session. The agent service runs at most 8 turns of one tenant at a time per process (`AgentService(tenant_turns=)`); the next gets 429 |
 | Audit | One `agent_turn` record per turn and one `security` event per refusal, in the same hash-chained log as the support bot. No question text, no data |
 
 ## Identity
@@ -235,12 +235,13 @@ Calls in one pod run as the pod's one OS user, so the runner keeps them apart it
   folder (its `TMPDIR`): a file put anywhere else is removed when any call in the pod ends.
 
 What it still does not do: the call is plain HTTP inside the cluster; a grant can be used again
-until it expires (five minutes) by whoever holds it; two calls running at the same moment in
-one pod can see each other's files, and a file put in another worker's folder lasts until that
-worker's next call ends; a tool that deletes the folder's marker and kills its worker can stop
-the pod from starting again until the pod is replaced; and a tool process can read another process of its user
-where the kernel allows it. The last two stay inside the tenants the pod serves. One call at a
-time (`--workers 1 --threads 1`) closes the first; a pod or microVM per call closes both.
+until it expires (five minutes) by whoever holds it; a tool that deletes the folder's marker and kills its worker can stop
+the pod from starting again until the pod is replaced; and a tool process runs as the runner's
+own user, so it can read or signal the runner where the kernel allows it. Both stay inside the
+tenants the pod serves. Calls do not overlap in the shipped pod: with
+`FINBOT_TOOL_ONE_AT_A_TIME=1` and one worker process, a pod runs one call at a time, and a call
+that has waited 10 seconds for its turn gets 503. Without that setting, two calls running at the
+same moment in one pod can see each other's files. A pod or microVM per call closes the rest.
 
 Every call (an INFO line; the runner turns INFO on when the pod starts it, `LOG_LEVEL` changes
 it) and every refused grant is logged, without arguments.
@@ -305,25 +306,40 @@ agent, the reply's words are left out and the records the linked agent read are 
 a sentence repeated from it is checked against records like any other.
 
 Which record. A tool names the field that identifies one of its records (`Tool(..., key="alert_id")`).
-What is said about a named record is held to that record, to records it points at (the alert's
-asset), and to results with no key: another record's number or value word does not support it.
-This holds inside one sentence: a number or value word belongs to the records named just before
-it, so "alr_1 is low and alr_2 is high" cannot trade the two, and what is said of several records
-together ("alr_1 and alr_2 are open") must be true of each. A sentence that names no record but
-refers back ("It is high", "They are both open") is held to the records it refers back to.
+A keyed record is found wherever it is in a result, also in a list inside it
+(`{"alerts": [...], "total": 2}`). What is said about a named record is held to that record, to
+records of another kind it points at (the alert's asset), and to results with no key: another
+record's number or value word does not support it, and another record of the same kind never does.
+How a statement is tied to a record:
+
+| The answer says | What it is held to |
+|---|---|
+| "alr_1 is low and alr_2 is high" | each value to the record named just before it |
+| "alr_1 and alr_2 are open" | true of each |
+| "high and low respectively", "high for alr_1 and low for alr_2" | each value to the record in that place |
+| "alr_1 is high, and so is alr_2" (as is, like, same as) | true of both |
+| "Unlike alr_1, alr_2 is low", "more severe than alr_2" | the compared record is not the subject, unless something is then said of it ("than alr_2, which is low") |
+| "alr_1 is not low" | blocked only if alr_1 is low |
+| A following sentence with it, they, both, "the alert", "which"; a bullet under the record; a line naming one of its fields ("Severity: high") | the records named last |
+| "high severity", "the severity of alr_1 is high", where "high" is a value of two fields | the field named beside the word |
+
+A full stop after a shortened word ("sev. high", "approx. 3 hosts") does not end the sentence.
 
 What the records say now. The evidence is one current copy of each keyed record. A second call
 of a tool with the same arguments replaces the first; a later read of a record by the same tool
-replaces it whole, and by another tool replaces the fields that tool returns. What a record said
+replaces it whole, and by another tool replaces the fields that tool returns. How many rows a
+list held when it was read stays evidence. What a record said
 before it was read again supports nothing: no value word, number, identifier, date, amount or
 link. The fallback that states the records uses the same copies, each record once.
 
 Limits, stated plainly. This is narrower than the support bot's check, and "checked" does not mean
 every factual claim is verified. Plain prose with none of the items above is not checked. Without
 a `key`, and for dates, money, identifiers and links, the evidence is every current record of the
-turn, so one of those from one record stated about another passes. Which record a sentence refers
-back to is read from a short list of words (it, its, they, both, the latter); "the other one" or
-"the second alert" is not understood, and such a sentence is checked against everything read. Written-out numbers up to twelve are not checked. Value words are matched as words, so "a high number of
+turn, so one of those from one record stated about another passes. Which record a statement is
+about is read by the rules in the table; wording outside them ("the other one", "the second
+alert", a value given two lines after an unrelated sentence) is not understood, and such a
+sentence is checked against everything read. A tool that returns only part of a record on some
+calls drops the other fields from the evidence: give the partial read its own tool name. Written-out numbers up to twelve are not checked. Value words are matched as words, so "a high number of
 sign-ins" needs a record whose severity or criticality is high. Writing `check_answers=False` in a
 spec turns the check off; use it only for an agent whose answers state no facts.
 

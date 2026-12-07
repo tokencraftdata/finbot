@@ -96,7 +96,7 @@ class Check(unittest.TestCase):
         self.assertEqual(check("alr_A123 is high, on an asset of critical criticality.", log=log,
                                vocabulary=words), [])
         self.assertEqual(check("alr_A123 is high, on an asset of low criticality.", log=log, vocabulary=words),
-                         ["unsupported_value:criticality/severity=low"])
+                         ["unsupported_value:criticality=low"])
 
     def test_a_later_read_replaces_an_earlier_one(self):
         def read(severity, tool="get_alert", args=None):
@@ -371,6 +371,105 @@ class AcrossALink(Base):
         self.assertEqual(turn.blocked_by, "evidence")
         self.assertIn("unsupported_reference:grp_root_9", turn.reasons)
         self.assertNotIn("grp_root_9", turn.answer)
+
+
+class WhichRecord(unittest.TestCase):
+    """What is said must be true of the record it is said about, however the answer is laid out."""
+    ONE = {"severity": "high", "status": "open", "hosts": 3}
+    TWO = {"severity": "low", "status": "closed", "hosts": 7}
+
+    @staticmethod
+    def get(ident, **fields):
+        return agent_evidence.entry("get_alert", {"alert_id": ident}, {
+            "status": "found", "source": "alerts", "data": {"alert_id": ident, **fields}}, key="alert_id")
+
+    def setUp(self):
+        self.log = self.get("alr_1", **self.ONE) + self.get("alr_2", **self.TWO)
+
+    def ok(self, answer, log=None, words=WORDS):
+        self.assertEqual(check(answer, log=log or self.log, vocabulary=words), [], answer)
+
+    def blocked(self, answer, log=None, words=WORDS):
+        self.assertTrue(check(answer, log=log or self.log, vocabulary=words), answer)
+
+    def test_lines_under_a_record_are_about_that_record(self):
+        self.blocked("alr_2:\n- severity: high\n- status: open\n- hosts: 3")
+        self.blocked("alr_2 was reviewed.\n- high\n- 3 hosts")
+        self.blocked("alr_2 was reviewed. Severity: high. Hosts: 3.")
+        self.ok("alr_2:\n- severity: low\n- status: closed\n- hosts: 7")
+        self.ok("alr_1 is high and open. Next steps:\n1. Check the host list.\n2. Close it if benign.")
+
+    def test_a_record_called_by_what_it_is_is_the_record_named_last(self):
+        self.blocked("alr_2 was reviewed. The alert is high and open.")
+        self.blocked("alr_2 is closed. Which is high.")
+        self.ok("alr_2 was reviewed. The alert is low and closed.")
+
+    def test_a_shortened_word_does_not_end_the_sentence(self):
+        self.blocked("alr_2 (sev. high) affects approx. 3 hosts.")
+        self.ok("alr_2 (sev. low) affects approx. 7 hosts.")
+        self.ok("alr_1 is high. alr_2 is low.")
+
+    def test_a_record_named_last_shares_what_was_said_only_when_the_answer_says_so(self):
+        for same in ("and so is", "as is", "like", "same as"):
+            self.blocked(f"alr_1 is high, {same} alr_2.")
+        self.ok("alr_1 is open; I have not looked at alr_2.")
+
+    def test_a_record_the_subject_is_compared_with_is_not_the_subject(self):
+        self.ok("Unlike alr_1, alr_2 is low.")
+        self.ok("alr_1, not alr_2, is high.")
+        self.ok("alr_1 is more severe than alr_2, which is low.")
+        self.ok("alr_1 was compared with alr_2. It is high.")
+        self.blocked("Unlike alr_1, alr_2 is high.")
+        self.blocked("alr_1 is more severe than alr_2, which is high.")
+
+    def test_values_given_in_order_or_with_for_belong_to_the_record_in_that_place(self):
+        self.ok("alr_1 and alr_2 are high and low respectively.")
+        self.ok("alr_1 and alr_2 affect 3 and 7 hosts respectively.")
+        self.ok("The severity is high for alr_1 and low for alr_2.")
+        self.blocked("alr_1 and alr_2 are low and high respectively.")
+        self.blocked("alr_1 and alr_2 affect 7 and 3 hosts respectively.")
+        self.blocked("The severity is low for alr_1 and high for alr_2.")
+
+    def test_saying_what_a_record_is_not_is_wrong_only_when_it_is(self):
+        self.ok("alr_1 is not low.")
+        self.ok("alr_1 is high. alr_2 is low. Neither is critical.")
+        self.ok("Neither alr_1 nor alr_2 is critical.")
+        self.ok("alr_1 is not only high but still open.")
+        self.blocked("alr_1 is not high.")
+        self.blocked("Neither alr_1 nor alr_2 is low.")
+
+    def test_another_record_of_the_same_kind_supports_nothing_about_this_one(self):
+        linked = self.get("alr_1", **self.ONE, related="alr_2") + self.get("alr_2", **self.TWO)
+        self.blocked("alr_1 is low and closed with 7 hosts.", linked)
+        self.blocked("alr_1 is high, and alr_2 is high with 3 hosts.", linked)
+        self.ok("alr_1 is high, and alr_2 is low with 7 hosts.", linked)
+
+    def test_a_record_inside_a_result_is_held_to_like_any_other(self):
+        inside = self.get("alr_1", **self.ONE) + agent_evidence.entry("list_alerts", {}, {
+            "status": "found", "source": "alerts",
+            "data": {"alerts": [{"alert_id": "alr_2", **self.TWO}], "total": 1}}, key="alert_id")
+        self.blocked("alr_2 is high and open.", inside)
+        self.blocked("alr_1 is low and closed with 7 hosts.", inside)
+        self.ok("alr_2 is low and closed with 7 hosts.", inside)
+        self.assertEqual(agent_evidence.current(inside).loose, [{"alerts": [], "total": 1}])
+
+    def test_a_word_given_as_one_field_must_be_that_field(self):
+        words = {"severity": {"low", "high"}, "confidence": {"low", "high"}}
+        log = self.get("alr_1", severity="low", confidence="high")
+        self.assertEqual(check("alr_1 has high severity.", log=log, vocabulary=words),
+                         ["unsupported_value:severity=high"])
+        self.blocked("The severity of alr_1 is high.", log, words)
+        self.ok("alr_1 has low severity and high confidence.", log, words)
+        self.ok("alr_1 is high.", log, words)
+
+    def test_how_many_rows_a_list_held_stays_true_after_one_of_them_is_read_again(self):
+        rows = [{"alert_id": f"alr_{n}", **self.TWO} for n in "abcde"]
+        listed = agent_evidence.entry("list_alerts", {}, {"status": "found", "source": "alerts", "data": rows},
+                                      key="alert_id")
+        again = listed + self.get("alr_a", **self.TWO)
+        self.ok("The search returned 5 alerts.", again)
+        self.blocked("The search returned 4 alerts.", again)
+        self.blocked("The search returned 2 alerts.", again)      # the number of calls is not a count
 
 
 def agent_caller(case):

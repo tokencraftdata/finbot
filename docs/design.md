@@ -434,7 +434,7 @@ public keys).
 |---|---|---|
 | `finbot-api` | verify tokens; read session owner; `sqs:SendMessage` to the turn queue | any model call, the vector index, transaction data |
 | `finbot-worker` | `bedrock:InvokeModel` and `ApplyGuardrail` on the listed models; DynamoDB on the session table; receive/delete/change-visibility on the queue, send to the DLQ; read the vector index; read-only transaction and log access | writing the vector index; any write to payment systems |
-| `finbot-ingest` | read the help-doc sources; Bedrock embeddings; write the vector index | the session table, the queue, chat models |
+| `finbot-ingest` | read the help-doc sources; Bedrock embeddings; write the vector index; `GetItem` and `PutItem` on the session table's `C#kb_holds:*` items only (the holds register, `--holds store`) | the rest of the session table, the queue, chat models |
 
 ### 11.2 A cluster of workers
 

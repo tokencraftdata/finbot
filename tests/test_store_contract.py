@@ -131,11 +131,25 @@ class StoreContract:
             self.s.finish_action("op1", "succeeded", {}, "run-b")
         self.clock.t += 31                                 # the lease ran out; nobody has taken it yet
         for late in (lambda: self.s.begin_action(*first, "run-a"),
-                     lambda: self.s.begin_action("op2", "s1", "m1", "refund", {"call": "c2"}, "run-a"),
-                     lambda: self.s.finish_action("op1", "succeeded", {}, "run-a")):
-            with self.assertRaises(StaleWrite):
+                     lambda: self.s.begin_action("op2", "s1", "m1", "refund", {"call": "c2"}, "run-a")):
+            with self.assertRaises(StaleWrite):            # no new write is started on a lease that ran out
                 late()
         self.assertEqual((self.s.action("op1")["status"], self.s.action("op2")), ("pending", None))
+
+    def test_a_run_that_is_only_late_may_still_say_how_its_own_write_ended(self):
+        """A write tool that takes longer than the lease: nobody else has had the session, so
+        the outcome is recorded and not left unknown. Once anyone has, it is refused."""
+        self.s.claim("s1", "run-a", 30)
+        self.s.begin_action("op1", "s1", "m1", "refund", {"call": "c1"}, "run-a")
+        self.s.begin_action("op2", "s1", "m1", "refund", {"call": "c2"}, "run-a")
+        self.clock.t += 31
+        self.s.finish_action("op1", "succeeded", {}, "run-a")
+        self.assertEqual(self.s.action("op1")["status"], "succeeded")
+        self.s.claim("s1", "run-b", 30)
+        self.s.release("s1", "run-b")
+        with self.assertRaises(StaleWrite):
+            self.s.finish_action("op2", "succeeded", {}, "run-a", was="unknown")
+        self.assertEqual(self.s.action("op2")["status"], "unknown")
 
     def test_a_run_that_was_taken_over_cannot_say_how_its_write_ended(self):
         self.s.claim("s1", "run-a", 30)

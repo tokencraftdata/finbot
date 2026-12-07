@@ -57,6 +57,9 @@ def main():
     p.add_argument("--holds", choices=["none", "store"], default="none",
                    help="store: withhold a page from search, through the session store, until its old "
                         "access is confirmed removed; none: a failed removal is only reported")
+    p.add_argument("--confirm-wait", type=float, default=0, metavar="SECONDS",
+                   help="after removing a page's old access, wait up to this long for searches to stop "
+                        "finding it (an index that refreshes about once a minute needs 90)")
     p.add_argument("--bedrock-kb", default="")
     p.add_argument("--data-source", default="")
     a = p.parse_args()
@@ -81,15 +84,23 @@ def main():
         from finbot.container import Container
         from finbot.ingestion import Holds
         holds = Holds(Container(s).store)
-    still_readable = []
+    still_readable, withheld, failed = [], [], []
     for spec in a.source or [f"local:{os.path.join(s.data_dir, 'kb_pages.json')}"]:
         rep = IngestionPipeline(source_from(spec, access=groups, region=s.aws_region), chunker, embedder,
-                                store, tenant_id=a.tenant, holds=holds).run(full_sync=a.full_sync)
+                                store, tenant_id=a.tenant, holds=holds,
+                                confirm_s=a.confirm_wait).run(full_sync=a.full_sync)
         print(spec, json.dumps(asdict(rep), indent=2))
         still_readable += rep.still_readable
+        withheld += rep.withheld
+        failed += [doc for doc, _why in rep.failed]
+    if withheld:
+        # Safe, and not fine: nobody can find these pages until a run confirms the removal.
+        print(f"withheld from search until confirmed: {', '.join(sorted(set(withheld)))}", file=sys.stderr)
     if still_readable:
         # Access that was taken away is still in force for these pages: the job must not look fine.
         sys.exit(f"access could not be removed from: {', '.join(sorted(set(still_readable)))}")
+    if failed:
+        sys.exit(f"not ingested: {', '.join(sorted(set(failed)))}")
 
 
 if __name__ == "__main__":
