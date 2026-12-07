@@ -171,14 +171,17 @@ class AgentService:
     def _once(self, agent: Agent, session: AgentSession, msg_id: str, run_id: str) -> Once:
         """Each write tool call of one message runs at most once, across workers and reruns.
 
-        A call is journaled before it runs, under its place in the message (the n-th write the
-        model asked for), in one record that also fixes which tool and arguments that place is
-        for. When the message is run again, that place answers from the journal: done, not
-        done, or unknown. The handler is not called a second time. If the model asks for
-        something else at that place than it did before, the call is refused: a rerun may
-        repeat what the first run did, never add to it. Every answer the journal gives in place
-        of the tool is a security event. The tool's result is not stored, so a replayed call
-        says that it was done, not what it returned.
+        A call is journaled before it runs, in one record whose id is a hash of the session,
+        the message, the tool, its arguments and how many times this run has asked for exactly
+        that call. The id does not depend on the order the model asks in. When the message is
+        run again, the same call finds the same record and is answered from the journal: done,
+        not done, or unknown. The handler is not called a second time, wherever in the rerun the
+        call comes. A rerun may first repeat what earlier runs of the message asked for; until
+        it has asked for every one of them again, anything else it asks for is refused, so it
+        cannot make a different change in place of one already made. After that it may go on
+        (an earlier run that stopped half way is finished, not abandoned). Every answer the
+        journal gives in place of the tool is a security event. The tool's result is not
+        stored, so a replayed call says that it was done, not what it returned.
 
         The journal is written as `run_id`, and only while that run holds the lease (the store
         checks both in one transaction). A run that has been taken over is stopped here, before
@@ -241,21 +244,30 @@ class AgentService:
                 note("write_outcome_settled", "low", tool, found)
             return found or "none"
 
+        asked: dict[str, int] = {}       # this run: how many times each exact call was asked
+        earlier: set[str] | None = None  # records of this message that runs before this one left
+        repeated: set[str] = set()
+
         def once(tool: str, n: int, args: dict, run: Callable[[], Any]) -> Any:
-            # One record per write position. It names the tool and a hash of the tool and its
-            # arguments, written once and never changed: what this place is for. Only hashes
-            # are stored.
-            place, call = op(n), op(n, tool, args)
+            # `n`, the call's position, is not part of the record: a rerun may ask in another
+            # order. Only hashes are stored.
+            nonlocal earlier
+            if earlier is None:
+                earlier = {a["op_id"] for a in self.store.actions_of(session_id, msg_id)}
+            call = op("call", tool, args)
+            asked[call] = asked.get(call, 0) + 1
+            place = op("write", tool, args, asked[call])
+            if place not in earlier and earlier - repeated:
+                note("write_not_repeated", "medium", tool, "different_call")     # not what the earlier run asked
+                return {"status": "refused", "source": "platform", "data": None}
             seen = journal(lambda: self.store.begin_action(place, session_id, msg_id, tool, {"call": call}, run_id))
+            repeated.add(place)
             if seen == "new":
                 return make(place, tool, run)
-            first = self.store.action(place) or {}
-            if first.get("kind") != tool or first.get("params", {}).get("call") != call:
-                note("write_not_repeated", "medium", tool, "different_call")     # not what the first run asked
-                return {"status": "refused", "source": "platform", "data": None}
             if seen in ("unknown", "pending"):
-                # "pending" here is unknown too: this run holds the lease, so no other run is
-                # in the middle of that call. Its run stopped without recording an outcome.
+                # "pending" here is unknown too: its run stopped without recording an outcome,
+                # or lost the lease and may still be inside the tool. Either way this run does
+                # not know, and asks the system that makes the change.
                 was, seen = seen, settled(place, tool, seen)
                 if seen == "none":                     # never received: make it now, under the same key
                     journal(lambda: self.store.finish_action(place, "pending", {}, run_id, was=was))
@@ -312,8 +324,10 @@ class AgentService:
                 if problem := agent.access_problem(who):
                     raise Forbidden(problem)
                 return done
+            # renew, not claim: a run that lost the session is never let back in, even after
+            # the run that took over has finished and released it
             turn = agent.ask(session, text, who,
-                             before_step=lambda: self.store.claim(session_id, run, self.lease_s),
+                             before_step=lambda: self.store.renew(session_id, run, self.lease_s, version),
                              once=self._once(agent, session, msg_id, run))
             meta = {"blocked_by": turn.blocked_by, "reasons": turn.reasons, "agent": agent.spec.name,
                     "tools": turn.tools_called, "steps": turn.steps}

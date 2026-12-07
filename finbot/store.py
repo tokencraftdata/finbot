@@ -159,6 +159,16 @@ class SessionStore:
                            "WHERE session_id=? AND status='pending'", (now, session_id))
         return version
 
+    def renew(self, session_id: str, worker: str, lease_s: float, version: int) -> None:
+        """Extend a lease this execution already has. Unlike `claim`, it never takes one: if
+        anyone else has owned the session since (they are the owner now, or they released it),
+        or the session has been committed past `version`, this execution is not let back in."""
+        with self._tx() as db:
+            _t, now_version, owner, _l, _s, _e = self._row(db, session_id)
+            if owner != worker or now_version != version:
+                raise StaleWrite(f"lease lost (owner={owner}, version={now_version})")
+            db.execute("UPDATE sessions SET lease_until=? WHERE session_id=?", (self.clock() + lease_s, session_id))
+
     def release(self, session_id: str, worker: str) -> None:
         with self._tx() as db:
             db.execute("UPDATE sessions SET owner=NULL, lease_until=NULL WHERE session_id=? AND owner=?",
@@ -325,6 +335,13 @@ class SessionStore:
                             (op_id,)).fetchone()
         return None if r is None else {"op_id": op_id, "session_id": r[0], "msg_id": r[1], "kind": r[2],
                                        "params": json.loads(r[3]), "status": r[4]}
+
+    def actions_of(self, session_id: str, msg_id: str) -> list[dict]:
+        """Every action journaled for one message, as `action` gives each."""
+        rows = self.db.execute("SELECT op_id, kind, params, status FROM actions WHERE session_id=? AND msg_id=? "
+                               "ORDER BY rowid", (session_id, msg_id)).fetchall()
+        return [{"op_id": o, "session_id": session_id, "msg_id": msg_id, "kind": k, "params": json.loads(p),
+                 "status": s} for o, k, p, s in rows]
 
     def unknown_actions(self, session_id: str) -> list[dict]:
         rows = self.db.execute("SELECT op_id, kind, params, msg_id FROM actions "

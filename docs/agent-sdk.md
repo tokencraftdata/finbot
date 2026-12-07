@@ -153,21 +153,24 @@ Three things keep a change from being made twice:
   long turn keeps its session, and a turn that has lost its lease stops with 409.
 - The lease is held by one run of one request, so two requests never share it, in one process
   or two; a second request for a session that is running gets 409.
-- Every write tool call is journaled before it runs, under its place in the message (the first
-  write the model asked for, the second, and so on). If that message is run again, by this
-  worker or another, each place answers from the journal and the tool is not called a second
-  time: a call that succeeded comes back as already done, a call the tool refused comes back
-  refused, and a call that failed or never reported back comes back as an error, because nobody
-  knows whether it happened. If the model asks for a different change at that place than it
-  did the first time (other arguments, or another tool), the call is refused: a rerun may
-  repeat the first run, never add to it.
+- Every write tool call is journaled before it runs, under a hash of the call: the tool, its
+  arguments, and which repeat of that exact call this is. If that message is run again, by this
+  worker or another, the same call finds its record wherever in the rerun it comes, and the
+  tool is not called a second time: a call that succeeded comes back as already done, a call
+  the tool refused comes back refused, and a call that failed or never reported back comes back
+  as an error, because nobody knows whether it happened. A rerun must first repeat what the
+  earlier runs asked for. Until it has, a call they did not make (other arguments, or another
+  tool) is refused, so a rerun cannot make a different change in place of one already made;
+  after that it may go on, which is how a run that stopped half way gets finished.
   This holds when the first worker's pod died and another took over its lease. Each answer the
   journal gives in place of the tool is a security event (`write_not_repeated`), and a write
   whose outcome nobody knows is a high-severity one (`write_outcome_unknown`). The tool's result
   is not stored, so a replayed call says that the change was made, not what the tool returned.
 - Every run of a turn has its own id, and that id holds the lease. The journal is written only
   by the run that holds it, checked in the same transaction: a run that was taken over cannot
-  claim a write, start one or record how it ended, and stops with 409.
+  claim a write, start one or record how it ended, and stops with 409. It is not let back in
+  later either: a turn renews its lease (`store.renew`) and never takes one, so once another
+  run has owned the session, or committed to it, the first run is finished.
 - That check and the tool call cannot be one step, so each write also gets a key: the journal's
   id for it, the same on every attempt by any worker. A handler reads it with
   `agentkit.write_key()` and passes it to the system that makes the change as an idempotency
@@ -241,11 +244,17 @@ Calls in one pod run as the pod's one OS user, so the runner keeps them apart it
 - **Nothing a call writes outlives it.** With `FINBOT_TOOL_SCRATCH` (and `FINBOT_TOOL_SWEEP` for
   the other folders the pod can write to, `/dev/shm`), each call works in a new folder, and when
   it ends that folder and anything it left beside it are removed (`sandbox.Scratch`). The
-  pod's root file system is read-only, so those folders are everywhere it can write.
+  pod's root file system is read-only, so those folders are everywhere it can write. The sweep
+  trusts no name or permission a tool could set: the only thing it leaves is the folder of
+  another worker process of the same server, which that worker empties itself. If a sweep
+  cannot empty the folders, the next call is refused. A tool should write only in its working
+  folder (its `TMPDIR`): a file put anywhere else is removed when any call in the pod ends.
 
 What it still does not do: the call is plain HTTP inside the cluster; a grant can be used again
 until it expires (five minutes) by whoever holds it; two calls running at the same moment in
-one pod can see each other's files; and a tool process can read another process of its user
+one pod can see each other's files, and a file put in another worker's folder lasts until that
+worker's next call ends; a tool that deletes the folder's marker and kills its worker can stop
+the pod from starting again until the pod is replaced; and a tool process can read another process of its user
 where the kernel allows it. The last two stay inside the tenants the pod serves. One call at a
 time (`--workers 1 --threads 1`) closes the first; a pod or microVM per call closes both.
 

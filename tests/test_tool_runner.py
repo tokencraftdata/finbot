@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from wsgiref.simple_server import WSGIRequestHandler, make_server
@@ -23,6 +24,7 @@ except ImportError:                                # the cryptography package is
     FakeKms = None
 from test_agentkit import Script, calls, text  # noqa: E402
 
+from finbot import sandbox  # noqa: E402
 from finbot.agent_identity import GrantIssuer  # noqa: E402
 from finbot.agentkit import AgentSpec, Platform, Tool  # noqa: E402
 from finbot.sandbox import Scratch, writing  # noqa: E402
@@ -288,6 +290,114 @@ class ScratchFolders(unittest.TestCase):
                 self.assertNotEqual(slow, quick)
             self.assertEqual((os.path.isdir(slow), os.path.exists(quick)), (True, False))
         self.assertEqual(os.listdir(os.path.dirname(slow)), [])
+
+    # What a hostile tool, running as the runner's own user, can leave in the folder.
+
+    def call(self, scratch, leave):
+        with scratch.folder() as work:
+            leave(work)
+
+    def test_a_folder_named_like_a_workers_is_not_kept_unless_it_is_one(self):
+        scratch = Scratch(self.root)
+        for name in ("w-1", f"w-{os.getppid()}", "w-999999999999999999999999999999", "w-0"):
+            def stash(work, name=name):
+                os.makedirs(os.path.join(self.root, name))
+                with open(os.path.join(self.root, name, "stash.txt"), "w") as f:
+                    f.write("from an earlier call")
+            self.call(scratch, stash)
+            self.assertEqual(sorted(os.listdir(self.root)), [Scratch.MARK, f"w-{os.getpid()}"], name)
+
+    def test_another_worker_of_the_same_server_keeps_its_folder(self):
+        scratch = Scratch(self.root)
+        os.makedirs(os.path.join(self.root, "w-4242", "tool-running"))
+        with mock.patch.object(sandbox, "_parent_of", lambda pid: os.getppid() if pid == 4242 else None):
+            self.call(scratch, lambda work: None)
+            self.assertTrue(os.path.isdir(os.path.join(self.root, "w-4242", "tool-running")))
+        self.call(scratch, lambda work: None)                       # that worker is gone: so is its folder
+        self.assertEqual(sorted(os.listdir(self.root)), [Scratch.MARK, f"w-{os.getpid()}"])
+
+    def test_a_folder_made_unreadable_is_still_removed(self):
+        shm = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, shm, True)
+        scratch = Scratch(self.root, (shm,))
+
+        def hide(work):
+            for d in (self.root, shm, work):
+                os.makedirs(os.path.join(d, "hidden", "deeper"))
+                with open(os.path.join(d, "hidden", "deeper", "note.txt"), "w") as f:
+                    f.write("from an earlier call")
+                os.chmod(os.path.join(d, "hidden", "deeper"), 0o000)
+                os.chmod(os.path.join(d, "hidden"), 0o300)            # can be entered, cannot be listed
+        self.call(scratch, hide)
+        self.assertEqual(os.listdir(shm), [Scratch.MARK])
+        self.assertEqual(sorted(os.listdir(self.root)), [Scratch.MARK, f"w-{os.getpid()}"])
+        self.assertEqual(os.listdir(os.path.join(self.root, f"w-{os.getpid()}")), [])
+
+    def test_links_are_removed_not_followed(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        with open(os.path.join(outside, "keep.txt"), "w") as f:
+            f.write("not the runner's")
+        scratch = Scratch(self.root)
+
+        def link(work):
+            os.symlink(outside, os.path.join(self.root, "w-1"))
+            os.symlink(outside, os.path.join(work, "out"))
+            os.unlink(os.path.join(self.root, Scratch.MARK))
+            os.symlink(os.path.join(outside, "keep.txt"), os.path.join(self.root, Scratch.MARK))
+        self.call(scratch, link)
+        self.assertEqual(os.listdir(outside), ["keep.txt"])
+        self.assertEqual(sorted(os.listdir(self.root)), [Scratch.MARK, f"w-{os.getpid()}"])
+        self.assertFalse(os.path.islink(os.path.join(self.root, Scratch.MARK)))   # and the mark is put back
+
+    def test_a_call_that_starts_while_another_is_swept_keeps_its_folder(self):
+        scratch, started, errors = Scratch(self.root), threading.Event(), []
+        real = sandbox._remove
+
+        def slow_remove(path):                     # a second call starts in the middle of the first one's sweep
+            if not started.is_set():
+                started.set()
+                second.start()
+                time.sleep(0.05)
+            return real(path)
+
+        def later():
+            try:
+                with scratch.folder() as work:
+                    time.sleep(0.05)
+                    with open(os.path.join(work, "reply.json"), "w") as f:
+                        f.write("{}")
+            except Exception as e:  # noqa: BLE001 - reported to the test
+                errors.append(e)
+        second = threading.Thread(target=later)
+        self.call(scratch, lambda work: None)
+        with mock.patch.object(sandbox, "_remove", slow_remove):
+            with scratch.folder() as work:
+                open(os.path.join(work, "x"), "w").close()
+            second.join(5)
+        self.assertEqual(errors, [])
+
+    def test_a_sweep_that_fails_keeps_the_reply_and_stops_the_next_call(self):
+        scratch = Scratch(self.root)
+        with mock.patch.object(sandbox, "_remove", lambda path: [path]):
+            with scratch.folder() as work:                           # this call's reply is not lost
+                open(os.path.join(work, "x"), "w").close()
+            with self.assertRaises(sandbox.SandboxError):
+                with scratch.folder():
+                    self.fail("a call ran beside what an earlier one left")
+        with scratch.folder():                                       # the sweep works again: so do calls
+            pass
+        self.assertEqual(os.listdir(os.path.join(self.root, f"w-{os.getpid()}")), [])
+
+    def test_a_sweep_that_raises_does_not_fail_the_call(self):
+        scratch = Scratch(self.root)
+        with mock.patch.object(sandbox, "_sibling", mock.Mock(side_effect=OverflowError)):
+            os.makedirs(os.path.join(self.root, "w-77"))
+            with scratch.folder():
+                pass
+            with self.assertRaises(sandbox.SandboxError):
+                with scratch.folder():
+                    pass
 
 
 class Client(unittest.TestCase):

@@ -81,8 +81,9 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Fixed in the agent kit: a failed turn was not undone when old turns had been dropped to make
   room in the same request.
 - A write tool call in the agent service runs once per message: it is journaled before it runs,
-  under its place in the message, so a message that is run again never calls the tool a second
-  time, and a rerun that asks for a different change is refused. A lost lease stops the turn
+  under a hash of the call itself, so a message that is run again never calls the tool a second
+  time for the same call, and a rerun that asks for a different change before it has repeated
+  the earlier ones is refused. A lost lease stops the turn
   before a write, not after. This holds after a pod dies and another worker takes over. Each
   answer the journal gives in place of the tool is a security event (`write_not_repeated`,
   `write_outcome_unknown`). A hand-off takes a `msg_id`; sending it again returns the same
@@ -192,7 +193,8 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 - Write fencing in the agent service. A lease is held by one run of one request, not by a
   worker; the write journal is written only by the run that holds the lease, checked in the same
   transaction on SQLite and DynamoDB, so a run that was taken over cannot claim a write or record
-  its outcome. One journal record binds a write's place in the message to its tool and arguments.
+  its outcome, and a run that lost the session is not let back in (`renew`, not `claim`). One
+  journal record stands for one call: its tool, its arguments and which repeat of it this is.
   Each write is given a stable idempotency key (`agentkit.write_key()`, sent to tool pods and
   sandboxed tools too). A write whose outcome was lost is settled by asking the system of record
   where the tool can (`Tool.outcome`), and otherwise listed by `AgentService.unknown_writes()`.
@@ -203,6 +205,24 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   call works in a new folder and everything it left in the folders the pod can write to is
   removed when it ends (`sandbox.Scratch`). Calls at the same moment in one pod are still not
   separated. Tests: `tests/test_tool_runner.py`.
+
+- From a review of the four changes above. Four defects, each reproduced before it was fixed:
+  - A run whose lease had been taken could take it back once the other run released it, and
+    then make a write on a session that had moved on. A turn now renews its lease with
+    `store.renew(session, run, lease_s, version)`, which never takes a lease: it is refused if
+    anyone else has owned the session since or the session has been committed.
+  - A rerun that asked for another call first (or an invalid one) pushed the original call to a
+    new position, where it ran a second time under a new key. Records are now keyed by the call,
+    not its position (`store.actions_of`), and a rerun must repeat what earlier runs asked
+    before it may ask for anything new.
+  - A tool could keep files across calls by naming a folder like a live worker's (`w-1`) or by
+    making a folder unreadable. The sweep now keeps only the folders of this server's other
+    workers (a live process with the same parent) and opens a folder before removing it.
+  - A folder name with a huge number made every later call fail, and a sweep could remove the
+    folder of a call that was just starting. A sweep no longer raises or fails the call that
+    ended; if it could not empty the folders, the next call is refused until one can. Making a
+    folder and sweeping are under one lock.
+  Tests: `tests/test_agent_service.py`, `tests/test_store_contract.py`, `tests/test_tool_runner.py`.
 
 - From a review of PR 70. A turn stops when its authorization ends while it runs, not only
   when it is revoked: the token's end (plus the clock leeway) and the queued request's limit
@@ -222,6 +242,15 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   each record once, as it stands. Tests: `tests/test_agent_evidence.py`.
 
 ### Upgrade notes
+- The id of a write's journal record, which is also its idempotency key (`write_key()`), is now
+  derived from the call and not from its position in the message. A message that was cut off
+  under the old scheme and is run again after the upgrade has its writes refused
+  (`write_not_repeated`, `different_call`) instead of repeated; settle those by hand from
+  `AgentService.unknown_writes()`.
+- A session store used with `AgentService` needs two more methods: `renew` and `actions_of`
+  (`finbot/ports.py`). Both bundled stores have them.
+- A turn that lost its lease mid-way now ends with `StaleWrite` (409) where it could end with
+  `LeaseHeld` (409).
 - A kit agent's answer that lists values after several records ("alr_1 and alr_2: 47 and 99
   events") is now rewritten or replaced by the records: state each value next to its record.
 - `scripts/ingest.py` exits non-zero when access could not be removed from a page and no hold
