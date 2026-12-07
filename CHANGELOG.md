@@ -294,7 +294,7 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
 
 ### Upgrade notes
 - `deploy/k8s/tool-runner.yaml` now runs one gunicorn worker with `FINBOT_TOOL_ONE_AT_A_TIME=1`:
-  a pod serves one tool call at a time and answers 503 to one that waits 10 s. Add replicas for
+  a pod serves one tool call at a time and answers 503 to one that waits 3 s. Add replicas for
   throughput, or remove the setting for a tool you trust with overlapping calls.
 - An agent request that passes through other agents now stops at 12 model calls, 24 tool calls
   or 300 seconds in all (`blocked_by: budget`, reasons `request_steps` or `request_deadline`).

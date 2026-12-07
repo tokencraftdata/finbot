@@ -15,7 +15,7 @@
 #     file system is read-only, so that is /tmp and /dev/shm). Each call works in a new folder
 #     and everything it leaves in them is removed when it ends.
 #   - FINBOT_TOOL_ONE_AT_A_TIME=1 with one worker process: the pod runs one call at a time, so
-#     no two calls have files or a process at the same moment. A call that waits 10 s gets 503.
+#     no two calls have files or a process at the same moment. A call that waits 3 s gets 503.
 # Still not separated: a tool process runs as the runner's own user and can read or signal it.
 apiVersion: v1
 kind: ServiceAccount

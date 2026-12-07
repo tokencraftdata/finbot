@@ -70,7 +70,7 @@ class ToolRunner:
     def __init__(self, tools: dict[str, tuple[str, str]], grants: GrantIssuer, agent: str, *,
                  audience: str | None = None, root: str | None = None, timeout_s: float = 5.0,
                  memory_mb: int = 512, tenants: Iterable[str] | None = None, scratch: Scratch | None = None,
-                 one_at_a_time: bool = False, wait_s: float = 10.0):
+                 one_at_a_time: bool = False, wait_s: float = 3.0):
         """`tenants`: the only tenants this runner serves (None: any, for a tool that is trusted
         with all of them). `scratch`: where calls work, emptied after each one.
         `one_at_a_time`: this process runs one call at a time, so two calls never have files or
@@ -160,10 +160,18 @@ class ToolRunner:
                 self._turn.release()
 
 
-def remote(url: str, *, timeout_s: float = 10.0, send: Send | None = None) -> Callable[..., dict]:
+NOT_RUN = {"status": "refused", "source": "platform", "data": None}
+
+
+def remote(url: str, *, timeout_s: float = 15.0, send: Send | None = None) -> Callable[..., dict]:
     """A handler for finbot.agentkit.Tool that sends the call to a ToolRunner at `url`
     (http://host:port/v1/tools/<name>) with the grant the kit made for this round of calls.
-    `send(body, grant) -> (status, reply bytes)` replaces the network in tests."""
+    `send(body, grant) -> (status, reply bytes)` replaces the network in tests.
+
+    A runner that says it did not run the call (401, 403, or 503 "busy") is a refusal: nothing
+    was changed, and a write is recorded as not made. Anything else that is not a reply leaves
+    the outcome unknown. `timeout_s` must be longer than the runner's wait for its turn plus the
+    tool's own time limit (3 s and 5 s by default), or a call given up on here could still run."""
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query \
             or not ROUTE.match(parts.path):
@@ -187,8 +195,10 @@ def remote(url: str, *, timeout_s: float = 10.0, send: Send | None = None) -> Ca
             status, raw = (send or post)(body, grant)
         except (OSError, http.client.HTTPException):
             raise SandboxError("unreachable") from None
+        if status in (401, 403) or (status == 503 and b"busy" in raw[:200]):
+            return dict(NOT_RUN)
         if status != 200:
-            raise SandboxError("refused" if status in (401, 403) else "failed")
+            raise SandboxError("failed")
         if len(raw) > MAX_REPLY_BYTES:
             raise SandboxError("reply too large")
         try:
@@ -219,7 +229,7 @@ def from_env(env: dict[str, str] | None = None) -> ToolRunner:
         FINBOT_TOOL_SWEEP          optional, with FINBOT_TOOL_SCRATCH: other folders the pod's
                                    user can write to (/dev/shm), comma separated, emptied too
         FINBOT_TOOL_ONE_AT_A_TIME  optional, "1": this process runs one call at a time (run one
-                                   worker process per pod with it); a call that waits 10 s is 503
+                                   worker process per pod with it); a call that waits 3 s is 503
         LOG_LEVEL                  optional, default INFO: each call is one INFO line
 
     There is no shared-secret mode: a pod that could check a grant with a secret could also make one."""

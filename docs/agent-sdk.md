@@ -240,7 +240,7 @@ the pod from starting again until the pod is replaced; and a tool process runs a
 own user, so it can read or signal the runner where the kernel allows it. Both stay inside the
 tenants the pod serves. Calls do not overlap in the shipped pod: with
 `FINBOT_TOOL_ONE_AT_A_TIME=1` and one worker process, a pod runs one call at a time, and a call
-that has waited 10 seconds for its turn gets 503. Without that setting, two calls running at the
+that has waited 3 seconds for its turn gets 503. Without that setting, two calls running at the
 same moment in one pod can see each other's files. A pod or microVM per call closes the rest.
 
 Every call (an INFO line; the runner turns INFO on when the pod starts it, `LOG_LEVEL` changes

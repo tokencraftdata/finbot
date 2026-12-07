@@ -71,6 +71,8 @@ RECORDS_SAY = "I could not confirm an answer in my own words, so here is what th
 REPAIR = ("Your draft was not sent. It states things that are not in this turn's tool results: {what}. Write "
           "the answer again using only what the tools returned. If the tools did not return something, say you "
           "do not have it.")
+CHANGED_THEN_ENDED = ("A change was made, and then your sign-in ended. Please sign in again and check the record "
+                      "before asking for the change again.")
 PARTIAL = ("A change was made, but I could not finish my answer. Check the record before asking for the "
            "change again.")
 RULES = (
@@ -479,12 +481,13 @@ class Agent:
         def ended_now(why: str) -> AgentTurn:
             """Access ended during the turn (`why`: revoked, or the token ran out). Nothing read
             so far is kept or returned: the turn's own messages are replaced by the question and
-            a fixed reply."""
+            a fixed reply. If the turn had already made a change, the reply and the record of the
+            turn say so: asking again after signing in would otherwise make it twice."""
             self._event(caller, "authz", "high", "deny", [why])
+            reply = CHANGED_THEN_ENDED if turn.changed else SIGN_IN_AGAIN
             del session.history[start:]
-            session.history += [{"role": "user", "content": turn.asked},
-                                {"role": "assistant", "content": SIGN_IN_AGAIN}]
-            turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", [why]
+            session.history += [{"role": "user", "content": turn.asked}, {"role": "assistant", "content": reply}]
+            turn.answer, turn.blocked_by, turn.reasons = reply, "identity", [why]
             return turn
 
         over = "max_steps"
@@ -538,7 +541,10 @@ class Agent:
                         hold()                       # still ours, right before a change
                         writes += 1
                     env = self._call(session, grant, name, _block(c, "input", None), once, writes,
-                                     lambda: self._ended(who))
+                                     lambda: self._ended(who), hold)
+                    # "refused" is the only status that says the handler changed nothing
+                    turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
+                    turn.tools_called.append({"name": name[:40], "status": env["status"]})
                     if why := self._ended(who):      # it ended while the tool, or its approval, ran
                         return ended_now(why)
                     tool = self.tools.get(name)
@@ -547,9 +553,6 @@ class Agent:
                                                           bool(tool and tool.link),
                                                           tool.untrusted if tool else frozenset(),
                                                           tool.key if tool else "")
-                    # "refused" is the only status that says the handler changed nothing
-                    turn.changed |= bool(name in self.tools and self.tools[name].writes and env["status"] != "refused")
-                    turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
                 results.append({"type": "tool_result", "tool_use_id": _block(c, "id", ""),
                                 "content": ToolResultScreen.wrap(env, nonce)})
             session.history.append({"role": "user", "content": results})
@@ -601,7 +604,8 @@ class Agent:
     # ------------------------------------------------------------------ one tool call
 
     def _call(self, session: AgentSession, grant: str, name: str, args: Any, once: Once | None = None,
-              n: int = 0, ended: Callable[[], str] | None = None) -> dict:
+              n: int = 0, ended: Callable[[], str] | None = None,
+              hold: Callable[[], None] | None = None) -> dict:
         """Run one tool call for this session, or refuse it. Never raises; never returns content
         the screens have not seen."""
         caller, tool = session.caller, self.tools.get(name)
@@ -652,6 +656,10 @@ class Agent:
             if tool.writes and ended is not None and ended():
                 held.append({"status": "refused", "source": "platform", "data": None, "note": "not permitted"})
                 return held[0]
+            # Nor if another run took the session meanwhile: the lease was last checked before
+            # the approval was asked for. This raises Interrupted and the turn stops.
+            if tool.writes and hold is not None:
+                hold()
             # A handler that sends the call elsewhere (finbot/tool_runner.py) takes the grant too,
             # so the far side can check it for itself.
             if getattr(tool.handler, "wants_grant", False):
