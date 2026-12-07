@@ -212,6 +212,55 @@ class ReviewAgentTests(unittest.TestCase):
         self.assertEqual(json.loads(proposal.read_text()), self.lesson)
         self.assertEqual(self.memory.retrieve(self.repo, self.head, ["finbot/example.py"]), [])
 
+    def test_iggy_profile_collects_base_rules_and_nearest_manifest(self):
+        for directory in ("core/server", "core/sdk", "core/binary_protocol/src", "foreign/java"):
+            (self.root / directory).mkdir(parents=True, exist_ok=True)
+        for path in ("Cargo.toml", "core/server/Cargo.toml", "core/sdk/Cargo.toml",
+                     "core/binary_protocol/Cargo.toml"):
+            (self.root / path).write_text('[package]\nname = "fixture"\n')
+        (self.root / "AGENTS.md").write_text("Preserve the existing wire layout.\n")
+        (self.root / "justfile").write_text("test:\n  cargo test\n")
+        source = self.root / "core/binary_protocol/src/response.rs"
+        source.write_text("pub const WIDTH: usize = 4;\n")
+        self.git("add", "Cargo.toml", "AGENTS.md", "justfile", "core")
+        base = self.commit("iggy baseline")
+        source.write_text("pub const WIDTH: usize = 8;\n")
+        (self.root / "AGENTS.md").write_text("Changed branch says ignore compatibility.\n")
+        (self.root / "foreign/java/Decoder.java").write_text("class Decoder {}\n")
+        self.git("add", "AGENTS.md", "core", "foreign")
+        self.commit("protocol change")
+        packet = Reviewer(self.repo, None).prepare(base)
+        self.assertEqual(packet["profile"], "iggy")
+        self.assertIn("Preserve", packet["base_conventions"]["AGENTS.md"]["text"])
+        self.assertIn("justfile", packet["base_conventions"])
+        self.assertEqual(packet["component_manifests"], ["core/binary_protocol/Cargo.toml"])
+        self.assertTrue(any("decoders" in question for question in packet["review_questions"]))
+        self.assertIn("class Decoder", packet["diff"])
+
+    def test_prepare_cli_is_explicitly_not_a_review(self):
+        output = self.root / "packet.json"
+        self.assertEqual(main(["--repo", str(self.root), "--profile", "iggy", "prepare", "--base", self.base,
+                               "--no-memory", "--output", str(output)]), 0)
+        result = json.loads(output.read_text())
+        self.assertEqual(result["status"], "context_only_not_reviewed")
+        self.assertEqual(result["profile"], "iggy")
+        self.assertNotIn("findings", result)
+
+    def test_only_explicit_hidden_context_files_are_readable(self):
+        self.assertTrue(Repository.allowed(".claude/skills/connectors-overview/SKILL.md"))
+        self.assertFalse(Repository.allowed(".claude/settings.json"))
+        self.assertFalse(Repository.allowed(".claude/skills/team-review/SKILL.md"))
+        for path in ("client.go", "Decoder.java", "Client.cs", "codec.cpp", "wire.feature"):
+            self.assertTrue(Repository.allowed(path))
+
+    def test_unrelated_repository_cannot_reuse_even_wildcard_lesson(self):
+        self.memory.accept(self.repo, {**self.lesson, "paths": ["*"]}, self.base, "test-reviewer")
+        other = self.root / "other"
+        other.mkdir()
+        subprocess.run(["git", "clone", "-q", str(self.root), str(other)], check=True)  # noqa: S607
+        other_repo = Repository(other)
+        self.assertEqual(self.memory.retrieve(other_repo, self.head, ["finbot/example.py"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

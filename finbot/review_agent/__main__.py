@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .agent import Reviewer, block_dict
 from .memory import Memory, validate_lesson
+from .profiles import PROFILES
 from .repository import Repository
 
 
@@ -20,6 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only reviewer with human-accepted learning memory")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--memory", default=".review-agent/memory.sqlite3")
+    parser.add_argument("--profile", choices=PROFILES, default="auto")
     sub = parser.add_subparsers(dest="command", required=True)
     review = sub.add_parser("review", help="Review a committed Git diff; never executes repository code")
     review.add_argument("--base", required=True)
@@ -27,6 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     review.add_argument("--max-rounds", type=int, default=12)
     review.add_argument("--no-memory", action="store_true", help="Baseline without learned lessons")
     review.add_argument("--output", required=True)
+    prepare = sub.add_parser("prepare", help="Build a review context packet without calling a model")
+    prepare.add_argument("--base", required=True)
+    prepare.add_argument("--head", default="HEAD")
+    prepare.add_argument("--no-memory", action="store_true")
+    prepare.add_argument("--output", required=True)
     propose = sub.add_parser("propose", help="Distill feedback into a candidate lesson; does not accept it")
     propose.add_argument("--feedback", required=True, help="Text file with comment, fix, context and source")
     propose.add_argument("--output", required=True)
@@ -63,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
             raw = "".join(b.get("text", "") for b in map(block_dict, response.content) if b["type"] == "text")
             result = validate_lesson(json.loads(raw))
         else:
-            if args.command != "review" or not args.no_memory:
+            if args.command not in ("review", "prepare") or not args.no_memory:
                 memory = Memory(args.memory)
             if args.command == "learn":
                 assert memory is not None
@@ -76,8 +83,13 @@ def main(argv: list[str] | None = None) -> int:
                 memory.retire(repo, args.id, args.at)
                 print(json.dumps({"retired_lesson": args.id}))
                 return 0
-            result = Reviewer(repo, client(args), memory, args.max_rounds).review(args.base, args.head)
-            result["model"] = {"provider": args.provider, "model": args.model, "region": args.region}
+            if args.command == "prepare":
+                result = Reviewer(repo, None, memory, profile=args.profile).prepare(args.base, args.head)
+                result["status"] = "context_only_not_reviewed"
+            else:
+                reviewer = Reviewer(repo, client(args), memory, args.max_rounds, args.profile)
+                result = reviewer.review(args.base, args.head)
+                result["model"] = {"provider": args.provider, "model": args.model, "region": args.region}
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2) + "\n")

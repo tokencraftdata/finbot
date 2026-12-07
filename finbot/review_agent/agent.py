@@ -6,6 +6,7 @@ import json
 import time
 
 from .memory import Memory
+from .profiles import repository_context
 from .repository import Repository
 
 SYSTEM = """You review committed changes for concrete bugs and repository-specific design violations.
@@ -50,10 +51,12 @@ def block_dict(block) -> dict:
 
 
 class Reviewer:
-    def __init__(self, repo: Repository, llm, memory: Memory | None = None, max_rounds: int = 12):
+    def __init__(self, repo: Repository, llm, memory: Memory | None = None, max_rounds: int = 12,
+                 profile: str = "auto"):
         if not 1 <= max_rounds <= 30:
             raise ValueError("max_rounds must be 1-30")
         self.repo, self.llm, self.memory, self.max_rounds = repo, llm, memory, max_rounds
+        self.profile = profile
         self.seen: set[tuple[str, str, int]] = set()
         self.trace: list[dict] = []
 
@@ -116,22 +119,22 @@ class Reviewer:
             f["verification"] = "source-cited; semantic correctness needs human validation"
         return value
 
-    def review(self, base_ref: str, head_ref: str = "HEAD") -> dict:
-        started = time.monotonic()
-        self.seen.clear()
-        self.trace.clear()
+    def prepare(self, base_ref: str, head_ref: str = "HEAD") -> dict:
+        """Produce inspectable context without a model call or a review verdict."""
         head = self.repo.resolve(head_ref)
         base = self.repo.git("merge-base", self.repo.resolve(base_ref), head).strip()
         names, diff = self.repo.changes(base, head)
         lessons = self.memory.retrieve(self.repo, base, names) if self.memory else []
         packet: dict = {"base": base, "head": head, "changed_files": names, "diff": diff, "lessons": lessons}
-        # Established conventions come from base, so the patch cannot silently rewrite them.
-        conventions = {}
-        for path in ("pyproject.toml", "docs/engineering-principles.md", "AGENTS.md"):
-            if path in self.repo.files(base):
-                text = self.repo.read(base, path)
-                conventions[path] = {"text": text[:20_000], "truncated": len(text) > 20_000}
-        packet["base_conventions"] = conventions
+        packet.update(repository_context(self.repo, base, head, names, self.profile))
+        return packet
+
+    def review(self, base_ref: str, head_ref: str = "HEAD") -> dict:
+        started = time.monotonic()
+        self.seen.clear()
+        self.trace.clear()
+        packet = self.prepare(base_ref, head_ref)
+        base, head, names, lessons = packet["base"], packet["head"], packet["changed_files"], packet["lessons"]
         messages: list[dict] = [{"role": "user", "content": json.dumps(packet)}]
         report: dict = {"findings": [], "limitations": [], "suggested_tests": []}
         status = "incomplete"
@@ -176,6 +179,7 @@ class Reviewer:
         if excluded:
             report["limitations"].append("Excluded paths: " + ", ".join(excluded))
         return {**report, "status": status, "base": base, "head": head,
+                "profile": packet["profile"],
                 "memory_ids": [x["id"] for x in lessons], "usage": usage, "trace": self.trace,
                 "prompt_sha256": hashlib.sha256(SYSTEM.encode()).hexdigest(),
                 "context_sha256": hashlib.sha256(json.dumps(packet, sort_keys=True).encode()).hexdigest(),

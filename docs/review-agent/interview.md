@@ -2,9 +2,9 @@
 
 ## A 60-second explanation
 
-“I built a first version of a repository-aware code review agent for Finbot. It reads a committed
+“I built a first version of a repository-aware code review agent with Finbot and Iggy as its initial test beds. It reads a committed
 change, gathers supporting code and tests through bounded read-only tools, and returns findings
-anchored to inspected source lines. It uses the project's existing model adapters.
+anchored to inspected source lines. One shared engine uses repository-specific context profiles and Finbot's existing model adapters.
 
 “The learning loop starts with human feedback. A model proposes a reusable lesson; a human
 checks and accepts it. Lessons retain provenance, applicability conditions and exceptions.

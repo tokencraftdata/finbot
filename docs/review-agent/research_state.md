@@ -7,14 +7,14 @@ Started: 2026-12-07. Stage: prototype and focused literature pilot, not a comple
 Can human-validated, scoped lessons improve detection of future code-review defects while
 limiting false positives and harmful reuse after architectural changes?
 
-Finbot is the development pilot. A publication study must include independently selected
+Finbot and tokencraftdata/iggy are the two initial development test beds, using one shared engine. A publication study must include independently selected
 repositories and later, unseen changes. Distinguish functional bugs, security issues,
 architectural violations and subjective style preferences. Current implementation supports
 persistent context; it does not fine-tune weights or execute model-selected code.
 
 ## Implementation now versus proposed research
 
-Implemented: committed-snapshot read/search tools; base-version conventions; exact evidence
+Implemented: Finbot/Iggy context profiles and model-free context preparation; committed-snapshot read/search tools; base-version conventions; exact evidence
 citation validation; model-assisted lesson proposal; explicit human acceptance; SQLite memory;
 repository and path scope; ancestry-based availability; retirement; no-memory baseline;
 structured reports with tool traces and token counts when supplied by the provider.
@@ -84,7 +84,7 @@ budget that would otherwise find new defects. Human curation is a real cost and 
    changes, and memory-induced regressions. Also measure completion rate, cost and human
    curation time. Report paired differences with intervals clustered by repository/change
    family, and do not count multiple comments on one root cause as independent bugs.
-7. Evaluate Finbot plus independently chosen repositories/languages. Keep synthetic seeded
+7. Evaluate both Finbot and Iggy, then additional independently chosen repositories/languages. Keep synthetic seeded
    faults separate from natural defects; test transfer to new components and failure variants.
    Publish null results, exclusions and failure analyses, not only successful examples.
 
@@ -111,3 +111,12 @@ Preserve source licenses and permissions when releasing artifacts.
 Next decision checkpoint: inspect pilot case feasibility and the novelty matrix before spending
 on a multi-repository model study. The user has authorized starting research, not publishing a
 paper or committing to unmeasured claims. No submission or large model experiment has been run.
+
+## Scope correction: both supplied repositories
+
+The original prototype was implemented only in Finbot. The follow-up adds Iggy integration
+and a shared profile layer instead of duplicating the agent. Repository memory remains isolated.
+Iggy contributes Rust, protocol, storage and multi-language client cases; Finbot contributes
+Python orchestration, access and failure-recovery cases. Both are user-owned forks/projects,
+so this pilot is not evidence of representative ecosystem coverage. No review skill is
+implicitly invoked, and no cross-repository generalization result is claimed.

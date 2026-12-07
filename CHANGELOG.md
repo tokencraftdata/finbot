@@ -10,6 +10,9 @@ guarantee is called out under "Upgrade notes".
 Release candidate. Verified offline only (scripted model, synthetic data); not deployed.
 
 ### Added
+- Iggy integration through a shared context-profile layer, Rust and foreign-SDK source
+  discovery, nearest Cargo manifests, and model-free `prepare` output. Research now explicitly
+  covers both Finbot and Iggy; accepted memory remains isolated by repository.
 - Read-only developer review agent (`python -m finbot.review_agent`) with model-assisted
   lesson proposals, human-accepted scoped memory, commit-aware retrieval and retirement,
   inspected-source citation checks, and an initial research/evaluation plan. This is an

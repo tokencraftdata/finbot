@@ -34,10 +34,17 @@ class Repository:
     @staticmethod
     def allowed(path: str) -> bool:
         p = PurePosixPath(path)
+        explicit_context = {
+            ".claude/skills/connectors-overview/SKILL.md",
+            ".claude/skills/connector-testing/SKILL.md",
+        }
         return (not p.is_absolute() and ".." not in p.parts and
-                not any(part.startswith(".") for part in p.parts) and
+                (path in explicit_context or not any(part.startswith(".") for part in p.parts)) and
                 not any(word in p.name.lower() for word in ("secret", "credential", "private_key")) and
-                p.suffix in {".py", ".md", ".toml", ".yaml", ".yml", ".txt", ".rs", ".json"})
+                (p.name in {"justfile", "Makefile"} or
+                 p.suffix in {".py", ".md", ".toml", ".yaml", ".yml", ".txt", ".rs", ".json",
+                              ".go", ".java", ".cs", ".cpp", ".cc", ".c", ".h", ".hpp", ".ts", ".tsx",
+                              ".js", ".php", ".feature"}))
 
     def files(self, sha: str) -> list[str]:
         if sha not in self._files:

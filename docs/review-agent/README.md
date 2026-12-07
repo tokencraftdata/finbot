@@ -1,6 +1,6 @@
 # Finbot learning review agent
 
-A first research prototype of a repository-aware reviewer. It inspects committed Git snapshots,
+A first research prototype of a repository-aware reviewer for Finbot and Iggy. It inspects committed Git snapshots,
 uses Finbot's existing LLM adapters, and retrieves lessons distilled from human feedback.
 Learning changes persistent context, not model weights. Human acceptance is required before
 proposed lessons enter memory. This developer tool is separate from the customer-facing bot.
@@ -27,7 +27,7 @@ is not a meaningful quality evaluation. Global `--repo` and `--memory` options p
 subcommand. Memory defaults to `.review-agent/memory.sqlite3` relative to your working directory.
 Use `--no-memory` for the otherwise identical baseline.
 
-The reviewer reads base-version style and engineering principles, receives the diff and up to
+The reviewer selects a repository profile and reads base-version conventions, receives the diff and up to
 eight matching lessons, then chooses `list_files`, `read_file`, and literal `search` calls.
 It can discover relevant tests, callers and neighboring implementations. It cannot modify files,
 execute repository code, publish comments, or accept lessons. Run tests separately in an isolated
@@ -40,6 +40,26 @@ correctness. A human still validates each finding. `completed` means a structura
 it does not mean approved. Invalid output, refusal, truncation or budget exhaustion produces
 `incomplete` and CLI exit code 2. A successful invocation exits 0 even when it finds issues.
 Provider/transport exceptions fail the invocation and are never converted into approval.
+
+## Use both repositories
+
+The same engine supports `--profile auto` (default), `finbot`, `iggy`, or `generic`. Profiles
+select context and investigation questions; they do not create findings. The Iggy profile
+uses base-version guidelines, Cargo manifests, toolchain settings, test locations and protocol,
+storage or connector questions. Foreign SDK source extensions and Gherkin are readable too.
+
+From the trusted Finbot engine checkout, inspect Iggy without calling a model:
+
+```bash
+python -m finbot.review_agent --repo ../iggy --profile iggy prepare \
+  --base master --head HEAD --no-memory --output .review-agent/iggy-context.json
+```
+
+`prepare` reports `context_only_not_reviewed`. For model review, replace `prepare` with `review`
+and supply provider/model flags. Iggy's `scripts/learning_review.py` launcher accepts an explicit
+`--engine-root` pointing to this checkout (engine API 2), so the engine need not be duplicated.
+Repository identities isolate lessons even when both repos share a database. Cross-repository
+lesson transfer is not automatic. Use matched engine commits and model budgets in experiments.
 
 ## Learn from feedback
 
@@ -84,7 +104,7 @@ origin exists; changing clone URL spelling creates a separate memory namespace.
 
 - Read-only Git-object tools do not execute tests, Git hooks, model-suggested commands or imported
   code. Git itself must be trusted. This is not a general-purpose sandbox or secret scanner.
-- Only regular tracked blobs with allowed text extensions are readable. Hidden paths, symlinks,
+- Only regular tracked blobs with allowed text extensions are readable. Hidden paths (except two explicitly named connector-guidance files), symlinks,
   traversal, oversized files and some credential-like filenames are excluded. Secrets embedded
   in otherwise allowed source files are not detected; audit the repository before hosted review.
 - Diff size is capped at 100 KB, file size at 200 KB, reads at 200 lines, and search at 200 files
