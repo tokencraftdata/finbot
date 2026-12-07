@@ -91,13 +91,10 @@ class BedrockGuardrail:
     """
 
     def __init__(self, guardrail_id: str, version: str, region: str):
-        import boto3  # lazy
-        from botocore.config import Config
+        from .aws import client  # lazy: boto3 is optional
         # botocore adaptive retries handle throttling; if it still fails, the
         # orchestrator fails CLOSED (no unguarded input or output gets through).
-        self.client = boto3.client("bedrock-runtime", region_name=region,
-                                   config=Config(retries={"mode": "adaptive", "max_attempts": 4},
-                                                 read_timeout=10, connect_timeout=3))
+        self.client = client("bedrock-runtime", region, read_s=10, attempts=5, mode="adaptive")
         self.gid, self.version = guardrail_id, version
 
     def _apply(self, source: str, content: list[dict]) -> GuardResult:

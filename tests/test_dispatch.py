@@ -2,10 +2,13 @@
 It enqueues, waits for a worker's commit, and answers "pending" (202) when the commit takes
 longer; resending the same msg_id is safe and returns the committed answer.
 """
+import contextvars
 import io
 import json
 import os
 import sys
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -16,7 +19,7 @@ from finbot.config import Settings  # noqa: E402
 from finbot.container import Container  # noqa: E402
 from finbot.dispatch import QueueDispatcher  # noqa: E402
 from finbot.http_api import App  # noqa: E402
-from finbot.queue import InMemoryQueue, QueueConsumer  # noqa: E402
+from finbot.queue import DIRECTORY_WAITING, KEEP_RESULTS, InMemoryQueue, QueueConsumer  # noqa: E402
 from finbot.runtime import Worker  # noqa: E402
 from finbot.security import Forbidden  # noqa: E402
 from finbot.store import LeaseHeld, SessionStore  # noqa: E402
@@ -187,13 +190,17 @@ class AccessWhenItRuns(Queued):
         self.workers.revocations.check = check
         self.clock.t += 60
         self.consumer.poll_once()
-        self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
+        reply = self.store.reply(self.sid, "msg-0001")
+        self.assertTrue(reply["answer"])
+        self.assertNotIn("authorization_expired", reply.get("reasons") or [])
 
     def test_one_tenant_cannot_revoke_another_tenants_token_id(self):
         self.queue_one()
         self.workers.revocations.revoke_token(self.principal.token_id, tenant_id="m_200")
         self.consumer.poll_once()
-        self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
+        reply = self.store.reply(self.sid, "msg-0001")
+        self.assertTrue(reply["answer"])
+        self.assertNotIn("authorization_expired", reply.get("reasons") or [])
 
 
 class AccessWhileItRuns(Queued):
@@ -327,7 +334,9 @@ class AccessWhileItRuns(Queued):
         self.workers.revocations.check = check
         self.clock.t += 60
         self.consumer.poll_once()                                    # the lease was given back
-        self.assertIn("declined", self.store.reply(self.sid, "msg-0001")["answer"])
+        reply = self.store.reply(self.sid, "msg-0001")
+        self.assertTrue(reply["answer"])
+        self.assertNotIn("authorization_expired", reply.get("reasons") or [])
 
 
 class Directory(Queued):
@@ -364,6 +373,71 @@ class Directory(Queued):
         self.consumer.poll_once()
         self.assertEqual(self.ran, [])
         self.assertEqual(self.store.reply(self.sid, "msg-0001")["reasons"], ["account_disabled"])
+
+    def test_a_directory_that_does_not_answer_holds_the_request(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.consumer.directory_timeout_s = 0.05
+        self.consumer.current_access = lambda tenant, subject: release.wait(30) and self.now
+        self.api.service.send(self.token, self.sid, "msg-0001", "what is the risk threshold?")
+        started = time.monotonic()
+        self.consumer.poll_once()
+        self.assertLess(time.monotonic() - started, 5)          # it did not wait for the directory
+        self.assertEqual((self.ran, self.consumer.stats.retried, self.consumer.stats.acked), ([], 1, 0))
+        self.assertIsNone(self.store.reply(self.sid, "msg-0001"))   # held, not refused
+
+    def test_lookups_that_never_return_do_not_pile_up(self):
+        release, asked = threading.Event(), []
+        self.addCleanup(release.set)
+        self.consumer.directory_timeout_s = 0.01
+        self.consumer.current_access = lambda tenant, subject: (asked.append(1), release.wait(30))[1] and None
+        for _ in range(DIRECTORY_WAITING + 3):
+            with self.assertRaises(TimeoutError):
+                self.consumer._ask_directory(self.consumer.current_access, "m_100", "a1")
+        self.assertEqual(len(asked), DIRECTORY_WAITING)         # the rest were not started
+        release.set()
+        for _ in range(200):                                    # the slots come back when they return
+            if self.consumer._lookups._value == DIRECTORY_WAITING:
+                break
+            time.sleep(0.01)
+        self.consumer.current_access = lambda tenant, subject: self.now
+        self.assertEqual(self.consumer._ask_directory(self.consumer.current_access, "m_100", "a1"), self.now)
+
+    def test_the_lookup_sees_the_tenant_scope_and_its_refusal_is_kept(self):
+        from finbot.security import AuthError
+        seen = contextvars.ContextVar("seen", default="outside")
+        seen.set("inside")
+        self.assertEqual(self.consumer._ask_directory(lambda t, s: {"ctx": seen.get()}, "m_100", "a1"),
+                         {"ctx": "inside"})
+
+        def refuse(tenant, subject):
+            raise AuthError("revoked")
+        with self.assertRaises(AuthError):
+            self.consumer._ask_directory(refuse, "m_100", "a1")
+
+
+class Retention(Queued):
+    """A consumer that runs for days does not keep every result it ever produced."""
+
+    def test_results_kept_are_bounded(self):
+        consumer = QueueConsumer(self.queue, self.consumer.worker, revocations=self.workers.revocations,
+                                 clock=self.clock, keep_results=2)
+        for i in range(5):
+            consumer.stats.results.append({"n": i})
+        self.assertEqual([r["n"] for r in consumer.stats.results], [3, 4])
+        self.assertEqual(self.consumer.stats.results.maxlen, KEEP_RESULTS)
+
+    def test_the_worker_process_keeps_none_and_still_delivers(self):
+        from finbot.worker_main import consumer_factory
+        consumer = consumer_factory(self.consumer.worker, self.workers.revocations, 5, env={})(self.queue)
+        self.run_workers = False
+        self.api.service.send(self.token, self.sid, "msg-0001", "why was pay_1001 declined?")
+        consumer.clock = self.clock
+        consumer.poll_once()
+        self.assertEqual((consumer.stats.acked, len(consumer.stats.results)), (1, 0))
+        reply = self.store.reply(self.sid, "msg-0001")
+        self.assertTrue(reply["answer"])
+        self.assertNotIn("authorization_expired", reply.get("reasons") or [])
 
 
 class InlineMode(unittest.TestCase):

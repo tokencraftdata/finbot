@@ -100,8 +100,8 @@ class KmsGrantSigner:
         if not key_id:
             raise ValueError("FINBOT_GRANT_KMS_KEY_ID is required")
         if client is None:
-            import boto3
-            client = boto3.client("kms", region_name=region)
+            from . import aws
+            client = aws.client("kms", region)
         self.key_id, self.kms = key_id, client
         r = client.get_public_key(KeyId=key_id)
         if r.get("KeySpec") != "ECC_NIST_P256" or r.get("KeyUsage") != "SIGN_VERIFY":
@@ -128,8 +128,8 @@ class KmsAuditMac:
         if not key_id:
             raise ValueError("FINBOT_AUDIT_KMS_KEY_ID is required")
         if client is None:
-            import boto3
-            client = boto3.client("kms", region_name=region)
+            from . import aws
+            client = aws.client("kms", region)
         self.key_id, self.kms = key_id, client
 
     def mac(self, data: bytes) -> str:

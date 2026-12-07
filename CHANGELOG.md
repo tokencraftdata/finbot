@@ -241,6 +241,15 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   number or value word that a record no longer holds supports nothing, and the fallback states
   each record once, as it stands. Tests: `tests/test_agent_evidence.py`.
 
+- Queue hardening. A dead letter's deduplication id covers the tenant and session as well as
+  the message id, as the main queue's already did, so one tenant's dead letter cannot be dropped
+  as a repeat of another's. The worker process no longer keeps every result it has produced
+  (`QueueConsumer(keep_results=...)`, 0 in `worker_main`; 100 elsewhere). Every AWS client is
+  made in `finbot/aws.py` with a connect timeout, a read timeout and a counted number of
+  attempts, and the directory lookup is given 5 seconds: one that does not answer holds the
+  request for a retry instead of holding the turn. Tests: `tests/test_aws.py`,
+  `tests/test_dispatch.py`, `tests/test_deployment.py`.
+
 ### Upgrade notes
 - The id of a write's journal record, which is also its idempotency key (`write_key()`), is now
   derived from the call and not from its position in the message. A message that was cut off
@@ -251,6 +260,13 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   (`finbot/ports.py`). Both bundled stores have them.
 - A turn that lost its lease mid-way now ends with `StaleWrite` (409) where it could end with
   `LeaseHeld` (409).
+- AWS calls that had boto3's defaults (60 s to connect, 60 s to read, up to 5 tries) now have
+  the limits in `finbot/aws.py`: KMS, STS and DynamoDB 2 s and 5 s, S3 2 s and 10 s, SQS 2 s and
+  25 s, three tries each; the model call 3 s and 60 s with no SDK retry, since the orchestrator
+  retries and fails over inside the turn deadline. A deployment with a dependency slower than
+  that sees `unavailable` and a retry where it used to see a long wait.
+- `QueueConsumer.stats.results` is the last 100 results (a `deque`), not all of them, and is
+  empty in the worker process. Read results through `on_result` or the session store.
 - A kit agent's answer that lists values after several records ("alr_1 and alr_2: 47 and 99
   events") is now rewritten or replaced by the records: state each value next to its record.
 - `scripts/ingest.py` exits non-zero when access could not be removed from a page and no hold

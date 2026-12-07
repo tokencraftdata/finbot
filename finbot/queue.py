@@ -50,11 +50,14 @@ under a different id.
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
 import random
+import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -86,6 +89,16 @@ def dedup_id(body: dict) -> str:
     make another tenant's messages disappear."""
     key = f"{body['tenant_id']}|{body['session_id']}|{body['msg_id']}"
     return hashlib.sha256(key.encode()).hexdigest()
+
+
+def dlq_dedup_id(m: Message) -> str:
+    """The same scope as `dedup_id`, for the dead-letter queue: the message id alone is the
+    caller's to choose, so on its own it would let one tenant's dead letter be dropped as a
+    repeat of another's. A body without those fields is told apart by its receipt handle."""
+    b = m.body
+    if all(isinstance(b.get(k), str) and b[k] for k in ("tenant_id", "session_id", "msg_id")):
+        return "dlq-" + dedup_id(b)[:60]
+    return "dlq-" + hashlib.sha256(f"handle|{m.handle}".encode()).hexdigest()[:60]
 
 
 class InMemoryQueue:
@@ -126,8 +139,8 @@ class SqsQueue:
     """Adapter for Amazon SQS (configure a redrive policy to a DLQ as well)."""
 
     def __init__(self, queue_url: str, dlq_url: str, region: str, visibility_s: int = 120):
-        import boto3  # lazy
-        self.sqs, self.url, self.dlq_url, self.visibility_s = boto3.client("sqs", region_name=region), \
+        from .aws import client  # lazy: boto3 is optional
+        self.sqs, self.url, self.dlq_url, self.visibility_s = client("sqs", region), \
             queue_url, dlq_url, visibility_s
 
     def send(self, body: dict) -> None:
@@ -153,8 +166,7 @@ class SqsQueue:
     def dead_letter(self, m: Message, reason: str) -> None:
         # A FIFO queue's DLQ must also be FIFO, and FIFO sends need a group and a dedup id.
         fifo = {"MessageGroupId": m.body.get("session_id", "dlq"),
-                "MessageDeduplicationId": f"dlq-{m.body.get('msg_id', m.handle)[:120]}"} \
-            if self.dlq_url.endswith(".fifo") else {}
+                "MessageDeduplicationId": dlq_dedup_id(m)} if self.dlq_url.endswith(".fifo") else {}
         body = json.dumps({**queued(m.body), "dlq_reason": reason})
         self.sqs.send_message(QueueUrl=self.dlq_url, MessageBody=body, **fifo)
         self.ack(m)
@@ -165,8 +177,14 @@ class ConsumerStats:
     acked: int = 0
     retried: int = 0
     dead_lettered: int = 0
-    results: list = field(default_factory=list)
+    # The last few results, for tests and a debugger. A worker runs for days: it keeps none
+    # (worker_main passes keep_results=0) and delivers each through on_result.
+    results: deque = field(default_factory=lambda: deque(maxlen=KEEP_RESULTS))
 
+
+KEEP_RESULTS = 100
+DIRECTORY_TIMEOUT_S = 5.0
+DIRECTORY_WAITING = 4      # lookups allowed to be outstanding at once; past that, "unknown"
 
 ROLE_RANK = {"support": 1, "customer": 0, "merchant": 0}   # chat roles, most privileged first
 
@@ -214,7 +232,8 @@ class QueueConsumer:
     def __init__(self, source, worker: Worker, max_receives: int = 5,
                  on_result: Callable[[dict, dict], None] | None = None, require_principal: bool = False,
                  revocations=None, current_access: Callable[[str, str], dict | None] | None = None,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, keep_results: int = KEEP_RESULTS,
+                 directory_timeout_s: float = DIRECTORY_TIMEOUT_S):
         self.source, self.worker, self.max_receives = source, worker, max_receives
         self.require_principal = require_principal
         # revocations: security.Revocations, the list the API checks tokens against.
@@ -223,7 +242,9 @@ class QueueConsumer:
         self.revocations, self.current_access, self.clock = revocations, current_access, clock
         self.on_result = on_result or (lambda body, result: None)  # e.g. push to a websocket / write to a table
         self.rng = random.Random()
-        self.stats = ConsumerStats()
+        self.stats = ConsumerStats(results=deque(maxlen=max(0, keep_results)))
+        self.directory_timeout_s = directory_timeout_s
+        self._lookups = threading.BoundedSemaphore(DIRECTORY_WAITING)
 
     def _jitter(self, delay_s: float) -> float:
         """Spread retries between half and the full delay, so workers that all saw the same
@@ -242,6 +263,36 @@ class QueueConsumer:
             return self.clock() > run_by
         return self.require_principal                 # no stated limit: not ours to run
 
+    def _ask_directory(self, lookup: Callable[[str, str], dict | None], tenant_id: str,
+                       owner: str) -> dict | None:
+        """`current_access`, with a limit on the wait. The lookup is the deployment's own code
+        and is called before every model call, tool call and commit, so one that hangs would
+        hold the turn past its deadline and the message past its visibility. A lookup that has
+        not answered in time is abandoned (its thread ends when it does) and the answer is
+        "unknown"; so is asking while several earlier lookups are still out."""
+        if not self._lookups.acquire(blocking=False):
+            raise TimeoutError("directory lookups are not returning")
+        box: list = []
+        scope = contextvars.copy_context()   # the tenant scope goes with the call
+
+        def ask() -> None:
+            try:
+                box.append((True, scope.run(lookup, tenant_id, owner)))
+            except BaseException as e:  # noqa: BLE001 - handed to the caller below
+                box.append((False, e))
+            finally:
+                self._lookups.release()
+
+        t = threading.Thread(target=ask, name="finbot-directory", daemon=True)
+        t.start()
+        t.join(self.directory_timeout_s)
+        if not box:
+            raise TimeoutError(f"directory lookup took over {self.directory_timeout_s:g}s")
+        ok, value = box[0]
+        if not ok:
+            raise value
+        return value
+
     def _ended(self, b: dict, given: dict, owner: str) -> tuple[str, dict | None]:
         """Why the caller may no longer run this request ("" if they may), and their access as
         it is now where a directory is connected. The revocation list is read from the store,
@@ -253,7 +304,7 @@ class QueueConsumer:
                                         "iat": given.get("iat")}, fresh=True)
             if self.current_access is None:
                 return "", None
-            now = self.current_access(b["tenant_id"], owner)
+            now = self._ask_directory(self.current_access, b["tenant_id"], owner)
         except AuthError:
             return "revoked", None
         except Exception as e:  # noqa: BLE001 - any failure to check is "unknown", never "allowed"

@@ -392,7 +392,7 @@ for development and single-box use.
  client ──HTTPS──► load balancer ──► api pods (ChatService: verify token, own session?, validate)
                                          │  enqueue {session_id, msg_id, tenant_id, text}
                                          ▼
-                         SQS FIFO  (group = session_id, dedup = msg_id) ──► DLQ after 5 receives
+                         SQS FIFO  (group = session_id, dedup = tenant, session, msg_id) ──► DLQ after 5 receives
                                          │ long poll, one message per pod at a time
                                          ▼
                   worker pods (stateless, any pod, any session) ── Worker.handle
