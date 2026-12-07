@@ -270,6 +270,19 @@ Release candidate. Verified offline only (scripted model, synthetic data); not d
   number or value word that a record no longer holds supports nothing, and the fallback states
   each record once, as it stands. Tests: `tests/test_agent_evidence.py`.
 
+- Evidence binding, second pass: answers the check passed and should not have, and correct ones it
+  blocked.
+  - Now blocked: another record's values given as bullets or labelled lines under a record, after
+    "the alert" or "which", after a shortened word ("sev. high"), or with "and so is alr_2"; a
+    record lent the values of a record of its own kind that it points at; a record returned inside
+    a result (`{"alerts": [...]}`), which was not held to at all; a word that is a value of two
+    fields given as the wrong one ("high severity"); a count that was only the number of tool
+    calls.
+  - No longer blocked: "high and low respectively", "high for alr_1 and low for alr_2", "alr_1
+    is not low", "unlike alr_1, alr_2 is low", "more severe than alr_2, which is low", and the
+    length of a list after one of its rows was read again.
+  Tests: `tests/test_agent_evidence.py` (`WhichRecord`).
+
 - Queue hardening. A dead letter's deduplication id covers the tenant and session as well as
   the message id, as the main queue's already did, so one tenant's dead letter cannot be dropped
   as a repeat of another's. The worker process no longer keeps every result it has produced

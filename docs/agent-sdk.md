@@ -306,25 +306,40 @@ agent, the reply's words are left out and the records the linked agent read are 
 a sentence repeated from it is checked against records like any other.
 
 Which record. A tool names the field that identifies one of its records (`Tool(..., key="alert_id")`).
-What is said about a named record is held to that record, to records it points at (the alert's
-asset), and to results with no key: another record's number or value word does not support it.
-This holds inside one sentence: a number or value word belongs to the records named just before
-it, so "alr_1 is low and alr_2 is high" cannot trade the two, and what is said of several records
-together ("alr_1 and alr_2 are open") must be true of each. A sentence that names no record but
-refers back ("It is high", "They are both open") is held to the records it refers back to.
+A keyed record is found wherever it is in a result, also in a list inside it
+(`{"alerts": [...], "total": 2}`). What is said about a named record is held to that record, to
+records of another kind it points at (the alert's asset), and to results with no key: another
+record's number or value word does not support it, and another record of the same kind never does.
+How a statement is tied to a record:
+
+| The answer says | What it is held to |
+|---|---|
+| "alr_1 is low and alr_2 is high" | each value to the record named just before it |
+| "alr_1 and alr_2 are open" | true of each |
+| "high and low respectively", "high for alr_1 and low for alr_2" | each value to the record in that place |
+| "alr_1 is high, and so is alr_2" (as is, like, same as) | true of both |
+| "Unlike alr_1, alr_2 is low", "more severe than alr_2" | the compared record is not the subject, unless something is then said of it ("than alr_2, which is low") |
+| "alr_1 is not low" | blocked only if alr_1 is low |
+| A following sentence with it, they, both, "the alert", "which"; a bullet under the record; a line naming one of its fields ("Severity: high") | the records named last |
+| "high severity", "the severity of alr_1 is high", where "high" is a value of two fields | the field named beside the word |
+
+A full stop after a shortened word ("sev. high", "approx. 3 hosts") does not end the sentence.
 
 What the records say now. The evidence is one current copy of each keyed record. A second call
 of a tool with the same arguments replaces the first; a later read of a record by the same tool
-replaces it whole, and by another tool replaces the fields that tool returns. What a record said
+replaces it whole, and by another tool replaces the fields that tool returns. How many rows a
+list held when it was read stays evidence. What a record said
 before it was read again supports nothing: no value word, number, identifier, date, amount or
 link. The fallback that states the records uses the same copies, each record once.
 
 Limits, stated plainly. This is narrower than the support bot's check, and "checked" does not mean
 every factual claim is verified. Plain prose with none of the items above is not checked. Without
 a `key`, and for dates, money, identifiers and links, the evidence is every current record of the
-turn, so one of those from one record stated about another passes. Which record a sentence refers
-back to is read from a short list of words (it, its, they, both, the latter); "the other one" or
-"the second alert" is not understood, and such a sentence is checked against everything read. Written-out numbers up to twelve are not checked. Value words are matched as words, so "a high number of
+turn, so one of those from one record stated about another passes. Which record a statement is
+about is read by the rules in the table; wording outside them ("the other one", "the second
+alert", a value given two lines after an unrelated sentence) is not understood, and such a
+sentence is checked against everything read. A tool that returns only part of a record on some
+calls drops the other fields from the evidence: give the partial read its own tool name. Written-out numbers up to twelve are not checked. Value words are matched as words, so "a high number of
 sign-ins" needs a record whose severity or criticality is high. Writing `check_answers=False` in a
 spec turns the check off; use it only for an agent whose answers state no facts.
 
