@@ -44,6 +44,7 @@ from typing import Any
 
 from .agentkit import Agent, AgentSession, Interrupted, Once, Platform, SpecError, writing
 from .crypto import session_tenant
+from .dlp import scan
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _str, _token
 from .ratelimit import RateLimited
 from .security import AuthError, Forbidden, Principal
@@ -309,6 +310,7 @@ class AgentService:
         if not isinstance(text, str):
             raise BadRequest("text must be a string")
         agent = self._agent(agent_name, who)
+        text = scan(text)[0]                           # the journal holds no pasted credential either
         version, session, run = self._open(agent, session_id, who)
         try:
             problem = agent.identity_problem(session, who)
