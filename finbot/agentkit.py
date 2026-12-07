@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import re
 import time
 import uuid
@@ -46,11 +47,10 @@ from typing import Any
 from . import agent_evidence, auditlog
 from .agent_identity import GrantDenied, GrantIssuer
 from .dlp import scan
-from .pii import mask_pii
 from .ports import LLMClient
 from .sandbox import write_key, writing  # noqa: F401 - part of the kit: a write tool reads its key here
 from .security import Principal
-from .security_gateway import SecurityEvents, _check_args
+from .security_gateway import SecurityEvents, _check_args, check_tool_schema
 from .untrusted import SPOTLIGHT_RULE, USER_INPUT_CATEGORIES, ToolResultScreen, clean, leaks_prompt, screen_text
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
@@ -97,9 +97,12 @@ class Caller:
     token_scopes: tuple[str, ...] = () # what the caller's token carried, kept so that another agent
     token_id: str = ""                 # asked on their behalf sees the same person, no wider
 
+    issued_at: float = 0.0
+    expires_at: float = 0.0
+
     def principal(self) -> Principal:
         return Principal(self.subject, self.tenant_id, self.role, scopes=self.token_scopes,
-                         token_id=self.token_id)
+                         token_id=self.token_id, issued_at=self.issued_at, expires_at=self.expires_at)
 
 
 @dataclass(frozen=True)
@@ -169,6 +172,10 @@ class AgentSpec:
             if not SCOPE.match(t.scope):
                 problems.append(f"tool {t.name}: scope {t.scope!r} must be '<resource>:read' or ':write'")
             s = t.input_schema
+            try:
+                check_tool_schema(s)
+            except ValueError as e:
+                problems.append(f"tool {t.name}: {e}")
             if s.get("type") != "object" or s.get("additionalProperties") is not False:
                 problems.append(f"tool {t.name}: input_schema must be an object with additionalProperties false")
             if any(k in s.get("properties", {}) for k in ("tenant_id", "tenant", "subject", "role", "scopes")):
@@ -222,13 +229,15 @@ class AgentSession:
                 "turns": self.turns, "created": self.created, "last_used": self.last_used,
                 "caller": {"tenant_id": c.tenant_id, "subject": c.subject, "role": c.role,
                            "session_id": c.session_id, "scopes": sorted(c.scopes), "via": list(c.via),
-                           "token_scopes": list(c.token_scopes), "token_id": c.token_id}}
+                           "token_scopes": list(c.token_scopes), "token_id": c.token_id,
+                           "issued_at": c.issued_at, "expires_at": c.expires_at}}
 
     @staticmethod
     def load(d: dict) -> AgentSession:
         c = d["caller"]
         caller = Caller(c["tenant_id"], c["subject"], c["role"], c["session_id"], d["agent"],
-                        frozenset(c["scopes"]), tuple(c["via"]), tuple(c["token_scopes"]), c["token_id"])
+                        frozenset(c["scopes"]), tuple(c["via"]), tuple(c["token_scopes"]), c["token_id"],
+                        c.get("issued_at", 0.0), c.get("expires_at", 0.0))
         return AgentSession(caller, d["history"], d["denials"], d["turns"], d["created"], d["last_used"])
 
 
@@ -294,7 +303,8 @@ class Agent:
             raise ValueError("a session needs a named caller: no anonymous or shared identity")
         now = self.clock()
         return AgentSession(Caller(who.tenant_id, who.subject, who.role, f"{who.tenant_id}.{uuid.uuid4()}",
-                                   self.spec.name, scopes, tuple(via), tuple(who.scopes), who.token_id),
+                                   self.spec.name, scopes, tuple(via), tuple(who.scopes), who.token_id,
+                                   who.issued_at, who.expires_at),
                             created=now, last_used=now)
 
     def identity_problem(self, session: AgentSession, who: Principal) -> str | None:
@@ -310,15 +320,19 @@ class Agent:
             return "scopes_narrowed"           # the new token allows less: start a session under it
         if now - session.last_used > self.spec.idle_s or now - session.created > self.spec.lifetime_s:
             return "session_expired"
-        return "revoked" if self._is_revoked(who) else None
+        return self.access_problem(who)
 
-    def _is_revoked(self, who: Principal) -> bool:
+    def access_problem(self, who: Principal) -> str | None:
+        # A zero expiry is reserved for trusted, in-process principals (the HTTP verifier
+        # requires exp). Clock leeway at authentication must not extend an agent's authority.
+        if who.expires_at and (not math.isfinite(who.expires_at) or self.clock() >= who.expires_at):
+            return "token_expired"
         if self.revoked is None:
-            return False
+            return None
         try:
-            return bool(self.revoked(who))
+            return "revoked" if self.revoked(who) else None
         except Exception:  # noqa: BLE001 - cannot tell: treat as revoked (fail closed)
-            return True
+            return "revoked"
 
     def visible_tools(self, caller: Caller) -> list[dict]:
         return [t.schema() for t in self.spec.tools if t.scope in caller.scopes]
@@ -343,7 +357,8 @@ class Agent:
             # What the caller's token carries NOW. A tool that passes the request to another agent
             # speaks for this person as they are in this request, not as they were when the session
             # was opened: a token narrowed since then is narrow there too.
-            session.caller = dataclasses.replace(caller, token_scopes=tuple(who.scopes), token_id=who.token_id)
+            session.caller = dataclasses.replace(caller, token_scopes=tuple(who.scopes), token_id=who.token_id,
+                                                 issued_at=who.issued_at, expires_at=who.expires_at)
             turn = self._ask(session, user_text, who, before_step, once)
             session.last_used = self.clock()
         session.turns += 1
@@ -366,7 +381,7 @@ class Agent:
             return AgentTurn(REFUSED_INPUT, "input", ["empty"])
         if len(user_text) > self.spec.max_input_chars:
             return AgentTurn(REFUSED_INPUT, "input", ["too_long"])
-        text, _ = mask_pii(clean(user_text))
+        text, _ = scan(clean(user_text))
         flagged = screen_text(text, USER_INPUT_CATEGORIES)
         if flagged:
             self._event(caller, "prompt_attack", "medium", "block", flagged)
@@ -415,22 +430,25 @@ class Agent:
         def revoked_now() -> AgentTurn:
             """Access ended during the turn. Nothing read so far is kept or returned: the turn's
             own messages are replaced by the question and a fixed reply."""
-            self._event(caller, "authz", "high", "deny", ["revoked"])
+            reason = self.access_problem(who) or "revoked"
+            self._event(caller, "authz", "high", "deny", [reason])
             del session.history[start:]
             session.history += [{"role": "user", "content": turn.asked},
                                 {"role": "assistant", "content": SIGN_IN_AGAIN}]
-            turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", ["revoked"]
+            turn.answer, turn.blocked_by, turn.reasons = SIGN_IN_AGAIN, "identity", [reason]
             return turn
 
         for _ in range(self.spec.max_steps):
             hold()
+            if self.access_problem(who):
+                return revoked_now()
             turn.steps += 1
             resp = self.llm.create(self.system, session.history, tools)
             blocks = list(_block(resp, "content", []) or [])
             calls = [b for b in blocks if _block(b, "type") == "tool_use"]
             if not calls:
                 answer = "".join(_block(b, "text", "") or "" for b in blocks if _block(b, "type") == "text").strip()
-                if self._is_revoked(who):
+                if self.access_problem(who):
                     # Nothing is released to a caller whose access ended while the answer was
                     # written: not this turn's records, and not what earlier turns left in the session.
                     return revoked_now()
@@ -452,13 +470,13 @@ class Agent:
             results = []
             # Access is checked again for each round of tool calls: a token or user revoked while
             # the model was thinking gets no further call, and a grant never outlives one round.
-            if self._is_revoked(who):
+            if self.access_problem(who):
                 return revoked_now()
             grant = self.grants.mint(caller.subject, caller.tenant_id, caller.session_id, caller.scopes,
                                      actor=self.spec.name, audience=self.spec.audience, exact=True,
-                                     via=caller.via)
-            for n, c in enumerate(calls):
-                if n and self._is_revoked(who):      # revoked by, or during, an earlier call of this round
+                                     via=caller.via, expires_at=who.expires_at or None)
+            for c in calls:
+                if self.access_problem(who):      # revoked by, or during, an earlier call of this round
                     return revoked_now()
                 if len(turn.tools_called) >= self.spec.max_calls:
                     env = {"status": "refused", "source": "platform", "data": None, "note": "tool call limit reached"}
@@ -479,6 +497,8 @@ class Agent:
                     turn.tools_called.append({"name": str(_block(c, "name", ""))[:40], "status": env["status"]})
                 results.append({"type": "tool_result", "tool_use_id": _block(c, "id", ""),
                                 "content": ToolResultScreen.wrap(env, nonce)})
+            if self.access_problem(who):
+                return revoked_now()
             session.history.append({"role": "user", "content": results})
             if session.denials >= self.spec.max_denials:
                 self._event(caller, "session_locked", "high", "block", ["denials"])
@@ -572,6 +592,8 @@ class Agent:
             # answers from an earlier run needs no second approval.
             if tool.writes and (refusal := approve()) is not None:
                 return refusal
+            if problem := self.access_problem(caller.principal()):
+                return deny(problem)
             # A handler that sends the call elsewhere (finbot/tool_runner.py) takes the grant too,
             # so the far side can check it for itself.
             if getattr(tool.handler, "wants_grant", False):

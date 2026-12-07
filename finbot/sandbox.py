@@ -42,7 +42,8 @@ from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAX_REPLY_BYTES = 1_000_000
-HIDDEN = {"token_id", "token_scopes"}        # about the caller's token, not something a tool needs
+# Token metadata is private to the platform, not something a tool needs.
+HIDDEN = {"token_id", "token_scopes", "issued_at", "expires_at"}
 
 
 class SandboxError(RuntimeError):

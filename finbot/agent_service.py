@@ -44,6 +44,7 @@ from typing import Any
 
 from .agentkit import Agent, AgentSession, Interrupted, Once, Platform, SpecError, writing
 from .crypto import session_tenant
+from .dlp import scan
 from .http_api import SECURITY_HEADERS, STATUS, HttpError, _body, _str, _token
 from .ratelimit import RateLimited
 from .security import AuthError, Forbidden, Principal
@@ -303,8 +304,13 @@ class AgentService:
             if problem:                                # role changed, revoked, expired: nothing is journaled
                 agent.ask(session, text, who)          # records the refusal; changes no state
                 raise Forbidden(problem)
+            # Mask before the journal as well as before Agent.ask: stores also serve other
+            # callers and their legacy card-data masking is not a full DLP boundary.
+            text, _ = scan(text)
             done = self.store.begin_turn(session_id, msg_id, run, text)
             if done is not None:
+                if problem := agent.access_problem(who):
+                    raise Forbidden(problem)
                 return done
             turn = agent.ask(session, text, who,
                              before_step=lambda: self.store.claim(session_id, run, self.lease_s),
@@ -313,8 +319,12 @@ class AgentService:
                     "tools": turn.tools_called, "steps": turn.steps}
             if turn.blocked_by == "unavailable":       # not committed: the same msg_id can be sent again
                 return {"answer": turn.answer, **meta, "retry_after_s": 30, "deduplicated": False}
+            if turn.blocked_by != "identity" and (problem := agent.access_problem(who)):
+                raise Forbidden(problem)
             new_version = self.store.commit_turn(session_id, msg_id, run, version, session.dump(),
                                                  turn.answer, meta)       # StaleWrite -> 409
+            if turn.blocked_by != "identity" and (problem := agent.access_problem(who)):
+                raise Forbidden(problem)
             return {"answer": turn.answer, **meta, "version": new_version, "deduplicated": False}
         finally:
             self._release(session_id, run)

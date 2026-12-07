@@ -9,6 +9,20 @@ guarantee is called out under "Upgrade notes".
 
 Release candidate. Verified offline only (scripted model, synthetic data); not deployed.
 
+### Security fixes
+- Mask bearer tokens, private keys, and financial identifiers before agent-service journaling
+  and model input, including direct SDK use.
+- Enforce full JSON Schema tool argument validation, with local-only schema references and
+  fail-closed resolution. Preserve the support bot's existing outer field allow-list.
+- Enforce caller-token expiry throughout agent turns, approval waits, and response delivery;
+  cap delegation grants and preserve identity timestamps through linked agents and handoffs.
+
+### Upgrade notes for agent security
+- Install the added `jsonschema` dependency from `requirements.txt`.
+- Agent session records add optional caller timestamps; older records remain readable and are
+  refreshed from the current authenticated request. Schema violations previously accepted may
+  now be refused. Tokens stop authorizing agent work at expiry, without authentication leeway.
+
 ### Added
 - NAACL demo (synced from the public soovadeep/finbot-demo release 1.0.0, including Apurba's
   merged evaluation and paper revisions): the conversation carries the customer's question

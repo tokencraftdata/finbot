@@ -24,6 +24,7 @@ HS256 with an in-memory key (HmacSigner) is for development, tests and a single 
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 import uuid
@@ -142,12 +143,18 @@ class GrantIssuer:
         return claims
 
     def mint(self, subject: str, tenant_id: str, session_id: str, scopes: Iterable[str], *,
-             actor: str = AGENT, audience: str = AUDIENCE, exact: bool = False, via: Sequence[str] = ()) -> str:
+             actor: str = AGENT, audience: str = AUDIENCE, exact: bool = False, via: Sequence[str] = (),
+             expires_at: float | None = None) -> str:
         """`actor` is the agent the grant is for and `audience` the tool set it opens; the
         defaults are the support bot's. `exact`: the caller (finbot/agentkit.py) has already cut
         the scopes to its own agent's ceiling, so the support bot's ceiling is not applied.
         `via`: the agents this request passed through first, outermost last (RFC 8693 `act`)."""
-        now = int(self.clock())
+        now = self.clock()
+        expiry = now + self.ttl_s
+        if expires_at is not None:
+            if not math.isfinite(expires_at) or expires_at <= now:
+                raise GrantDenied("caller token expired")
+            expiry = min(expiry, expires_at)
         act: dict = {"sub": actor}
         inner = act
         for earlier in via:
@@ -156,7 +163,7 @@ class GrantIssuer:
         granted = frozenset(scopes) if exact else delegate(scopes)
         claims = {"sub": subject or "anonymous", "act": act, "tenant_id": tenant_id, "sid": session_id,
                   "scope": " ".join(sorted(granted)), "aud": audience, "iat": now,
-                  "exp": now + self.ttl_s, "jti": uuid.uuid4().hex}
+                  "exp": expiry, "jti": uuid.uuid4().hex}
         return self._encode(claims)
 
     def verify(self, token: str, *, tool: str, tenant_id: str, session_id: str, needed: str | None = None,
@@ -166,7 +173,9 @@ class GrantIssuer:
         it on the tool); otherwise it is looked up for the support bot's tools. `exact`: the
         scope must be held by name, with no "read:*" wildcard."""
         c = self._decode(token)
-        if c.get("aud") != audience or float(c.get("exp", 0)) < self.clock():
+        expiry = c.get("exp")
+        if (not isinstance(expiry, (int, float)) or isinstance(expiry, bool) or not math.isfinite(expiry)
+                or c.get("aud") != audience or expiry <= self.clock()):
             raise GrantDenied("grant expired or not for these tools")
         if c.get("tenant_id") != tenant_id or c.get("sid") != session_id:
             raise GrantDenied("grant is for another tenant or session")

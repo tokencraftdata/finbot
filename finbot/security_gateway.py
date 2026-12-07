@@ -25,11 +25,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 from . import auditlog
 
@@ -97,39 +101,71 @@ class Decision:
     ticket: str | None = None
 
 
-def _type_ok(kind: str | None, v: Any) -> bool:
-    if kind == "string":
-        return isinstance(v, str)
-    if kind == "integer":
-        return isinstance(v, int) and not isinstance(v, bool)
-    return True
+MAX_INT = 1_000_000
 
 
-MAX_INT = 1_000_000          # no tool takes a larger integer; a schema may set tighter bounds
+def check_tool_schema(schema: dict) -> None:
+    """Validate a tool schema without allowing schema resolution to access the network."""
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as e:
+        raise ValueError("invalid tool JSON Schema") from e
+
+    def references(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key in {"$ref", "$dynamicRef"} and not child.startswith("#"):
+                    raise ValueError("tool schemas may only reference local definitions")
+                references(child)
+        elif isinstance(value, list):
+            for child in value:
+                references(child)
+    references(schema)
 
 
 def _check_args(schema: dict | None, args: dict) -> list[str]:
-    """The arguments a model sent must fit the tool's JSON schema: known keys, required keys,
-    string patterns, enums, integer types. Anything else is refused before the tool runs."""
+    """Enforce the complete schema, including nested and combined constraints.
+
+    Reasons contain paths and codes, never argument values. An empty registry also stops
+    external reference retrieval at runtime, even for tools outside the agent SDK.
+    """
     if schema is None:
         return ["unknown_tool"]
-    props = schema.get("properties", {})
-    reasons = [f"unexpected_argument:{k}" for k in args if k not in props]
-    reasons += [f"missing_argument:{k}" for k in schema.get("required", []) if k not in args]
-    for k, v in args.items():
-        spec = props.get(k, {})
-        kind = spec.get("type")
-        if not _type_ok(kind, v):
-            reasons.append(f"bad_type:{k}")
-        elif isinstance(v, str) and spec.get("pattern") and not re.fullmatch(spec["pattern"].strip("^$"), v):
-            reasons.append(f"bad_pattern:{k}")
-        elif kind == "integer" and not spec.get("minimum", -MAX_INT) <= v <= spec.get("maximum", MAX_INT):
-            reasons.append(f"out_of_range:{k}")
-        elif "enum" in spec and v not in spec["enum"]:
-            reasons.append(f"bad_value:{k}")
-        elif isinstance(v, str) and len(v) > 2000:
-            reasons.append(f"too_long:{k}")
-    return reasons
+    try:
+        check_tool_schema(schema)
+        errors = list(Draft202012Validator(schema, registry=Registry()).iter_errors(args))
+    except (ValueError, Unresolvable, RecursionError):
+        return ["invalid_schema"]
+    # Legacy support-bot schemas omit additionalProperties but have always exposed only
+    # their declared fields. Keep that outer allow-list as well as full schema validation.
+    reasons = [f"unexpected_argument:{key}" for key in args if key not in schema.get("properties", {})]
+    codes = {"type": "bad_type", "pattern": "bad_pattern", "enum": "bad_value", "const": "bad_value",
+             "minimum": "out_of_range", "maximum": "out_of_range", "exclusiveMinimum": "out_of_range",
+             "exclusiveMaximum": "out_of_range", "maxLength": "too_long"}
+    for error in errors:
+        path = ".".join(str(p) for p in error.absolute_path)
+        if error.validator == "required" and isinstance(error.instance, dict):
+            reasons.extend(f"missing_argument:{path + '.' if path else ''}{key}"
+                           for key in error.validator_value if key not in error.instance)
+        elif error.validator == "additionalProperties" and isinstance(error.instance, dict):
+            # The validator already accounts for patternProperties. The precise extra key
+            # is useful for simple schemas; use the object path for patterned schemas.
+            if error.schema.get("patternProperties"):
+                reasons.append(f"unexpected_argument:{path}")
+            else:
+                reasons.extend(f"unexpected_argument:{path + '.' if path else ''}{key}"
+                               for key in error.instance if key not in error.schema.get("properties", {}))
+        else:
+            reasons.append(f"{codes.get(error.validator, 'invalid_argument')}:{path}")
+    # Preserve the gateway's existing size bounds when a top-level tool omits its own.
+    for key, value in args.items():
+        spec = schema.get("properties", {}).get(key, {})
+        if isinstance(value, str) and len(value) > 2000:
+            reasons.append(f"too_long:{key}")
+        if (spec.get("type") == "integer" and isinstance(value, int) and not isinstance(value, bool)
+                and not spec.get("minimum", -MAX_INT) <= value <= spec.get("maximum", MAX_INT)):
+            reasons.append(f"out_of_range:{key}")
+    return list(dict.fromkeys(reasons))
 
 
 # ------------------------------------------------------------------ behaviour

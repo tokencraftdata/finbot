@@ -59,6 +59,18 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Limits | Model calls and tool calls per turn, input size, history size, refused calls per session |
 | Audit | One `agent_turn` record per turn and one `security` event per refusal, in the same hash-chained log as the support bot. No question text, no data |
 
+### Input and tool validation
+
+User messages pass through the full DLP scanner before turn journaling, conversation storage,
+and model calls. This includes bearer tokens and private keys as well as card data. The direct
+agent SDK applies the same scanner; masking output alone would not protect model inputs.
+
+Tool arguments are validated against JSON Schema Draft 2020-12, including nested objects,
+arrays, boolean types, length limits, and combined constraints. Invalid schemas are rejected
+when an agent is registered. References must stay within the schema (`#/$defs/...`); runtime
+resolution has no network access and unresolved references fail closed. The existing outer
+field allow-list and string/integer size limits remain in force.
+
 ## Identity
 
 | Case | Result |
@@ -67,10 +79,16 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | The same person arrives with a different role | Refused (`role_changed`): start a session under the new role |
 | The token now allows less than the session was opened with | Refused (`scopes_narrowed`) |
 | The token or the user was revoked | Refused at the start of the turn, before every tool call (also between two calls the model asked for together) and before any answer is returned, including one drawn from earlier turns of the session. A turn stopped this way keeps nothing it read. A linked agent runs the same checks. What cannot be undone is a tool call already running when access ended |
+| The caller token expires during a turn | No further model or tool call is started, and generated answers are withheld. Expiry is checked again after approval and before returning a service response. Delegated grants never outlive the caller token; linked agents and handoffs retain its timestamps. Already-running external changes cannot be undone |
 | The revocation store cannot be reached | Refused: an unanswered check is treated as revoked |
 | The session was idle for 30 minutes, or is 8 hours old | Refused (`session_expired`) |
 | No subject, or no tenant | No session is created |
 | A role the agent does not list | The session has no scopes and every turn answers "no access" |
+
+An HTTP caller must present a token with an expiry. Trusted in-process `Principal` instances
+may keep the existing `expires_at=0` default. Stored sessions from older versions remain
+readable; each new request supplies the current verified token's timestamps. A refreshed token
+can continue an otherwise valid session. Token timestamps are not passed to sandboxed tools.
 
 ## One agent handing a request to another
 
