@@ -234,6 +234,11 @@ class AgentService:
             try:
                 with writing(place):
                     env = run()
+            except Interrupted:
+                # Stopped before the tool was called (the session was taken while an approval
+                # was waited for). This run may no longer write the journal; the run that took
+                # over already holds the action as unknown and asks the system of record.
+                raise
             except Exception:
                 note("write_outcome_unknown", "high", tool, "tool_raised")
                 record(place, tool, "unknown")

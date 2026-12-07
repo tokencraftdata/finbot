@@ -114,12 +114,14 @@ class SessionStore:
                     store._lock.release()
         return Tx()
 
-    def _row(self, db, session_id):
+    def _row(self, db, session_id, held_by: str | None = None):
+        """The session's row. An expired session is gone, except to the run that holds it
+        (`held_by`): a turn that began in time may record its write and commit."""
         r = db.execute("SELECT tenant_id, version, owner, lease_until, state, expires, hard_expires FROM sessions "
                        "WHERE session_id=?", (session_id,)).fetchone()
         if r is None:
             raise KeyError(session_id)
-        if min(r[5], r[6]) <= self.clock():
+        if min(r[5], r[6]) <= self.clock() and (held_by is None or r[2] != held_by):
             raise SessionExpired(session_id)
         return r[:6]
 
@@ -164,7 +166,7 @@ class SessionStore:
         anyone else has owned the session since (they are the owner now, or they released it),
         or the session has been committed past `version`, this execution is not let back in."""
         with self._tx() as db:
-            _t, now_version, owner, _l, _s, _e = self._row(db, session_id)
+            _t, now_version, owner, _l, _s, _e = self._row(db, session_id, worker)
             if owner != worker or now_version != version:
                 raise StaleWrite(f"lease lost (owner={owner}, version={now_version})")
             db.execute("UPDATE sessions SET lease_until=? WHERE session_id=?", (self.clock() + lease_s, session_id))
@@ -208,13 +210,15 @@ class SessionStore:
 
     def commit_turn(self, session_id: str, msg_id: str, worker: str, expected_version: int,
                     state: dict, answer: str, meta: dict) -> int:
-        """Atomically persist the new state and mark the turn committed."""
+        """Atomically persist the new state and mark the turn committed. The run must still be
+        the session's owner at the version it started from. A lease that only ran out, with no
+        other run on the session since, does not stop it: a takeover changes the owner."""
         now = self.clock()
         with self._tx() as db:
-            _t, version, owner, lease_until, _s, _e = self._row(db, session_id)
+            _t, version, owner, _l, _s, _e = self._row(db, session_id, worker)
             if version != expected_version:
                 raise StaleWrite(f"version {version} != expected {expected_version}")
-            if owner != worker or not lease_until or lease_until < now:
+            if owner != worker:
                 raise StaleWrite(f"lease lost (owner={owner})")
             db.execute("UPDATE sessions SET state=?, version=?, updated=?, expires=MIN(?, hard_expires) "
                        "WHERE session_id=?",
@@ -291,7 +295,7 @@ class SessionStore:
         """Inside a transaction: `owner` must hold the session's lease right now. `live=False`:
         the lease may have run out, as long as nobody else has had the session since (a run
         that is only late may still say how its own write ended)."""
-        _t, _v, holder, lease_until, _s, _e = self._row(db, session_id)
+        _t, _v, holder, lease_until, _s, _e = self._row(db, session_id, owner)
         if holder != owner or not lease_until or (live and lease_until < now):
             raise StaleWrite(f"lease lost (owner={holder})")
 
@@ -348,8 +352,14 @@ class SessionStore:
                  "status": s} for o, k, p, s in rows]
 
     def unknown_actions(self, session_id: str) -> list[dict]:
+        """Actions whose outcome nobody knows: marked "unknown", or still "pending" with no run
+        holding the session (the run that began it stopped without saying how it ended)."""
+        held = self.db.execute("SELECT 1 FROM sessions WHERE session_id=? AND owner IS NOT NULL AND lease_until>=?",
+                               (session_id, self.clock())).fetchone()
+        running = held is not None
         rows = self.db.execute("SELECT op_id, kind, params, msg_id FROM actions "
-                               "WHERE session_id=? AND status='unknown'", (session_id,)).fetchall()
+                               "WHERE session_id=? AND status IN (?, ?)",
+                               (session_id, "unknown", "unknown" if running else "pending")).fetchall()
         return [{"op_id": o, "kind": k, "params": json.loads(p), "msg_id": m} for o, k, p, m in rows]
 
     def reconcile(self, session_id: str, check: Callable[[dict], dict | None]) -> list[dict]:

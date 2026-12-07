@@ -247,8 +247,17 @@ class ToolPod(unittest.TestCase):
             self.assertEqual(self.post(self.WHO, self.grant(), runner=runner),
                              (200, {"status": "error", "source": "lookup", "data": None}))
 
-    def test_a_pod_that_refuses_or_cannot_be_reached_is_a_plain_tool_error(self):
-        for send in (lambda b, g: (403, b"{}"), lambda b, g: (200, b"<html>"), lambda b, g: (200, b"[]"),
+    def test_a_pod_that_did_not_run_the_call_is_a_refusal(self):
+        for reply in ((403, b"{}"), (401, b"{}"), (503, b'{"error": "busy"}')):
+            model = Script(calls(("lookup", {"indicator": "x"})), text("I could not look that up."))
+            p = Platform(grants=self.platform_grants)
+            agent = p.register(spec(remote("http://finbot-tool:8080/v1/tools/lookup", send=lambda b, g, r=reply: r)),
+                               model)
+            turn = agent.ask(agent.new_session(ANA), "have we seen x?", ANA)
+            self.assertEqual(turn.tools_called, [{"name": "lookup", "status": "refused"}])
+
+    def test_a_pod_that_fails_or_cannot_be_reached_is_a_plain_tool_error(self):
+        for send in (lambda b, g: (500, b"{}"), lambda b, g: (200, b"<html>"), lambda b, g: (200, b"[]"),
                      lambda b, g: (_ for _ in ()).throw(ConnectionRefusedError())):
             model = Script(calls(("lookup", {"indicator": "x"})), text("I could not look that up."))
             p = Platform(grants=self.platform_grants)

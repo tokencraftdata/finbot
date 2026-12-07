@@ -14,7 +14,7 @@ Single-table design (table key: pk, sk; TTL attribute: expires):
 Guarantees map to DynamoDB primitives:
     claim          conditional Put: owner absent | owner = me | lease_until < now
     commit_turn    TransactWriteItems: META Put conditioned on version = expected AND
-                   owner = me AND lease_until >= now, plus the turn Put. Both or neither.
+                   owner = me, plus the turn Put. Both or neither.
     begin_turn     conditional Put (attribute_not_exists) so two workers cannot both start it
     publish_health conditional Put on updated <= new (last writer by time wins)
     TTL            `expires` epoch seconds; DynamoDB deletes idle sessions in the background,
@@ -321,13 +321,15 @@ class DynamoSessionStore:
     def close(self) -> None:
         pass
 
-    def _meta(self, session_id: str) -> dict:
+    def _meta(self, session_id: str, held_by: str | None = None) -> dict:
+        """The session's item. An expired session is gone, except to the run that holds it."""
         m = self.t.get(f"S#{session_id}", "META")
         if m is None:
             raise KeyError(session_id)
         # Legacy sessions had independently expiring journal items and cannot safely dedupe.
         # Require a fresh session on upgrade rather than silently rerunning an old message.
-        if min(m["expires"], m.get("hard_expires", 0)) <= self.clock():
+        gone = min(m["expires"], m.get("hard_expires", 0)) <= self.clock()
+        if gone and (held_by is None or m.get("owner") != held_by):
             raise SessionExpired(session_id)
         return m
 
@@ -375,7 +377,7 @@ class DynamoSessionStore:
         return m["version"]
 
     def renew(self, session_id, worker, lease_s, version):
-        m = self._meta(session_id)
+        m = self._meta(session_id, worker)
         if m.get("owner") != worker or m["version"] != version:
             raise StaleWrite(f"lease lost (owner={m.get('owner')}, version={m['version']})")
         try:
@@ -430,10 +432,10 @@ class DynamoSessionStore:
 
     def commit_turn(self, session_id, msg_id, worker, expected_version, state, answer, meta):
         now = self.clock()
-        m = self._meta(session_id)
+        m = self._meta(session_id, worker)
         if m["version"] != expected_version:
             raise StaleWrite(f"version {m['version']} != expected {expected_version}")
-        if m.get("owner") != worker or not m.get("lease_until") or m["lease_until"] < now:
+        if m.get("owner") != worker:         # a lease that only ran out is still ours (see SessionStore)
             raise StaleWrite(f"lease lost (owner={m.get('owner')})")
         turn = self.t.get(f"S#{session_id}", f"T#{msg_id}")
         if turn is None:
@@ -450,9 +452,8 @@ class DynamoSessionStore:
                     "expires": m["hard_expires"]}
         try:
             self.t.transact_put([
-                (new_meta, ("#v = :v AND #o = :me AND #l >= :now",
-                            {"#v": "version", "#o": "owner", "#l": "lease_until"},
-                            {":v": expected_version, ":me": worker, ":now": now})),
+                (new_meta, ("#v = :v AND #o = :me", {"#v": "version", "#o": "owner"},
+                            {":v": expected_version, ":me": worker})),
                 (new_turn, ("#s = :started", {"#s": "status"}, {":started": "started"})),
             ])
         except ConditionFailed:
@@ -531,7 +532,7 @@ class DynamoSessionStore:
     def _held(self, session_id: str, owner: str, now: float, live: bool = True) -> tuple[dict, Cond]:
         """The session's META item written back unchanged, on the condition that `owner` still
         holds the lease: put in a transaction, it fences the other writes in it."""
-        m = self._meta(session_id)
+        m = self._meta(session_id, owner)
         if m.get("owner") != owner or (live and (m.get("lease_until") or 0) < now):
             raise StaleWrite(f"lease lost (owner={m.get('owner')})")
         if not live:                 # still the owner, lease live or not (see SessionStore._fence)
@@ -602,8 +603,11 @@ class DynamoSessionStore:
                 for a in self.t.query(f"S#{session_id}", "A#") if a["msg_id"] == msg_id]
 
     def unknown_actions(self, session_id):
+        m = self.t.get(f"S#{session_id}", "META") or {}
+        running = bool(m.get("owner") and (m.get("lease_until") or 0) >= self.clock())
+        open_ = ("unknown",) if running else ("unknown", "pending")      # see SessionStore.unknown_actions
         return [{"op_id": a["op_id"], "kind": a["kind"], "params": json.loads(a["params"]), "msg_id": a["msg_id"]}
-                for a in self.t.query(f"S#{session_id}", "A#") if a["status"] == "unknown"]
+                for a in self.t.query(f"S#{session_id}", "A#") if a["status"] in open_]
 
     def reconcile(self, session_id, check):
         out = []
