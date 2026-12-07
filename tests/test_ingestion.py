@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace as NS
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -14,13 +15,17 @@ from finbot.ingestion import (  # noqa: E402
     ClaudeContextualizer,
     HashingEmbedder,
     HeadingChunker,
+    Holds,
     IngestionPipeline,
     LocalSource,
     LocalVectorStore,
+    MemoryHolds,
     VectorKnowledge,
     source_from,
 )
 from finbot.ingestion.sources import text_to_html  # noqa: E402
+from finbot.ingestion.vectorstores import DeleteFailed, OpenSearchVectorStore  # noqa: E402
+from finbot.store import SessionStore  # noqa: E402
 
 DATA = os.path.join(os.path.dirname(__file__), "..", "data", "kb_pages.json")
 
@@ -277,6 +282,144 @@ class AccessChanges(Stored):
             self.assertEqual(kb.search("velocity threshold", groups=["support"], tenant="m_100"), [])
             again = CachedKnowledge(VectorKnowledge(LocalVectorStore(path), self.emb), cache)      # restart
             self.assertEqual(again.search("velocity threshold", groups=["support"], tenant="m_100"), [])
+
+
+class Withheld(Stored):
+    """Access is taken away, and the index will not let go of the old chunks. With holds the
+    page is kept out of every search until the removal is confirmed."""
+    BODY = "<p>Velocity threshold is 12 payments an hour.</p>"
+
+    def setUp(self):
+        super().setUp()
+        self.holds = MemoryHolds()
+        self.cache = MemoryCache()
+        self.kb = CachedKnowledge(VectorKnowledge(self.store, self.emb, holds=self.holds), self.cache)
+        self.delete = self.store.delete_ids
+
+    def ingest(self, owner, docs, **kw):
+        return IngestionPipeline(ListSource(docs), HeadingChunker(), self.emb, self.store, tenant_id=owner,
+                                 holds=self.holds).run(**kw)
+
+    def taken_away(self, broken):
+        """`support` could read the page; the source now says only `admins`; the delete is `broken`."""
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        self.assertTrue(self.texts("velocity threshold", "m_100"))               # read once: a cache is warm
+        self.store.delete_ids = broken
+        return self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["admins"])])
+
+    def refuses(self, ids):
+        raise DeleteFailed("1 of 1 deletes did not happen (status 403)")
+
+    def test_a_refused_delete_leaves_the_page_withheld_not_readable(self):
+        rep = self.taken_away(self.refuses)
+        self.assertEqual((rep.withheld, rep.still_readable, rep.failed[0][0]), (["risk"], [], "risk"))
+        self.assertTrue(self.store.records)                                      # the old chunks are still there
+        for groups in (["support"], ["admins"]):
+            self.assertEqual(self.texts("velocity threshold", "m_100", groups), [])   # and nobody finds them
+
+    def test_a_delete_that_only_half_happens_is_a_failure_too(self):
+        def half(ids):
+            self.delete(ids[:0])
+            raise DeleteFailed("1 of 2 deletes did not happen (status 429)")
+        rep = self.taken_away(half)
+        self.assertEqual((rep.withheld, self.texts("velocity threshold", "m_100")), (["risk"], []))
+
+    def test_the_next_run_finishes_the_removal_and_the_new_readers_get_the_page(self):
+        self.taken_away(self.refuses)
+        self.store.delete_ids = self.delete
+        rep = self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["admins"])])
+        self.assertEqual((rep.withheld, rep.still_readable, self.holds.held("m_100")), ([], [], {}))
+        self.assertEqual(self.texts("velocity threshold", "m_100"), [])
+        self.assertTrue(self.texts("velocity threshold", "m_100", ["admins"]))
+
+    def test_a_delete_that_searches_have_not_caught_up_with_keeps_the_page_withheld(self):
+        stale = {"left": True}                     # the store deleted; its searches still return the chunks
+        self.store.lingering = lambda ids, acl: stale["left"]
+        self.store.delete_ids = lambda ids: None
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        rep = self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["admins"])])
+        self.assertEqual((rep.withheld, rep.failed), (["risk"], []))
+        self.assertEqual(self.texts("velocity threshold", "m_100", ["admins"]), [])   # even its new readers wait
+        stale["left"] = False
+        rep = self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["admins"])])
+        self.assertEqual((rep.withheld, self.holds.held("m_100")), ([], {}))
+        self.assertTrue(self.texts("velocity threshold", "m_100", ["admins"]))
+
+    def test_a_page_removed_from_the_source_is_withheld_when_its_chunks_will_not_go(self):
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        self.store.delete_ids = self.refuses
+        rep = self.ingest("m_100", [], full_sync=True)
+        self.assertEqual((rep.withheld, rep.deleted_docs, rep.failed[0][0]), (["risk"], 0, "risk"))
+        self.assertEqual(self.texts("velocity threshold", "m_100"), [])
+
+    def test_a_shared_page_on_hold_is_withheld_from_every_tenant_and_other_pages_are_not(self):
+        self.ingest("*", [owned("*", "fees", 1, "<p>Card fees are 2 percent.</p>", ["*"]),
+                          owned("*", "hours", 1, "<p>Support hours are 9 to 5.</p>", ["*"])])
+        self.holds.place("*", "fees", ["x"], "a")
+        self.assertEqual(self.texts("card fees percent", "m_100"), [])
+        self.assertTrue(self.texts("support hours", "m_200"))
+
+    def test_when_the_list_of_withheld_pages_cannot_be_read_nothing_is_found(self):
+        self.ingest("m_100", [owned("m_100", "risk", 1, self.BODY, ["support"])])
+        self.holds.held = lambda tenant: (_ for _ in ()).throw(TimeoutError("store down"))
+        with self.assertLogs("finbot.knowledge", "ERROR"):
+            self.assertEqual(self.texts("velocity threshold", "m_100"), [])
+
+    def test_if_the_hold_cannot_be_placed_the_report_says_the_page_is_still_readable(self):
+        self.holds.place = lambda *a: (_ for _ in ()).throw(TimeoutError("store down"))
+        with self.assertLogs("finbot.ingest", "ERROR"):
+            rep = self.taken_away(self.refuses)
+        self.assertEqual((rep.withheld, rep.still_readable), ([], ["risk"]))
+
+    def test_holds_in_the_shared_store_are_seen_by_another_process(self):
+        store = SessionStore()
+        self.addCleanup(store.close)
+        job, pod = Holds(store), Holds(store)       # the ingestion job and an API pod
+        job.place("m_100", "risk", ["a", "b"], "acl-1")
+        job.place("m_100", "fees", ["c"], None)
+        self.assertEqual(pod.held("m_100"), {"risk": {"ids": ["a", "b"], "acl": "acl-1"},
+                                             "fees": {"ids": ["c"], "acl": None}})
+        job.lift("m_100", "risk")
+        self.assertEqual((sorted(pod.held("m_100")), pod.held("m_200")), (["fees"], {}))
+
+
+class OpenSearchDeletes(unittest.TestCase):
+    """A bulk request answers 200 whatever happened to each delete in it."""
+
+    def store(self, problems=(), found=0):
+        s = object.__new__(OpenSearchVectorStore)
+        s.index, self.searches = "kb", []
+        s.os = NS(search=lambda index, body: (self.searches.append(body), {"hits": {"total": {"value": found}}})[1])
+        bulk = mock.Mock(return_value=(0, list(problems)))
+        fake = NS(helpers=NS(bulk=bulk))
+        patch = mock.patch.dict(sys.modules, {"opensearchpy": fake})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return s, bulk
+
+    @staticmethod
+    def said(status, doc_id="a"):
+        return {"delete": {"_id": doc_id, "status": status, "error": {"type": "x"}}}
+
+    def test_refused_throttled_or_failed_deletes_are_raised(self):
+        for problems in ([self.said(403)], [self.said(429), self.said(404, "b")], [self.said(500)], [{"delete": {}}]):
+            with self.subTest(problems=problems):
+                s, _ = self.store(problems)
+                with self.assertRaises(DeleteFailed):
+                    s.delete_ids(["a", "b"])
+
+    def test_every_delete_done_or_already_gone_is_success(self):
+        for problems in ([], [self.said(404), self.said(404, "b")]):
+            s, bulk = self.store(problems)
+            s.delete_ids(["a", "b"])
+            self.assertFalse(bulk.call_args.kwargs["raise_on_error"])       # results are read, not thrown away
+
+    def test_a_search_says_whether_deleted_chunks_can_still_be_found(self):
+        s, _ = self.store(found=2)
+        self.assertTrue(s.lingering(["a", "b"], "acl-1"))
+        self.assertEqual(self.searches[0]["query"], {"bool": {"filter": [
+            {"ids": {"values": ["a", "b"]}}, {"term": {"acl": "acl-1"}}]}})
+        self.assertFalse(self.store(found=0)[0].lingering(["a"], "acl-1"))
 
 
 class Adapters(unittest.TestCase):

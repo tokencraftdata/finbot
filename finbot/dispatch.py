@@ -19,12 +19,14 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
+from .security import LEEWAY_S, AuthError
+
 
 class InlineDispatcher:
     mode = "inline"
 
-    def __init__(self, worker, revocations=None):
-        self.worker, self.revocations = worker, revocations
+    def __init__(self, worker, revocations=None, clock: Callable[[], float] = time.time):
+        self.worker, self.revocations, self.clock = worker, revocations, clock
 
     def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
             principal: dict | None = None) -> dict:
@@ -35,14 +37,23 @@ class InlineDispatcher:
                                   allowed=self._allowed(tenant_id, principal))
 
     def _allowed(self, tenant_id: str, principal: dict | None) -> Callable[[], str] | None:
-        """As a queue worker does (queue.py): a token or user revoked while the turn runs stops it."""
-        if self.revocations is None or principal is None:
+        """As a queue worker does (queue.py): a token that is revoked or runs out while the
+        turn runs stops it. The token is good for as long as the API would still accept it
+        (its `exp` plus the clock leeway), and the turn for no longer."""
+        if principal is None:
             return None
         claims = {"jti": principal.get("jti"), "sub": principal.get("subject"), "tenant_id": tenant_id,
                   "iat": principal.get("iat")}
+        exp = principal.get("exp")
+        until = exp + LEEWAY_S if isinstance(exp, (int, float)) and not isinstance(exp, bool) and exp else None
+        if self.revocations is None and until is None:
+            return None
 
         def allowed() -> str:
-            from .security import AuthError
+            if until is not None and self.clock() > until:
+                return "authorization_expired"
+            if self.revocations is None:
+                return ""
             try:
                 self.revocations.check(claims, fresh=True)
             except AuthError:
@@ -60,7 +71,8 @@ class QueueDispatcher:
         self.queue, self.store, self.wait_s, self.poll_s = queue, store, wait_s, poll_s
         self.sleep, self.clock = sleep, clock
         # A queued request may run for this long after it was accepted, and never past the
-        # caller's token. Later than that the worker answers "sign in again" (queue.py).
+        # caller's token (its `exp` plus the clock leeway). Later than that, before it starts or
+        # while it runs, the worker answers "sign in again" (queue.py).
         self.run_within_s, self.wall = run_within_s, wall
 
     def run(self, tenant_id: str, session_id: str, msg_id: str, text: str,
@@ -72,8 +84,8 @@ class QueueDispatcher:
         if principal is not None:      # the caller's verified access; the worker never takes more than this
             body["principal"] = principal
             run_by = self.wall() + self.run_within_s
-            exp = principal.get("exp") or 0
-            body["run_by"] = min(run_by, exp) if exp else run_by
+            exp = principal.get("exp") or 0        # good for as long as the API would accept it
+            body["run_by"] = min(run_by, exp + LEEWAY_S) if exp else run_by
         self.queue.send(body)
         end = self.clock() + self.wait_s
         while self.clock() < end:

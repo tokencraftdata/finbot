@@ -13,7 +13,7 @@ files have not been applied to a live cluster; replace every `ACCOUNT_ID`,
 | `worker.yaml` | queue workers (`python -m finbot.worker_main`), PDB, KEDA scaling on SQS depth |
 | `api.yaml` | the trust boundary: `finbot/http_api.py` under gunicorn |
 | `targetgroupbinding.yaml` | registers API pods with the ALB target group from `infra/cdk` (WAF and TLS are there) |
-| `ingest-cronjob.yaml` | nightly incremental ingestion into the vector index |
+| `ingest-cronjob.yaml` | nightly incremental ingestion into the vector index. Run with `--holds store`: the job's role then needs `GetItem` and `PutItem` on the session table's `C#kb_holds:*` items, which `infra/cdk` does not define for it yet |
 | `networkpolicy.yaml` | default deny; workers take no inbound traffic; egress only to DNS and AWS endpoints (tool pods get none) |
 | `tool-runner.yaml` | a pod for tools the agents should not trust (`finbot/tool_runner.py`): no IAM role, no token, no egress; reachable only from workers and the API; one tenant set per Deployment (`FINBOT_TOOL_TENANTS`), and each call's files are removed when it ends |
 | `securitygrouppolicy.yaml` | each pod gets its infra/cdk security group: outbound HTTPS to VPC endpoints only (the subnets have no internet route) |

@@ -20,28 +20,48 @@ chunk_id, title, section, text, source_url, version, updated, score.
 """
 from __future__ import annotations
 
+import logging
 import time
 
 from ..knowledge import PUBLIC, SHARED, content_terms
 
+log = logging.getLogger("finbot.knowledge")
+
 
 class VectorKnowledge:
     def __init__(self, store, embedder, min_score: float = 0.3, min_coverage: float = 0.5,
-                 lexical_weight: float = 0.5, candidates: int = 25):
-        self.store, self.embedder = store, embedder
+                 lexical_weight: float = 0.5, candidates: int = 25, holds=None):
+        """`holds` (holds.Holds): pages whose old access is still being removed from the index.
+        They are left out of every result, whatever the index returns."""
+        self.store, self.embedder, self.holds = store, embedder, holds
         self.min_score, self.min_coverage = min_score, min_coverage
         self.lexical_weight, self.candidates = lexical_weight, candidates
 
     @property
     def generation(self):
-        """The store's, where it has one. None means "do not cache searches" (cache.py)."""
-        return getattr(self.store, "generation", None)
+        """The store's, where it has one. None means "do not cache searches" (cache.py), which
+        is also the answer where pages can be withheld: a hold must act on the next search."""
+        return None if self.holds is not None else getattr(self.store, "generation", None)
+
+    def _withheld(self, tenant: str) -> set[str]:
+        """Pages not to be found now, of this tenant and of the shared owner."""
+        if self.holds is None:
+            return set()
+        return {doc for owner in {tenant, SHARED} if owner for doc in self.holds.held(owner)}
 
     def search(self, query: str, k: int = 4, groups: list[str] | None = None, tenant: str = "") -> list[dict]:
         q_terms = content_terms(query)
+        try:
+            withheld = self._withheld(tenant)
+        except Exception as e:  # noqa: BLE001 - not knowing what is withheld is not "nothing is"
+            log.error("help-page search answered nothing: the list of withheld pages could not be read (%s)",
+                      type(e).__name__)
+            return []
         ranked = []
         for score, r in self.store.query(self.embedder.embed_query(query), max(k, self.candidates), groups or [],
                                          tenant):
+            if r.get("doc_id") in withheld:
+                continue
             if r.get("embed_model") and r["embed_model"] != self.embedder.name:
                 raise RuntimeError(f"index built with {r['embed_model']}, querying with {self.embedder.name}")
             words = content_terms(f"{r['section']} {r['text']}")

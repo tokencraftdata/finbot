@@ -34,12 +34,20 @@ from ..knowledge import PUBLIC, SHARED, acl_of, visible
 class VectorStore(Protocol):
     def upsert(self, records: list[dict]) -> None: ...
 
+    # Every id is gone when this returns, or it raises: a delete that half happened is a failure.
     def delete_ids(self, ids: list[str]) -> None: ...
+
+    # Optional, for a store whose deletes show in searches later:
+    #   lingering(ids, acl) -> bool    can a search still find any of `ids` carrying `acl`
 
     # doc_id -> {"version": v, "acl": a, "ids": [...]}, for the documents `tenant` owns
     def doc_index(self, tenant: str) -> dict[str, dict]: ...
 
     def query(self, vector: list[float], k: int, groups: list[str], tenant: str) -> list[tuple[float, dict]]: ...
+
+
+class DeleteFailed(RuntimeError):
+    """Some chunks that were to be removed are still in the index."""
 
 
 def _owners(tenant: str) -> list[str]:
@@ -141,9 +149,24 @@ class OpenSearchVectorStore:
         helpers.bulk(self.os, ({"_index": self.index, "_id": r["id"], "_source": r} for r in records))
 
     def delete_ids(self, ids):
+        """Raises DeleteFailed unless every id is gone. A bulk request answers 200 even when
+        single deletes were refused (403), throttled (429) or failed, so each result is read;
+        an id that was not there (404) is gone already."""
         from opensearchpy import helpers
-        helpers.bulk(self.os, ({"_op_type": "delete", "_index": self.index, "_id": i} for i in ids),
-                     raise_on_error=False)
+        _done, problems = helpers.bulk(self.os, ({"_op_type": "delete", "_index": self.index, "_id": i} for i in ids),
+                                       raise_on_error=False, raise_on_exception=False)
+        failed = sorted({str((p.get("delete") or {}).get("status", "error")) for p in problems or []
+                         if (p.get("delete") or {}).get("status") != 404})
+        if failed:
+            raise DeleteFailed(f"{len(problems)} of {len(ids)} deletes did not happen (status {', '.join(failed)})")
+
+    def lingering(self, ids, acl) -> bool:
+        """Whether a search can still find any of `ids` carrying `acl`. A delete shows in
+        searches only after the index refreshes, so "deleted" is not yet "not found"."""
+        body = {"size": 0, "track_total_hits": True, "query": {"bool": {"filter": [
+            {"ids": {"values": list(ids)}}, {"term": {"acl": acl}}]}}}
+        total = self.os.search(index=self.index, body=body)["hits"]["total"]
+        return bool(total["value"] if isinstance(total, dict) else total)
 
     def doc_index(self, tenant):
         rows = []

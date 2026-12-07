@@ -19,6 +19,19 @@ Environment (besides the usual FINBOT_* settings):
   FINBOT_QUEUE_URL, FINBOT_DLQ_URL   SQS queue and dead-letter queue (both .fifo)
   FINBOT_VISIBILITY_S                default 150
   FINBOT_HEARTBEAT_FILE              default /tmp/finbot-heartbeat
+  FINBOT_DIRECTORY                   "package.module:factory". The factory takes no arguments
+                                     and returns current_access(tenant_id, subject) -> the
+                                     person's {"role", "groups", "scopes"} now, or None if the
+                                     account is disabled or gone. Asked before a turn and
+                                     while it runs (queue.py)
+  FINBOT_REQUIRE_DIRECTORY=1         do not start without FINBOT_DIRECTORY
+
+Access that changes after a token was issued reaches a worker in two ways. With a directory
+connected, a group or role taken away, or an account disabled, is seen at the next check of the
+running turn. Without one, those events have no effect here until the token ends (at most 24
+hours): whatever handles them must also revoke the person (`POST /v1/admin/revoke` with
+`subject`), which workers do see at once. That second way is the only one in force when
+FINBOT_DIRECTORY is not set, and the worker says so when it starts.
 """
 from __future__ import annotations
 
@@ -80,7 +93,35 @@ def check_timeouts(visibility_s: float, turn_deadline_s: float, margin_s: float 
                          f"{margin_s:g} = {turn_deadline_s + margin_s:g}")
 
 
-def main() -> None:  # pragma: no cover - wiring only; Runner is tested
+def directory_from(spec: str) -> Callable[[str, str], dict | None] | None:
+    """The directory lookup named by FINBOT_DIRECTORY, or None when it is not set."""
+    if not spec:
+        return None
+    module, _, name = spec.partition(":")
+    if not module or not name or not all(p.isidentifier() for p in [*module.split("."), name]):
+        raise ValueError("FINBOT_DIRECTORY must be 'package.module:factory'")
+    import importlib
+    lookup = getattr(importlib.import_module(module), name)()
+    if not callable(lookup):
+        raise ValueError("FINBOT_DIRECTORY's factory must return current_access(tenant_id, subject)")
+    return lookup
+
+
+def consumer_factory(worker: Any, revocations: Any, max_receives: int,
+                     env: dict[str, str] | None = None) -> Callable[[Any], QueueConsumer]:
+    """How this process builds its consumer: every check a queued request gets is wired here."""
+    e = os.environ if env is None else env
+    directory = directory_from(e.get("FINBOT_DIRECTORY", ""))
+    if directory is None:
+        if e.get("FINBOT_REQUIRE_DIRECTORY") == "1":
+            raise ValueError("FINBOT_REQUIRE_DIRECTORY=1 needs FINBOT_DIRECTORY")
+        log.warning("no directory connected (FINBOT_DIRECTORY): a group removed or an account disabled "
+                    "takes effect only when the person is revoked or their token ends")
+    return lambda source: QueueConsumer(source, worker, max_receives, require_principal=True,
+                                        revocations=revocations, current_access=directory)
+
+
+def main() -> None:  # pragma: no cover - wiring only; Runner and consumer_factory are tested
     from .config import Settings
     from .container import Container
     from .queue import SqsQueue
@@ -93,8 +134,7 @@ def main() -> None:  # pragma: no cover - wiring only; Runner is tested
         raise SystemExit("FINBOT_QUEUE_URL and FINBOT_DLQ_URL are required")
     c = Container(s, audit_path=os.environ.get("FINBOT_AUDIT"))
     source = SqsQueue(s.queue_url, os.environ["FINBOT_DLQ_URL"], s.aws_region, int(visibility))
-    runner = Runner(lambda q: QueueConsumer(q, c.worker, s.max_receives, require_principal=True,
-                                           revocations=c.revocations), source,
+    runner = Runner(consumer_factory(c.worker, c.revocations, s.max_receives), source,
                     os.environ.get("FINBOT_HEARTBEAT_FILE", HEARTBEAT))
     signal.signal(signal.SIGTERM, runner.stop)
     signal.signal(signal.SIGINT, runner.stop)

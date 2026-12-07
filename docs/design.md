@@ -423,7 +423,8 @@ An unknown session and someone else's session both return 403, so session ids ca
 Queue consumers check the tenant again, so a forged queue message cannot cross tenants. They
 also check the caller's access again: a request whose token or user was revoked while it
 waited, or that waited past its `run_by` limit, is answered with a fixed reply and not run.
-The revocation check is repeated before each model call, each tool call and the commit.
+The revocation check and the `run_by` limit are repeated before each model call, each tool call
+and the commit, so a turn stops when its token ends, not only when it is revoked.
 
 **Workloads.** No static AWS keys anywhere: each Kubernetes service account maps to its own
 IAM role (IRSA or EKS Pod Identity), and the cluster holds no secrets (tokens are checked with
