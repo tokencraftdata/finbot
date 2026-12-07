@@ -331,9 +331,9 @@ class Agent:
         `before_step` runs before each model call; whatever it raises ends the turn and is raised
         here with the turn undone. A service uses it to keep its hold on a stored session.
         It also runs right before a write tool call.
-        `once(tool, n, args, run)` wraps every write tool call, the n-th the model asked for in
-        this turn: it calls `run()` or answers from an earlier run of the same request, so a
-        request that is run again cannot repeat a change."""
+        `once(tool, n, args, run)` wraps every write tool call (`n`: the n-th the model asked for
+        in this turn, which a rerun may ask in another order): it calls `run()` or answers from an
+        earlier run of the same request, so a request that is run again cannot repeat a change."""
         t0, caller = self.clock(), session.caller
         problem = self.identity_problem(session, who)
         if problem:
