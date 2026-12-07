@@ -34,12 +34,9 @@ def grounding_source(tool_log: list[dict]) -> str:
 
 
 def runtime_client(region: str):
-    import boto3
-    from botocore.config import Config
+    from .aws import client
     # No invisible retry calls in evaluation cost/latency accounting.
-    return boto3.client("bedrock-runtime", region_name=region,
-                        config=Config(connect_timeout=3, read_timeout=10,
-                                      retries={"total_max_attempts": 1, "mode": "standard"}))
+    return client("bedrock-runtime", region, read_s=10, attempts=1)
 
 
 class BedrockGroundingVerifier:

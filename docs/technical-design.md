@@ -272,6 +272,7 @@ validation.
 | Same session, two threads in one pod | in-flight set held through lease release | the second gets `LeaseHeld` (409, retry); DynamoDB release removes only lease attributes, conditioned on owner, version and lease expiry | one answer; no rollback of a newer commit | `test_deployment.ReleaseExclusion`, `test_store_contract.DynamoRelease` |
 | Everything slow | turn deadline | retries and failover stop at 90 s | "try again", turn uncommitted | `test_retries_and_failover_stop_at_the_turn_deadline` |
 | Duplicate delivery | `msg_id` in the journal | deduplicated | the same answer | `test_layers.QueueWorker` |
+| A dependency that does not answer | connect and read timeouts on every client (`finbot/aws.py`); 5 s on the directory lookup | the call fails inside the turn deadline; the turn is retried or answered `unavailable` | "try again" | `tests/test_aws.py`, `test_dispatch.Directory` |
 | Poison message | receive count | retried with backoff, dead-lettered after 5 receives | — | `test_layers.QueueWorker` |
 | Forged tenant in a queue message | checked against the session | dead-lettered | — | `test_layers.QueueWorker` |
 | Unknown outcome of an external action | `begin_action` intent without a result | marked `unknown`; not re-sent; reconciled with the system of record first | — | `test_4_unknown_external_action_...` |
@@ -293,6 +294,8 @@ separate ticket store remain for human review; cancellation does not undo extern
 | Session lease | 60 s | renewed before each model call and before commit |
 | Session activity | 30 min idle, 24 h absolute | activity never extends the fixed journal retention horizon |
 | Queue visibility timeout | 150 s | must exceed the deadline; the worker refuses to start otherwise |
+| One AWS call | 2 s to connect, 5 s to read (S3 10 s, SQS 25 s, the model 60 s) | set in `finbot/aws.py`, the only place a client is made; three tries, one for the model |
+| Directory lookup | 5 s | no answer in time is "unknown": the request is held and retried |
 | Breaker open → probe | 30 s, doubling to 300 s | one probe per worker |
 | Control-plane sync | 2 s | drain or routing change seen by every worker |
 | Token revocation | ≤ 2 s | through the session store |
@@ -538,7 +541,7 @@ starting point.
 
 | Suite | What it covers | Result (offline) |
 |---|---|---|
-| Unit and integration tests | 1254 tests; includes the review regressions below | all pass where the production packages are installed |
+| Unit and integration tests | 1268 tests; includes the review regressions below | all pass where the production packages are installed |
 | Release gate | `scripts/release_check.py`: every gate with fixed thresholds | see [release.md](release.md) |
 | Permission changes | same-subject reduced scopes, role/group changes, old-reply replay, equivalent token renewal and fresh-session access | `test_layers.SessionPermissions` |
 | Release and retention | overlapping release/commit and renewal, local thread exclusion, real adapter update shape, TTL deletion simulation, fixed session horizon and legacy migration | `test_store_contract`, `test_deployment.ReleaseExclusion` |

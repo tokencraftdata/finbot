@@ -103,19 +103,18 @@ class AssumedRoleTables:
         self.table, self.region, self.role_arn, self.duration_s = table, region, role_arn, duration_s
         self.clock = clock
         if sts is None:
-            import boto3
-            sts = boto3.client("sts", region_name=region)
+            from . import aws
+            sts = aws.client("sts", region)
         self.sts = sts
         self.make_table = make_table or self._boto_table
         self._cache: dict[str, tuple[float, object]] = {}
         self._lock = threading.Lock()
 
     def _boto_table(self, creds: dict):
-        import boto3
-
-        from .store_dynamo import Boto3Dynamo
-        client = boto3.client("dynamodb", region_name=self.region, aws_access_key_id=creds["AccessKeyId"],
-                              aws_secret_access_key=creds["SecretAccessKey"], aws_session_token=creds["SessionToken"])
+        from . import aws
+        from .store_dynamo import DYNAMO, Boto3Dynamo
+        client = aws.client("dynamodb", self.region, **DYNAMO, aws_access_key_id=creds["AccessKeyId"],
+                            aws_secret_access_key=creds["SecretAccessKey"], aws_session_token=creds["SessionToken"])
         return Boto3Dynamo(self.table, self.region, client=client)
 
     def __call__(self, tenant: str):

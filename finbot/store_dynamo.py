@@ -99,15 +99,17 @@ def _from_dynamo(v):
     return v
 
 
+DYNAMO: dict = {"attempts": 6, "mode": "adaptive"}   # throttling is retried; each try has aws.py's deadline
+
+
 class Boto3Dynamo:
     """Adapter: DynamoTable port -> boto3. IAM role credentials (no static keys)."""
 
     def __init__(self, table: str, region: str, client=None):
-        import boto3  # lazy
-        from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
-        from botocore.config import Config
-        cfg = Config(retries={"mode": "adaptive", "max_attempts": 5}, connect_timeout=2, read_timeout=5)
-        self.client = client or boto3.client("dynamodb", region_name=region, config=cfg)
+        from boto3.dynamodb.types import TypeDeserializer, TypeSerializer  # lazy: boto3 is optional
+
+        from . import aws
+        self.client = client or aws.client("dynamodb", region, **DYNAMO)
         self.table, self._ser, self._de = table, TypeSerializer(), TypeDeserializer()
         self._exc = self.client.exceptions
 

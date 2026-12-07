@@ -210,8 +210,8 @@ class S3Source:
     name = "s3"
 
     def __init__(self, bucket: str, prefix: str = "", region: str = "", access: list[str] | None = None):
-        import boto3  # lazy
-        self.s3 = boto3.client("s3", region_name=region or None)
+        from ..aws import client  # lazy: boto3 is optional
+        self.s3 = client("s3", region)
         self.bucket, self.prefix, self.access = bucket, prefix, access or []
 
     def documents(self) -> Iterator[Document]:

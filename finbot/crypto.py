@@ -124,8 +124,8 @@ class KmsKeyProvider:
         if not key_id:
             raise ValueError("FINBOT_KMS_KEY_ID is required for FINBOT_ENCRYPTION=kms")
         if client is None:
-            import boto3
-            client = boto3.client("kms", region_name=region)
+            from . import aws
+            client = aws.client("kms", region)
         self.key_id, self.kms = key_id, client
 
     def generate_data_key(self, context: Mapping[str, str]) -> tuple[bytes, bytes, str]:
