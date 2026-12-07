@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 from collections.abc import Callable, Iterable
@@ -97,39 +98,117 @@ class Decision:
     ticket: str | None = None
 
 
+MAX_INT = 1_000_000          # no tool takes a larger number; a schema may set tighter bounds
+MAX_STRING = 2000            # nor a longer string
+MAX_ITEMS = 100              # nor a longer list
+TYPES = {"string", "integer", "number", "boolean", "array", "object", "null"}
+# Every keyword here is enforced (the last four only describe). A schema that uses any other is
+# refused when the tool is registered: a constraint the validator skips is a constraint the
+# tool's author believes in and the handler never gets.
+KEYWORDS = {"type", "enum", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems",
+            "maxItems", "properties", "required", "additionalProperties",
+            "description", "title", "default", "examples"}
+
+
+def schema_problems(schema: Any, at: str = "input") -> list[str]:
+    """What in a tool's input schema this validator cannot enforce, or []."""
+    if not isinstance(schema, dict):
+        return [f"{at}: a schema must be an object"]
+    out = [f"{at}: '{k}' is not supported" for k in sorted(set(schema) - KEYWORDS)]
+    kind = schema.get("type")
+    if kind not in TYPES:
+        out.append(f"{at}: 'type' must be one of {sorted(TYPES)}")
+    if schema.get("additionalProperties", False) is not False:
+        out.append(f"{at}: additionalProperties must be false")
+    if "pattern" in schema:
+        try:
+            re.compile(schema["pattern"])
+        except (re.error, TypeError):
+            out.append(f"{at}: 'pattern' is not a regular expression")
+    if kind == "object":
+        props = schema.get("properties", {})
+        if not isinstance(props, dict):
+            return [*out, f"{at}: 'properties' must be an object"]
+        out += [f"{at}: required '{k}' is not a property" for k in schema.get("required", []) if k not in props]
+        for k, sub in props.items():
+            out += schema_problems(sub, f"{at}.{k}")
+    if kind == "array":
+        if "items" not in schema:
+            out.append(f"{at}: an array needs 'items'")
+        else:
+            out += schema_problems(schema["items"], f"{at}[]")
+    return out
+
+
 def _type_ok(kind: str | None, v: Any) -> bool:
     if kind == "string":
         return isinstance(v, str)
     if kind == "integer":
         return isinstance(v, int) and not isinstance(v, bool)
-    return True
+    if kind == "number":
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if kind == "boolean":
+        return isinstance(v, bool)
+    if kind == "array":
+        return isinstance(v, list)
+    if kind == "object":
+        return isinstance(v, dict)
+    if kind == "null":
+        return v is None
+    return False                 # no declared type: nothing fits
 
 
-MAX_INT = 1_000_000          # no tool takes a larger integer; a schema may set tighter bounds
+def _fits(spec: dict, v: Any, at: str) -> list[str]:
+    """Why `v` does not fit `spec` (the first reason for a scalar; every reason below an object
+    or a list)."""
+    kind = spec.get("type")
+    if not _type_ok(kind, v):
+        return [f"bad_type:{at}"]
+    if isinstance(v, str):
+        if spec.get("pattern") and not re.fullmatch(spec["pattern"].strip("^$"), v):
+            return [f"bad_pattern:{at}"]
+        if "enum" in spec and v not in spec["enum"]:
+            return [f"bad_value:{at}"]
+        if len(v) > min(spec.get("maxLength", MAX_STRING), MAX_STRING):
+            return [f"too_long:{at}"]
+        if len(v) < spec.get("minLength", 0):
+            return [f"too_short:{at}"]
+        return []
+    if kind in ("integer", "number") and not spec.get("minimum", -MAX_INT) <= v <= spec.get("maximum", MAX_INT):
+        return [f"out_of_range:{at}"]
+    if "enum" in spec and not any(type(v) is type(e) and v == e for e in spec["enum"]):
+        return [f"bad_value:{at}"]
+    if isinstance(v, list):
+        if len(v) > min(spec.get("maxItems", MAX_ITEMS), MAX_ITEMS):
+            return [f"too_many:{at}"]
+        if len(v) < spec.get("minItems", 0):
+            return [f"too_few:{at}"]
+        return [r for i, item in enumerate(v) for r in _fits(spec.get("items", {}), item, f"{at}[{i}]")]
+    if isinstance(v, dict):
+        return _object(spec, v, at + ".")
+    return []
+
+
+def _object(schema: dict, args: dict, prefix: str = "") -> list[str]:
+    props = schema.get("properties", {})
+    reasons = [f"unexpected_argument:{prefix}{k}"[:120] for k in args if k not in props]
+    reasons += [f"missing_argument:{prefix}{k}" for k in schema.get("required", []) if k not in args]
+    for k, v in args.items():
+        if k in props:
+            reasons += _fits(props[k], v, f"{prefix}{k}")
+    return reasons
 
 
 def _check_args(schema: dict | None, args: dict) -> list[str]:
-    """The arguments a model sent must fit the tool's JSON schema: known keys, required keys,
-    string patterns, enums, integer types. Anything else is refused before the tool runs."""
+    """The arguments a model sent must fit the tool's JSON schema, all the way down: known keys,
+    required keys, types, string patterns and lengths, enums, number ranges, list lengths and
+    the same for every nested object and list item. Anything else is refused before the tool
+    runs."""
     if schema is None:
         return ["unknown_tool"]
-    props = schema.get("properties", {})
-    reasons = [f"unexpected_argument:{k}" for k in args if k not in props]
-    reasons += [f"missing_argument:{k}" for k in schema.get("required", []) if k not in args]
-    for k, v in args.items():
-        spec = props.get(k, {})
-        kind = spec.get("type")
-        if not _type_ok(kind, v):
-            reasons.append(f"bad_type:{k}")
-        elif isinstance(v, str) and spec.get("pattern") and not re.fullmatch(spec["pattern"].strip("^$"), v):
-            reasons.append(f"bad_pattern:{k}")
-        elif kind == "integer" and not spec.get("minimum", -MAX_INT) <= v <= spec.get("maximum", MAX_INT):
-            reasons.append(f"out_of_range:{k}")
-        elif "enum" in spec and v not in spec["enum"]:
-            reasons.append(f"bad_value:{k}")
-        elif isinstance(v, str) and len(v) > 2000:
-            reasons.append(f"too_long:{k}")
-    return reasons
+    if not isinstance(args, dict):
+        return ["bad_type:arguments"]
+    return _object(schema, args)[:20]
 
 
 # ------------------------------------------------------------------ behaviour

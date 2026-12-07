@@ -466,6 +466,43 @@ class StoredSessions(ServiceCase):
         self.assertNotEqual(self.service.hand_off(t, "triage", sid, "hand-0002", "access_review"), first)
 
 
+class WhatIsKept(ServiceCase):
+    def test_a_pasted_credential_is_not_stored_with_the_session_or_the_turn(self):
+        import base64
+        part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+        pasted = f"{part({'alg': 'HS256', 'typ': 'JWT'})}.{part({'sub': 'x', 'exp': 1})}.{'A' * 43}"
+        journaled = []
+        begin = self.store.begin_turn
+        self.store.begin_turn = lambda sid, msg, run, text: journaled.append(text) or begin(sid, msg, run, text)
+        t = self.token()
+        sid = self.service.start(t, "triage")
+        self.service.send(t, "triage", sid, "msg-0001", f"Bearer {pasted} what is alr_7H2K9QDM about?")
+        self.assertNotIn(pasted, json.dumps([journaled, self.store.load(sid)[1]]))
+        self.assertIn("[REDACTED]", journaled[0])
+
+    def test_a_turn_that_outlasts_its_token_makes_no_change(self):
+        """Through the service, with a real token: the model call runs past the token's end."""
+        clock, data = self.clock, self.data
+
+        class Slow:
+            asked = 0
+
+            def create(self, system, messages, tools):
+                Slow.asked += 1
+                if Slow.asked == 1:
+                    clock.t += 1000                                       # a token lasts 900 s, plus 30
+                    return calls(("add_triage_note", {"alert_id": "alr_7H2K9QDM", "verdict": "benign"}))
+                return text("Recorded.")
+        p = Platform(events=SecurityEvents(keep=True, clock=clock), clock=clock)
+        p.register(triage_spec(data), Slow(), approver=lambda *a: True)
+        svc = AgentService(p, self.store, self.verifier, worker_id="w1")
+        svc.lease_s = 5000
+        t = self.token()
+        sid = svc.start(t, "triage")
+        out = svc.send(t, "triage", sid, "msg-0001", "mark alr_7H2K9QDM benign")
+        self.assertEqual((out["blocked_by"], out["reasons"], data.notes), ("identity", ["token_expired"], []))
+
+
 class OneTurnAtATime(ServiceCase):
     """Threads of one process share a worker id, and the store lets a worker renew its own lease."""
 

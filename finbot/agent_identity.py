@@ -142,11 +142,13 @@ class GrantIssuer:
         return claims
 
     def mint(self, subject: str, tenant_id: str, session_id: str, scopes: Iterable[str], *,
-             actor: str = AGENT, audience: str = AUDIENCE, exact: bool = False, via: Sequence[str] = ()) -> str:
+             actor: str = AGENT, audience: str = AUDIENCE, exact: bool = False, via: Sequence[str] = (),
+             not_after: float = 0) -> str:
         """`actor` is the agent the grant is for and `audience` the tool set it opens; the
         defaults are the support bot's. `exact`: the caller (finbot/agentkit.py) has already cut
         the scopes to its own agent's ceiling, so the support bot's ceiling is not applied.
-        `via`: the agents this request passed through first, outermost last (RFC 8693 `act`)."""
+        `via`: the agents this request passed through first, outermost last (RFC 8693 `act`).
+        `not_after`: when the caller's own token ends; the grant ends no later."""
         now = int(self.clock())
         act: dict = {"sub": actor}
         inner = act
@@ -156,7 +158,8 @@ class GrantIssuer:
         granted = frozenset(scopes) if exact else delegate(scopes)
         claims = {"sub": subject or "anonymous", "act": act, "tenant_id": tenant_id, "sid": session_id,
                   "scope": " ".join(sorted(granted)), "aud": audience, "iat": now,
-                  "exp": now + self.ttl_s, "jti": uuid.uuid4().hex}
+                  "exp": min(now + self.ttl_s, int(not_after)) if not_after else now + self.ttl_s,
+                  "jti": uuid.uuid4().hex}
         return self._encode(claims)
 
     def verify(self, token: str, *, tool: str, tenant_id: str, session_id: str, needed: str | None = None,

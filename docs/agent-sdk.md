@@ -52,7 +52,8 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | Tenant boundary | A handler receives the `Caller`. The model cannot name a tenant, and a record in another tenant is "not found" |
 | Grants | Each round of tool calls gets a signed, short-lived grant for this tenant, session, agent and scope set. A grant for one agent opens no other agent's tools, and the support bot's grant opens none of them |
 | Writes | A `:write` tool runs only when the approver returns `True`. No approver, any other answer, or an approver that fails all mean the change is not made. `finbot/approvals.py` is an approver that keeps approvals in the ticket store |
-| Arguments | Checked against the JSON schema before the handler runs |
+| Arguments | Checked against the whole JSON schema before the handler runs: types (string, integer, number, boolean, array, object), `enum`, `pattern`, `minLength`/`maxLength`, `minimum`/`maximum`, `minItems`/`maxItems`, `required`, and the same inside every nested object and list item. An argument the schema does not name is refused at any depth. A schema that uses a keyword outside that list (`format`, `oneOf`, `const`, ...) is refused when the tool is registered, so no constraint is declared and then skipped |
+| The caller's message | Card data, bank details and credentials (a pasted bearer token or private key) are masked before the model, the session history, the turn journal or a tool sees the text; a masked credential is a `dlp` event that names the kind, never the value |
 | Tool results | Cut to the tool's field list, screened for planted instructions, masked for card and personal data, size-capped, wrapped in a per-turn delimiter. A miss or refusal carries no payload. A handler that raises becomes "error" with no internals |
 | Answer check | What the answer states must be in what the tools returned this turn: identifiers, numbers, dates, money, links and the spec's value words. One guided rewrite; after that code states the records, or says it cannot answer (see "The answer check") |
 | Answer | Masked; withheld if it repeats the instructions |
@@ -67,6 +68,7 @@ turn = agent.ask(session, "what is alr_7H2K9QDM about?", principal)
 | The same person arrives with a different role | Refused (`role_changed`): start a session under the new role |
 | The token now allows less than the session was opened with | Refused (`scopes_narrowed`) |
 | The token or the user was revoked | Refused at the start of the turn, before every tool call (also between two calls the model asked for together) and before any answer is returned, including one drawn from earlier turns of the session. A turn stopped this way keeps nothing it read. A linked agent runs the same checks. What cannot be undone is a tool call already running when access ended |
+| The caller's token ran out | The same checks, with the same result (`token_expired`): a slow turn does not run a tool or return an answer after its token's end (plus 30 s for clock difference). A grant ends no later than the token, and a question passed to another agent carries the token's end with it |
 | The revocation store cannot be reached | Refused: an unanswered check is treated as revoked |
 | The session was idle for 30 minutes, or is 8 hours old | Refused (`session_expired`) |
 | No subject, or no tenant | No session is created |
